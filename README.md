@@ -92,9 +92,9 @@ Functions and decimal numbers.
 |---|---|---|
 | `src/x86` | Windows x86 (32-bit) | PE32 |
 | `src/x64` | Windows x64, Linux x64 | PE32+, ELF64 |
-| `src/arm64` | Windows ARM64 | PE32+ ARM64 |
+| `src/arm64` | Windows ARM64, Linux ARM64 | PE32+ ARM64, ELF64 |
 
-One source folder per CPU is shared by Windows and Linux. Linux x64 is ported but not tested on real Linux yet. On Linux, build with `pwsh ./build.ps1 -Arch x64` (needs `nasm` and `ld`).
+One source folder per CPU is shared by Windows and Linux. Linux x64 and Linux ARM64 pass the full test suite on real Linux (GitHub Actions). Linux x86 is not supported yet. On Linux, build with `pwsh ./build.ps1 -Arch x64` or `-Arch arm64` (needs `ld`, plus `nasm` for x64 or `cc` for ARM64).
 
 ## Download
 
@@ -496,9 +496,9 @@ fungsi sama bilangan pecahan.
 |---|---|---|
 | `src/x86` | windows x86 (32-bit) | PE32 |
 | `src/x64` | windows x64, linux x64 | PE32+, ELF64 |
-| `src/arm64` | windows arm64 | PE32+ arm64 |
+| `src/arm64` | windows arm64, linux arm64 | PE32+ arm64, ELF64 |
 
-satu folder sumber per cpu dipake bareng windows sama linux. linux x64 udah diport tapi belom dites di linux beneran. di linux build pake `pwsh ./build.ps1 -Arch x64` (butuh `nasm` sama `ld`).
+satu folder sumber per cpu dipake bareng windows sama linux. linux x64 sama linux arm64 udah lolos semua test di linux beneran (GitHub Actions). linux x86 belom ada. di linux build pake `pwsh ./build.ps1 -Arch x64` atau `-Arch arm64` (butuh `ld`, plus `nasm` buat x64 atau `cc` buat arm64).
 
 ## download
 
@@ -900,9 +900,9 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 |---|---|---|
 | `src/x86` | Windows x86 (32-bit) | PE32 |
 | `src/x64` | Windows x64, Linux x64 | PE32+, ELF64 |
-| `src/arm64` | Windows ARM64 | PE32+ ARM64 |
+| `src/arm64` | Windows ARM64, Linux ARM64 | PE32+ ARM64, ELF64 |
 
-CPU ごとのソースフォルダを Windows と Linux で共有しています。Linux x64 は移植済みですが、まだ実機の Linux でテストしていません。Linux では `pwsh ./build.ps1 -Arch x64` でビルドします（`nasm` と `ld` が必要）。
+CPU ごとのソースフォルダを Windows と Linux で共有しています。Linux x64 と Linux ARM64 は実機の Linux（GitHub Actions）で全テストに合格しています。Linux x86 はまだ未対応です。Linux では `pwsh ./build.ps1 -Arch x64` または `-Arch arm64` でビルドします（`ld` と、x64 は `nasm`、ARM64 は `cc` が必要）。
 
 ## ダウンロード
 
@@ -1304,9 +1304,9 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 |---|---|---|
 | `src/x86` | Windows x86 (32-bit) | PE32 |
 | `src/x64` | Windows x64, Linux x64 | PE32+, ELF64 |
-| `src/arm64` | Windows ARM64 | PE32+ ARM64 |
+| `src/arm64` | Windows ARM64, Linux ARM64 | PE32+ ARM64, ELF64 |
 
-每个 CPU 一个源码文件夹，Windows 和 Linux 共用。Linux x64 已移植，但尚未在真实 Linux 上测试。在 Linux 上用 `pwsh ./build.ps1 -Arch x64` 构建（需要 `nasm` 和 `ld`）。
+每个 CPU 一个源码文件夹，Windows 和 Linux 共用。Linux x64 和 Linux ARM64 已在真实 Linux（GitHub Actions）上通过全部测试。Linux x86 暂不支持。在 Linux 上用 `pwsh ./build.ps1 -Arch x64` 或 `-Arch arm64` 构建（需要 `ld`，x64 还需要 `nasm`，ARM64 还需要 `cc`）。
 
 ## 下载
 
