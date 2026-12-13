@@ -24,7 +24,9 @@
 %define OWN_mem_alloc
 %include "state.inc"
 
+%ifndef TARGET_LINUX
 WINAPI VirtualAlloc
+%endif
 
 section .bss
 global g_src, g_src_len, g_file, g_hout, g_herr
@@ -61,6 +63,22 @@ s_oom db "out of memory", 0
 section .text
 
 FUNC mem_alloc
+%ifdef TARGET_LINUX
+    ; mmap(0, size, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0), isinya udah nol
+    mov rsi, rcx
+    add rsi, 4095
+    and rsi, -4096
+    xor edi, edi
+    mov edx, 3
+    mov r10d, 0x22
+    mov r8, -1
+    xor r9d, r9d
+    mov eax, 9
+    syscall
+    cmp rax, -4096
+    ja .oom
+    ENDF
+%else
     mov rdx, rcx
     add rdx, 4095
     and rdx, -4096
@@ -71,6 +89,7 @@ FUNC mem_alloc
     test rax, rax
     jz .oom
     ENDF
+%endif
 .oom:
     lea rcx, [s_oom]
     call fatal

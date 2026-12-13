@@ -160,6 +160,31 @@ rt_write_str:
     mov edx, 4
     jmp rt_write
 
+%ifdef TARGET_LINUX
+; linux: write(1, buf, len) sampe abis. rsi/rdi dijaga (callee-saved di konvensi kita)
+rt_flush:
+    mov edx, [r15 + RT_OUT_LEN]
+    test edx, edx
+    jz .done
+    push rsi
+    push rdi
+    lea rsi, [r15 + RT_BUF]
+.loop:
+    mov edi, 1
+    mov eax, 1
+    syscall
+    test rax, rax
+    jle .out
+    add rsi, rax
+    sub edx, eax
+    jnz .loop
+.out:
+    mov dword [r15 + RT_OUT_LEN], 0
+    pop rdi
+    pop rsi
+.done:
+    ret
+%else
 rt_flush:
     sub rsp, 56
     mov r8d, [r15 + RT_OUT_LEN]
@@ -174,6 +199,7 @@ rt_flush:
 .done:
     add rsp, 56
     ret
+%endif
 
 rt_div_zero:
     lea rax, [rt_s_divz]
@@ -186,8 +212,13 @@ rt_fail:
     call rt_flush
     sub rsp, 128
     lea r13, [rsp + 128]
+%ifdef TARGET_LINUX
+    mov byte [r13 - 1], 10
+    lea r12, [r13 - 1]
+%else
     mov word [r13 - 2], 0x0A0D
     lea r12, [r13 - 2]
+%endif
     mov eax, ebx
     mov ecx, 10
 .digit:
@@ -202,6 +233,18 @@ rt_fail:
     mov rdi, r12
     mov ecx, r14d
     rep movsb
+%ifdef TARGET_LINUX
+    ; write(2, pesan) terus exit_group(1)
+    mov edi, 2
+    mov rsi, r12
+    mov rdx, r13
+    sub rdx, r12
+    mov eax, 1
+    syscall
+    mov edi, 1
+    mov eax, 231
+    syscall
+%else
     mov ecx, -12
     call [r15 + RT_GETSTD]
     mov rcx, rax
@@ -213,6 +256,7 @@ rt_fail:
     call [r15 + RT_WRITEFILE]
     mov ecx, 1
     call [r15 + RT_EXIT]
+%endif
 
 rt_index:
     lea rax, [rt_s_index]
@@ -257,6 +301,19 @@ rt_read_line:
     mov eax, [r15 + RT_INLEFT]
     cmp eax, 65536
     jae .room
+%ifdef TARGET_LINUX
+    ; mmap(0, IN_SIZE, RW, PRIVATE|ANON, -1, 0)
+    xor edi, edi
+    mov esi, IN_SIZE
+    mov edx, 3
+    mov r10d, 0x22
+    mov r8, -1
+    xor r9d, r9d
+    mov eax, 9
+    syscall
+    cmp rax, -4096
+    ja .full
+%else
     xor ecx, ecx
     mov edx, IN_SIZE
     mov r8d, 0x3000
@@ -264,6 +321,7 @@ rt_read_line:
     call [r15 + RT_VALLOC]
     test rax, rax
     jz .full
+%endif
     mov [r15 + RT_INPOS], rax
     mov dword [r15 + RT_INLEFT], IN_SIZE
 .room:
@@ -293,6 +351,20 @@ rt_read_line:
     mov [r13], ecx
 .refill:
     call rt_flush
+%ifdef TARGET_LINUX
+    ; read(0, buf, 65536). rsi/rdi lagi dipake buat isi baris, simpen dulu
+    push rsi
+    push rdi
+    xor edi, edi
+    lea rsi, [r13 + 16]
+    mov edx, 65536
+    xor eax, eax
+    syscall
+    pop rdi
+    pop rsi
+    test rax, rax
+    jle .eof
+%else
     mov rcx, [r15 + RT_STDIN]
     lea rdx, [r13 + 16]
     mov r8d, 65536
@@ -305,6 +377,7 @@ rt_read_line:
     mov eax, [rsp + 40]
     test eax, eax
     jz .eof
+%endif
     mov dword [r13], 0
     mov [r13 + 4], eax
     jmp .scan

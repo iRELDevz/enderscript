@@ -1,12 +1,18 @@
 param(
     [ValidateSet('x64', 'x86', 'arm64')]
-    [string]$Arch = 'x64'
+    [string]$Arch = 'x64',
+    [ValidateSet('', 'windows', 'linux')]
+    [string]$Os = ''
 )
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
-$src = Join-Path 'windows' $Arch
-$out = Join-Path 'build' ('windows-' + $Arch)
+# default: os mesin yang lagi jalan
+$diWindows = $env:OS -eq 'Windows_NT'
+if ($Os -eq '') { if ($diWindows) { $Os = 'windows' } else { $Os = 'linux' } }
+
+$src = Join-Path 'src' $Arch
+$out = Join-Path 'build' ($Os + '-' + $Arch)
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
 $imports = @(
@@ -32,10 +38,36 @@ function Write-Def([bool]$Decorated) {
 }
 
 $exe = Join-Path $out 'ender.exe'
+if ($Os -eq 'linux') { $exe = Join-Path $out 'ender' }
 $lib = Join-Path $out 'libkernel32.a'
 $objs = @()
 
-if ($Arch -eq 'arm64') {
+if ($Os -eq 'linux') {
+    # linux: ga pake libc, entry langsung 'start', syscall sendiri
+    if ($Arch -eq 'arm64') {
+        foreach ($f in Get-ChildItem -LiteralPath $src -Filter '*.S' -File | Sort-Object Name) {
+            $obj = Join-Path $out ($f.BaseName + '.o')
+            & cc -c $f.FullName -o $obj
+            if ($LASTEXITCODE -ne 0) { Stop-Build ('cc on ' + $f.Name) }
+            $objs += $obj
+        }
+        & ld -s -e start -o $exe @objs
+        if ($LASTEXITCODE -ne 0) { Stop-Build 'ld' }
+    } else {
+        $fmt = 'elf64'
+        if ($Arch -eq 'x86') { $fmt = 'elf32' }
+        $inc = (Join-Path $src 'inc') + '/'
+        foreach ($f in Get-ChildItem -LiteralPath $src -Filter '*.asm' -File | Sort-Object Name) {
+            $obj = Join-Path $out ($f.BaseName + '.o')
+            & nasm -f $fmt -DTARGET_LINUX -I $inc -o $obj $f.FullName
+            if ($LASTEXITCODE -ne 0) { Stop-Build ('nasm on ' + $f.Name) }
+            $objs += $obj
+        }
+        if ($Arch -eq 'x86') { & ld -m elf_i386 -s -e start -o $exe @objs }
+        else { & ld -s -e start -o $exe @objs }
+        if ($LASTEXITCODE -ne 0) { Stop-Build 'ld' }
+    }
+} elseif ($Arch -eq 'arm64') {
     $llvm = 'C:\Program Files\LLVM\bin'
     if (Test-Path -LiteralPath $llvm) { $env:Path = $llvm + ';' + $env:Path }
     $def = Write-Def $false
@@ -63,10 +95,10 @@ if ($Arch -eq 'arm64') {
         $def = Write-Def $true
         & dlltool -m i386 '--as-flags=--32' -k -d $def -l $lib
         if ($LASTEXITCODE -ne 0) { Stop-Build 'dlltool' }
-        & ld -m i386pe -s -e start --subsystem console -o $exe @objs $lib
+        & ld -m i386pe -s --no-insert-timestamp -e start --subsystem console -o $exe @objs $lib
         if ($LASTEXITCODE -ne 0) { Stop-Build 'ld' }
     } else {
-        & gcc -nostdlib -nostartfiles -s '-Wl,-e,start' '-Wl,--subsystem,console' -o $exe @objs -lkernel32
+        & gcc -nostdlib -nostartfiles -s '-Wl,-e,start' '-Wl,--subsystem,console' '-Wl,--no-insert-timestamp' -o $exe @objs -lkernel32
         if ($LASTEXITCODE -ne 0) { Stop-Build 'gcc' }
     }
 }

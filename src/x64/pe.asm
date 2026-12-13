@@ -1,6 +1,8 @@
 %include "defs.inc"
 %include "state.inc"
 
+%ifndef TARGET_LINUX
+
 extern rt_size
 
 %define FILE_ALIGN  0x200
@@ -234,3 +236,5 @@ FUNC pe_finish
     mov [r14 + 72], rcx
     mov [r14 + 120], rcx
     ENDF
+
+%endif

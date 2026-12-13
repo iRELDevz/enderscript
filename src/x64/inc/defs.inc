@@ -180,6 +180,15 @@ default rel
 
 %define MAX_SOURCE  (16 * 1024 * 1024)
 
+; baris baru di output: windows CRLF, linux LF
+%ifdef TARGET_LINUX
+%define NL_BYTES 10
+%define NL_LEN 1
+%else
+%define NL_BYTES 13, 10
+%define NL_LEN 2
+%endif
+
 %define L(x) rsp + 72 + x
 
 %macro FUNC 1-2 0
