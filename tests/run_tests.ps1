@@ -1,11 +1,15 @@
 param(
     [string]$Compiler = '',
+    [string]$Arch = '',
     [string]$Filter = ''
 )
 $ErrorActionPreference = 'Stop'
 
 if ($Compiler -eq '') {
-    $Compiler = Join-Path (Split-Path $PSScriptRoot -Parent) 'ender.exe'
+    if ($Arch -eq '') {
+        $Arch = @{ AMD64 = 'x64'; ARM64 = 'arm64'; x86 = 'x86' }[$env:PROCESSOR_ARCHITECTURE]
+    }
+    $Compiler = Join-Path (Split-Path $PSScriptRoot -Parent) ('build\windows-' + $Arch + '\ender.exe')
 }
 $compiler = (Resolve-Path -LiteralPath $Compiler).Path
 Set-Location $PSScriptRoot
@@ -167,6 +171,29 @@ foreach ($f in $runCases) {
     Write-Result $label $ok @(
         ('expected: exit 0, stdout:' + "`n" + (Show-Text $expected)),
         ('actual: exit ' + $r.ExitCode + ', stdout:' + "`n" + (Show-Text $actual))
+    )
+}
+
+foreach ($f in (Get-Cases 'fail' '*.es')) {
+    $name = $f.BaseName
+    if (-not (Test-Selected $name)) { continue }
+    $label = 'fail\' + $name
+    $expectErr = Read-Expect (Join-Path $f.DirectoryName ($name + '.err'))
+    if ($null -eq $expectErr) {
+        Write-Result $label $false @('missing ' + $name + '.err')
+        continue
+    }
+    $expectOut = Read-Expect (Join-Path $f.DirectoryName ($name + '.out'))
+    if ($null -eq $expectOut) { $expectOut = '' }
+    $r = Invoke-Native $compiler @($f.Name) $f.DirectoryName
+    $expected = (Normalize-Text $expectErr).Trim()
+    $actualErr = ((Normalize-Text $r.Stderr) -split "`n")[0].Trim()
+    $expectedOut = Normalize-Text $expectOut
+    $actualOut = Normalize-Text $r.Stdout
+    $ok = ($r.ExitCode -eq 1 -and $actualErr -eq $expected -and $actualOut -eq $expectedOut)
+    Write-Result $label $ok @(
+        ('expected: exit 1, stderr: ' + $expected + ', stdout:' + "`n" + (Show-Text $expectedOut)),
+        ('actual: exit ' + $r.ExitCode + ', stderr: ' + (Show-Text $actualErr) + ', stdout:' + "`n" + (Show-Text $actualOut))
     )
 }
 
