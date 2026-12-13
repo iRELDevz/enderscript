@@ -6,10 +6,19 @@ param(
 $ErrorActionPreference = 'Stop'
 
 if ($Compiler -eq '') {
+    $diWindows = $env:OS -eq 'Windows_NT'
     if ($Arch -eq '') {
-        $Arch = @{ AMD64 = 'x64'; ARM64 = 'arm64'; x86 = 'x86' }[$env:PROCESSOR_ARCHITECTURE]
+        if ($diWindows) {
+            $Arch = @{ AMD64 = 'x64'; ARM64 = 'arm64'; x86 = 'x86' }[$env:PROCESSOR_ARCHITECTURE]
+        } else {
+            $Arch = @{ x86_64 = 'x64'; aarch64 = 'arm64'; i686 = 'x86'; i386 = 'x86' }[(& uname -m).Trim()]
+        }
     }
-    $Compiler = Join-Path (Split-Path $PSScriptRoot -Parent) ('build\windows-' + $Arch + '\ender.exe')
+    if ($diWindows) {
+        $Compiler = Join-Path (Split-Path $PSScriptRoot -Parent) ('build\windows-' + $Arch + '\ender.exe')
+    } else {
+        $Compiler = Join-Path (Split-Path $PSScriptRoot -Parent) ('build/linux-' + $Arch + '/ender')
+    }
 }
 $compiler = (Resolve-Path -LiteralPath $Compiler).Path
 Set-Location $PSScriptRoot

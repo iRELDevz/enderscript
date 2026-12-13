@@ -90,11 +90,11 @@ Functions and decimal numbers.
 
 | Folder | Target | Output |
 |---|---|---|
-| `windows/x86` | Windows x86 (32-bit) | PE32 |
-| `windows/x64` | Windows x64 | PE32+ |
-| `windows/arm64` | Windows ARM64 | PE32+ ARM64 |
+| `src/x86` | Windows x86 (32-bit) | PE32 |
+| `src/x64` | Windows x64, Linux x64 | PE32+, ELF64 |
+| `src/arm64` | Windows ARM64 | PE32+ ARM64 |
 
-Linux is coming later.
+One source folder per CPU is shared by Windows and Linux. Linux x64 is ported but not tested on real Linux yet. On Linux, build with `pwsh ./build.ps1 -Arch x64` (needs `nasm` and `ld`).
 
 ## Download
 
@@ -494,11 +494,11 @@ fungsi sama bilangan pecahan.
 
 | folder | target | output |
 |---|---|---|
-| `windows/x86` | windows x86 (32-bit) | PE32 |
-| `windows/x64` | windows x64 | PE32+ |
-| `windows/arm64` | windows arm64 | PE32+ arm64 |
+| `src/x86` | windows x86 (32-bit) | PE32 |
+| `src/x64` | windows x64, linux x64 | PE32+, ELF64 |
+| `src/arm64` | windows arm64 | PE32+ arm64 |
 
-linux nyusul.
+satu folder sumber per cpu dipake bareng windows sama linux. linux x64 udah diport tapi belom dites di linux beneran. di linux build pake `pwsh ./build.ps1 -Arch x64` (butuh `nasm` sama `ld`).
 
 ## download
 
@@ -898,11 +898,11 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 | フォルダ | ターゲット | 出力 |
 |---|---|---|
-| `windows/x86` | Windows x86 (32-bit) | PE32 |
-| `windows/x64` | Windows x64 | PE32+ |
-| `windows/arm64` | Windows ARM64 | PE32+ ARM64 |
+| `src/x86` | Windows x86 (32-bit) | PE32 |
+| `src/x64` | Windows x64, Linux x64 | PE32+, ELF64 |
+| `src/arm64` | Windows ARM64 | PE32+ ARM64 |
 
-Linux は後日対応します。
+CPU ごとのソースフォルダを Windows と Linux で共有しています。Linux x64 は移植済みですが、まだ実機の Linux でテストしていません。Linux では `pwsh ./build.ps1 -Arch x64` でビルドします（`nasm` と `ld` が必要）。
 
 ## ダウンロード
 
@@ -1302,11 +1302,11 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 | 文件夹 | 目标 | 输出 |
 |---|---|---|
-| `windows/x86` | Windows x86 (32-bit) | PE32 |
-| `windows/x64` | Windows x64 | PE32+ |
-| `windows/arm64` | Windows ARM64 | PE32+ ARM64 |
+| `src/x86` | Windows x86 (32-bit) | PE32 |
+| `src/x64` | Windows x64, Linux x64 | PE32+, ELF64 |
+| `src/arm64` | Windows ARM64 | PE32+ ARM64 |
 
-Linux 稍后支持。
+每个 CPU 一个源码文件夹，Windows 和 Linux 共用。Linux x64 已移植，但尚未在真实 Linux 上测试。在 Linux 上用 `pwsh ./build.ps1 -Arch x64` 构建（需要 `nasm` 和 `ld`）。
 
 ## 下载
 

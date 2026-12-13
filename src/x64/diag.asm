@@ -27,7 +27,7 @@ section .rdata
 s_error_sp  db " error: ", 0
 s_warning   db ": warning: ", 0
 s_error_pre db "error: ", 0
-s_crlf      db 13, 10, 0
+s_crlf      db NL_BYTES, 0
 s_quote     db "'", 0
 
 section .text

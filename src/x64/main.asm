@@ -1,7 +1,9 @@
 %include "defs.inc"
 %include "state.inc"
 
+%ifndef TARGET_LINUX
 WINAPI GetCommandLineA
+%endif
 
 extern sys_init, read_file, write_file, make_dir, run_process
 extern lex, parse, sema, codegen
@@ -13,8 +15,43 @@ section .bss
 alignb 8
 argc resq 1
 argv resq MAX_ARGS
+%ifdef TARGET_LINUX
+global g_envp
+g_envp resq 1
+%endif
 
 section .rdata
+%ifdef TARGET_LINUX
+s_version   db "EnderScript 1.2.1 (Linux x64)", 10, 0
+s_help      db "EnderScript 1.2.1 (Linux x64)", 10, 10
+            db "Usage:", 10
+            db "  ender <file.es>             Build into .ender/ and run", 10
+            db "  ender examine <file.es>     Check the whole program, including code generation, without writing an exe", 10
+            db "  ender run <file.es>         Run the program built earlier in .ender/", 10
+            db "  ender --version", 10
+            db "  ender --help", 10, 0
+a_version   db "--version", 0
+a_help      db "--help", 0
+a_examine   db "examine", 0
+a_run       db "run", 0
+s_unknown   db "unknown command '", 0
+s_unexpect  db "unexpected argument '", 0
+s_missing   db "missing input file", 0
+s_not_built db "' is not built yet, run 'ender ", 0
+s_first     db "' first", 0
+s_quote1    db "'", 0
+s_ext       db "input file must use the .es extension", 0
+s_big       db "source file is larger than 16 MB", 0
+s_cant_read db "cannot read '", 0
+s_cant_wr   db "cannot write '", 0
+s_cant_run  db "cannot run '", 0
+s_ok        db "ok ", 0
+s_crlf      db 10, 0
+s_ender_dir db ".ender", 0
+s_ender_pre db ".ender/", 0
+s_exe       db 0
+s_empty     db 0
+%else
 s_version   db "EnderScript 1.2.1 (Windows x64)", 13, 10, 0
 s_help      db "EnderScript 1.2.1 (Windows x64)", 13, 10, 13, 10
             db "Usage:", 13, 10
@@ -44,6 +81,7 @@ s_ender_dir db ".ender", 0
 s_ender_pre db ".\.ender\", 0
 s_exe       db ".exe", 0
 s_empty     db 0
+%endif
 
 section .text
 
@@ -63,6 +101,7 @@ streq:
 .no:
     ret
 
+%ifndef TARGET_LINUX
 FUNC parse_args
     CALLAPI GetCommandLineA
     mov rsi, rax
@@ -138,6 +177,7 @@ FUNC parse_args
 .done:
     mov [argc], rbx
     ENDF
+%endif
 
 FUNC frontend
     mov r12, rcx
@@ -212,12 +252,16 @@ FUNC exe_path
     cmp rdi, r15
     jbe .base_done
     mov al, [rdi - 1]
+%ifndef TARGET_LINUX
     cmp al, 92
     je .base_done
+%endif
     cmp al, '/'
     je .base_done
+%ifndef TARGET_LINUX
     cmp al, ':'
     je .base_done
+%endif
     dec rdi
     jmp .base
 .base_done:
@@ -248,9 +292,36 @@ check_ext:
 
 global start
 start:
+%ifdef TARGET_LINUX
+    ; linux: [rsp] = argc, abis itu argv[], 0, envp[]
+    mov rax, [rsp]
+    lea rsi, [rsp + 8]
+    lea rdx, [rsi + rax * 8 + 8]
+    mov [g_envp], rdx
+    dec rax
+    cmp rax, MAX_ARGS
+    jbe .argc_ok
+    mov eax, MAX_ARGS
+.argc_ok:
+    mov [argc], rax
+    lea r8, [argv]
+    xor ecx, ecx
+.argv_copy:
+    cmp rcx, rax
+    jae .argv_done
+    mov rdx, [rsi + rcx * 8 + 8]
+    mov [r8 + rcx * 8], rdx
+    inc rcx
+    jmp .argv_copy
+.argv_done:
+    and rsp, -16
+    sub rsp, 32
+    call sys_init
+%else
     sub rsp, 40
     call sys_init
     call parse_args
+%endif
     mov rbx, [argc]
     lea r12, [argv]
     test rbx, rbx

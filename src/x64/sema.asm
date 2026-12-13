@@ -50,7 +50,7 @@ s_tn_null    db "null", 0
 s_true       db "true"
 s_false      db "false"
 s_null       db "null"
-s_crlf       db 13, 10
+s_crlf       db NL_BYTES
 s_an_int_arr db "an int array", 0
 s_a_str_arr  db "a str array", 0
 s_a_bool_arr db "a bool array", 0
@@ -1596,7 +1596,7 @@ FUNC sema
     mov r15, rax
 .crlf:
     lea rcx, [s_crlf]
-    mov edx, 2
+    mov edx, NL_LEN
     call pool_add
     mov rax, [g_pool_len]
     sub eax, [r15 + P_A]

@@ -258,7 +258,12 @@ FUNC codegen
 .entry:
     mov [pe_entry], rax
 
+%ifdef TARGET_LINUX
+    ; linux: rsp pas masuk udah rata 16 -> sub 0x30 biar tetep rata kayak versi windows
+    BYTES 0x30EC8348, 4
+%else
     BYTES 0x28EC8348, 4
+%endif
     BYTES 0x3D8D4C, 3
     call x64_text_offset
     add rax, 4
@@ -267,6 +272,12 @@ FUNC codegen
     sub rcx, rax
     mov [rdi], ecx
     add rdi, 4
+%ifdef TARGET_LINUX
+    ; linux ga pake handle/IAT: runtime langsung syscall. cuma siapin buffer input
+    cmp qword [cg_inoff], 0
+    je .no_input
+    jmp .input_buf
+%endif
     BYTES 0xFFFFFFF5B9, 5
     mov r12, [pe_I]
     sub r12, [pe_D]
@@ -294,6 +305,9 @@ FUNC codegen
     lea r13d, [r12d + IAT_VALLOC]
     OPD 0x878B49, 3, r13d
     BYTES 0x48478949, 4
+%ifdef TARGET_LINUX
+.input_buf:
+%endif
     mov r13, [cg_inoff]
     lea r13d, [r13d + IN_SIZE]
     OPD 0x878D49, 3, r13d
@@ -463,11 +477,18 @@ FUNC codegen
     call fatal
 .epilogue:
     CALL_RT RT_FN_FLUSH
+%ifdef TARGET_LINUX
+    ; xor edi, edi / mov eax, 231 / syscall  (exit_group(0))
+    BYTES 0xFF31, 2
+    BYTES 0xE7B8, 5
+    BYTES 0x050F, 2
+%else
     BYTES 0xC931, 2
     mov r12, [pe_I]
     sub r12, [pe_D]
     lea r13d, [r12d + IAT_EXITPROCESS]
     OPD 0x97FF41, 3, r13d
+%endif
     call x64_text_offset
     mov rcx, rax
     call pe_finish
