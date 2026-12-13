@@ -1,0 +1,36 @@
+name: linux
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q nasm
+          command -v pwsh || sudo snap install powershell --classic
+          nasm -v
+          ld -v
+
+      - name: build
+        run: pwsh -NoProfile ./build.ps1 -Arch ${{ matrix.arch }} -Os linux
+
+      - name: version
+        run: ./build/linux-${{ matrix.arch }}/ender --version
+
+      - name: test
+        run: pwsh -NoProfile ./tests/run_tests.ps1 -Arch ${{ matrix.arch }}
