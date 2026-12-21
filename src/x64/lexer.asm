@@ -516,6 +516,9 @@ FUNC lex
     cmp qword [lx_silent], 0
     je .ls_close
     mov qword [lx_silent], 0
+    ; blok kosong: langsung ketemu ')', jadi gaada indent yang perlu dicatet
+    cmp byte [r8], ')'
+    je .next
     mov rax, [lx_depth]
     cmp rax, MAX_BLOCKS
     jae .ls_too_deep

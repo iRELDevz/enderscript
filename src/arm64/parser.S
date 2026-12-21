@@ -122,6 +122,12 @@ s_else_no_if:
 s_too_many_or:
     .ascii "more than 64 values joined with 'or' or 'and'"
     .byte 0
+s_long_cond:
+    .ascii "condition has more than 8000 comparisons"
+    .byte 0
+s_nest_blocks:
+    .ascii "blocks are nested more than 100 levels deep"
+    .byte 0
 s_exp_loopvar:
     .ascii "expected a variable name after 'for'"
     .byte 0
@@ -205,6 +211,9 @@ s_arr_input:
     .byte 0
 
     .bss
+    .p2align 3
+pg_ncmp:
+    .zero 8
     .p2align 2
 pr_depth:
     .zero (1) * 4
@@ -286,7 +295,8 @@ FUNC parse
     ldr x16, [x8]
     mov x10, x16
     adds x10, x10, #1
-    lsl x17, x10, #4
+    add x10, x10, x10, lsl #1
+    lsl x17, x10, #3
     mov x10, x17
     mov x0, x10
     bl mem_alloc
@@ -1591,8 +1601,8 @@ FUNC parse
     mov x9, x16
     cmp x9, #100
     b.lo .Lparse_gs_room
-    adrp x8, s_too_many_or
-    add x8, x8, :lo12:s_too_many_or
+    adrp x8, s_nest_blocks
+    add x8, x8, :lo12:s_nest_blocks
     add x10, x8, #0
     mov w11, w24
     mov sp, x29
@@ -1979,8 +1989,8 @@ FUNC parse
     mov x9, x16
     cmp x9, #100
     b.lo .Lparse_count_room
-    adrp x8, s_too_many_or
-    add x8, x8, :lo12:s_too_many_or
+    adrp x8, s_nest_blocks
+    add x8, x8, :lo12:s_nest_blocks
     add x10, x8, #0
     mov w11, w24
     mov sp, x29
@@ -3312,6 +3322,8 @@ new_pair:
 
 parse_cond:
     stp x29, x30, [sp, #-16]!
+    adrp x8, pg_ncmp
+    str xzr, [x8, :lo12:pg_ncmp]
     bl parse_and
 .Lparse_cond_loop:
     str x9, [sp, #-16]!
@@ -3448,6 +3460,15 @@ parse_group:
     ldp x29, x30, [sp], #16
     b syn_error
 .Lparse_group_have_op:
+    // sema sama codegen jalan rekursif per 'or'/'and', jadi harus ada batesnya
+    adrp x8, pg_ncmp
+    add x8, x8, :lo12:pg_ncmp
+    ldr x16, [x8]
+    add x16, x16, #1
+    str x16, [x8]
+    mov w17, #MAX_COND
+    cmp x16, x17
+    b.hi .Lparse_group_too_long
     adrp x8, pg_op
     add x8, x8, :lo12:pg_op
     str w13, [x8]
@@ -3600,6 +3621,12 @@ parse_group:
     adrp x8, s_too_many_or
     add x8, x8, :lo12:s_too_many_or
     add x10, x8, #0
+    mov w11, w24
+    ldp x29, x30, [sp], #16
+    b syn_error
+.Lparse_group_too_long:
+    adrp x8, s_long_cond
+    add x10, x8, :lo12:s_long_cond
     mov w11, w24
     ldp x29, x30, [sp], #16
     b syn_error

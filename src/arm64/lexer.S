@@ -1017,6 +1017,10 @@ FUNC lex
     adrp x8, lx_silent
     add x8, x8, :lo12:lx_silent
     str x17, [x8]
+    // blok kosong: langsung ketemu ')', jadi gaada indent yang perlu dicatet
+    ldrb w16, [x12]
+    cmp w16, #')'
+    b.eq .Llex_next
     adrp x8, lx_depth
     add x8, x8, :lo12:lx_depth
     ldr x16, [x8]
