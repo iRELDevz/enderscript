@@ -352,6 +352,13 @@ FUNC make_dir
 
 FUNC run_process, 16
     mov x19, x0
+    // faccessat(AT_FDCWD, path, X_OK): belum dibuat = gagal di sini, bukan di anaknya
+    mov x0, #-100
+    mov x1, x19
+    mov x2, #1
+    mov x8, #48
+    svc #0
+    cbnz x0, .Lrp_fail
     mov x0, #17
     mov x1, #0
     mov x2, #0
@@ -360,6 +367,7 @@ FUNC run_process, 16
     mov x8, #220
     svc #0
     tbnz x0, #63, .Lrp_fail
+    mov x20, x0
     cbnz x0, .Lrp_parent
     LA x1, argv_buf
     str x19, [x1]
@@ -373,11 +381,15 @@ FUNC run_process, 16
     svc #0
 .Lrp_parent:
     str wzr, [sp, #0]
+.Lrp_wait:
+    mov x0, x20
     mov x1, sp
     mov x2, #0
     mov x3, #0
     mov x8, #260
     svc #0
+    cmn x0, #4
+    b.eq .Lrp_wait
     tbnz x0, #63, .Lrp_fail
     ldr w0, [sp, #0]
     and w9, w0, #0x7F
