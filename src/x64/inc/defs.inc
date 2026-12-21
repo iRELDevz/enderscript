@@ -90,6 +90,8 @@ default rel
 %define V_NEG       1
 %define V_TYPE      2
 %define V_BAD       3
+%define VB_LIT      1
+%define VB_FAIL     2
 %define V_TOK       4
 %define V_DATA      8
 %define V_SIZE      16
@@ -159,6 +161,7 @@ default rel
 %define MAX_NODES   2000
 %define MAX_BLOCKS  100
 %define MAX_OR      64
+%define MAX_COND    8000
 %define MAX_ALEN    1048576
 %define MAX_DATA    0x60000000
 

@@ -493,6 +493,26 @@ XFUNC check_expr
     call set_const
 
 .int_result:
+    cmp byte [ebx + V_KIND], VK_EXPR
+    jne .no_fail
+    ; tandain hitungan yang bisa error pas jalan (bagi nol, index), biar gak kebuang sama fold or/and
+    mov ecx, [vr13]
+    mov al, [ecx + V_BAD]
+    cmp dword [vr12], OP_NEG
+    je .set_fail
+    mov ecx, [vr15]
+    or al, [ecx + V_BAD]
+    cmp dword [vr12], OP_DIV
+    je .may_div
+    cmp dword [vr12], OP_MOD
+    jne .set_fail
+.may_div:
+    cmp byte [ecx + V_KIND], VK_INT
+    je .set_fail
+    or al, VB_FAIL
+.set_fail:
+    mov [ebx + V_BAD], al
+.no_fail:
     mov eax, TY_INT
     XENDF
 
@@ -739,7 +759,7 @@ XFUNC check_value
     pop esi
     jmp .done
 .int_bad:
-    mov byte [ebx + V_BAD], 1
+    mov byte [ebx + V_BAD], VB_LIT
     jmp .done
 
 .str:
@@ -817,7 +837,7 @@ XFUNC check_value
     pop esi
     cmp dword [vr15], 65535
     jbe .done
-    mov byte [ebx + V_BAD], 1
+    mov byte [ebx + V_BAD], VB_LIT
     jmp .done
 
 .var:
@@ -857,13 +877,16 @@ XFUNC check_value
     pop ebx
     mov ecx, [ebx + V_DATA + 4]
     call node_ptr
+    mov dword [vr14], eax
     mov ecx, eax
     mov edx, dword [vr13]
     call check_index
-    push esi
-    mov esi, dword [vr13]
-    mov [ebx + V_DATA], esi
-    pop esi
+    mov eax, [vr13]
+    mov [ebx + V_DATA], eax
+    mov eax, [vr14]
+    cmp byte [eax + V_KIND], VK_INT
+    je .done
+    mov byte [ebx + V_BAD], VB_FAIL
     jmp .done
 .len:
     mov ecx, [ebx + V_TOK]
@@ -935,8 +958,8 @@ XFUNC check_value
 
 XFUNC value_finish
     mov ebx, ecx
-    cmp byte [ebx + V_BAD], 0
-    je .ok
+    test byte [ebx + V_BAD], VB_LIT
+    jz .ok
     call msg_reset
     cmp byte [ebx + V_KIND], VK_INT
     jne .str
@@ -2266,7 +2289,7 @@ XFUNC pool_compact
     mov [pc_new], eax
     mov dword [pc_len], 0
     mov ecx, [g_npieces]
-    add ecx, [g_nstmt]
+    add ecx, [g_nparts]
     shl ecx, 1
     mov eax, 16
 .cap:
@@ -2449,7 +2472,7 @@ XFUNC intern
     mov eax, [esi + ecx]
     mov edx, dword [vr13]
     sub edx, ecx
-    cmp edx, 8
+    cmp edx, 4
     jae .hash_full
     push ecx
     lea ecx, [edx * 8]
@@ -2461,7 +2484,10 @@ XFUNC intern
 .hash_full:
     xor ebx, eax
     imul ebx, dword [vr9]
-    add ecx, 8
+    mov eax, ebx
+    shr eax, 15
+    xor ebx, eax
+    add ecx, 4
     jmp .hash
 .hashed:
     mov dword [vr14], ebx
@@ -2508,7 +2534,7 @@ XFUNC intern
     xor eax, [edi + ecx]
     mov edx, dword [vr13]
     sub edx, ecx
-    cmp edx, 8
+    cmp edx, 4
     jae .cmp_full
     push ecx
     lea ecx, [edx * 8]
@@ -2520,7 +2546,7 @@ XFUNC intern
 .cmp_full:
     test eax, eax
     jnz .next
-    add ecx, 8
+    add ecx, 4
     jmp .cmp_loop
 .cmp_equal:
     push ebx
@@ -2683,6 +2709,11 @@ XFUNC check_cond
     mov eax, esi
 .store_type:
     mov [ebx + V_TYPE], al
+    mov edx, [vr13]
+    mov cl, [edx + V_BAD]
+    mov edx, [vr15]
+    or cl, [edx + V_BAD]
+    mov [ebx + V_BAD], cl
     push ebx
     mov ebx, [vr13]
     movzx edi, byte [ebx + V_KIND]
@@ -2829,23 +2860,28 @@ XFUNC check_cond
     call copy_node
     XENDF
 .or_right:
-    push ebx
-    mov ebx, [vr15]
-    cmp byte [ebx + V_KIND], VK_BOOL
-    pop ebx
+    mov eax, [vr15]
+    cmp byte [eax + V_KIND], VK_BOOL
     jne .or_done
-    push ebx
-    mov ebx, [vr15]
-    cmp dword [ebx + V_DATA], 0
-    pop ebx
-    jne .or_true
+    cmp dword [eax + V_DATA], 0
+    jne .or_drop
     mov ecx, dword [vr13]
     call copy_node
     XENDF
+.or_drop:
+    mov eax, [vr13]
+    test byte [eax + V_BAD], VB_FAIL
+    jnz .or_done
 .or_true:
     mov eax, 1
     call make_bool_const
+    XENDF
 .or_done:
+    mov ecx, [vr13]
+    mov al, [ecx + V_BAD]
+    mov ecx, [vr15]
+    or al, [ecx + V_BAD]
+    mov [ebx + V_BAD], al
     XENDF
 
 .and:
@@ -2873,24 +2909,24 @@ XFUNC check_cond
     call copy_node
     XENDF
 .and_right:
-    push ebx
-    mov ebx, [vr15]
-    cmp byte [ebx + V_KIND], VK_BOOL
-    pop ebx
+    mov eax, [vr15]
+    cmp byte [eax + V_KIND], VK_BOOL
     jne .and_done
-    push ebx
-    mov ebx, [vr15]
-    cmp dword [ebx + V_DATA], 0
-    pop ebx
-    je .and_false
+    cmp dword [eax + V_DATA], 0
+    je .and_drop
     mov ecx, dword [vr13]
     call copy_node
     XENDF
+.and_drop:
+    mov eax, [vr13]
+    test byte [eax + V_BAD], VB_FAIL
+    jnz .or_done
 .and_false:
     xor eax, eax
     call make_bool_const
-.and_done:
     XENDF
+.and_done:
+    jmp .or_done
 
 .bad_ordered_left:
     mov esi, dword [vr14]

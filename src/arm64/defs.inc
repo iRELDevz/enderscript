@@ -83,11 +83,14 @@
 #define CMP_LE       5
 #define CMP_GE       6
 #define MAX_NEST     4200
+#define MAX_COND     8000
 #define MAX_ELIF     2000
 #define V_KIND       0
 #define V_NEG        1
 #define V_TYPE       2
 #define V_BAD        3
+#define VB_LIT       1
+#define VB_FAIL      2
 #define V_TOK        4
 #define V_DATA       8
 #define V_SIZE       16
@@ -167,6 +170,8 @@
 #define RT_INPOS      80
 #define RT_INLEFT     88
 #define RT_VALLOC     96
+#define RT_RDBUF      104
+#define RD_SIZE       65536
 #define RT_VARS       128
 #define RT_BUF_SIZE   65536
 
