@@ -348,6 +348,17 @@ rt_read_line:
     jz .eof
     mov dword [ebp], 0
     mov [ebp + 4], eax
+    ; bacaan pertama: BOM utf-8 bukan bagian dari input, lewatin
+    cmp dword [ebp + 8], 0
+    jne .scan
+    mov dword [ebp + 8], 1
+    cmp eax, 3
+    jb .scan
+    mov eax, [ebp + 16]
+    and eax, 0xFFFFFF
+    cmp eax, 0xBFBBEF
+    jne .scan
+    mov dword [ebp], 3
     jmp .scan
 .nl:
     mov [ebp], ecx

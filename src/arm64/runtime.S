@@ -197,7 +197,6 @@ rt_read_line:
     stp x19, x20, [sp, #16]
     stp x21, x22, [sp, #32]
     str w0, [sp, #48]
-    bl rt_flush
     ldr w9, [x28, #RT_INLEFT]
     mov w10, #65536
     cmp w9, w10
@@ -226,40 +225,92 @@ rt_read_line:
     mov w9, #IN_SIZE
     str w9, [x28, #RT_INLEFT]
 3:  ldr x19, [x28, #RT_INPOS]
+    ldr x22, [x28, #RT_RDBUF]
     mov x20, #0
     mov w21, #0
-1:
+.Lrl_scan:
+    ldp w9, w10, [x22]
+    cmp w9, w10
+    b.hs .Lrl_refill
+    mov w21, #1
+    add x11, x22, #16
+    mov w14, #65535
+    movi v2.16b, #10
+    // 16 byte sekali jalan selama masih muat di dua sisi
+1:  add w12, w9, #16
+    add w13, w20, #16
+    cmp w12, w10
+    ccmp w13, w14, #2, ls
+    b.hi 2f
+    ldr q0, [x11, x9]
+    cmeq v1.16b, v0.16b, v2.16b
+    str q0, [x19, x20]
+    shrn v1.8b, v1.8h, #4
+    fmov x15, d1
+    cbnz x15, 4f
+    mov w9, w12
+    mov w20, w13
+    b 1b
+4:  rbit x15, x15
+    clz x15, x15
+    add w20, w20, w15, lsr #2
+    add w9, w9, w15, lsr #2
+    add w9, w9, #1
+    b .Lrl_nl
+2:  cmp w9, w10
+    b.hs 6f
+    ldrb w12, [x11, x9]
+    add w9, w9, #1
+    cmp w12, #10
+    b.eq .Lrl_nl
+    cmp w20, w14
+    b.hs 2b
+    strb w12, [x19, x20]
+    add w20, w20, #1
+    b 2b
+6:  str w9, [x22]
+.Lrl_refill:
+    bl rt_flush
 #if defined(TARGET_WINDOWS)
     ldr x0, [x28, #RT_STDIN]
-    add x1, sp, #56
-    mov w2, #1
+    add x1, x22, #16
+    mov w2, #RD_SIZE
     add x3, sp, #52
     str wzr, [sp, #52]
     mov x4, #0
     ldr x16, [x28, #RT_READFILE]
     blr x16
     cbz w0, .Lrl_eof
-    ldr w9, [sp, #52]
-    cbz w9, .Lrl_eof
+    ldr w0, [sp, #52]
+    cbz w0, .Lrl_eof
 #else
     mov x0, #0
-    add x1, sp, #56
-    mov x2, #1
+    add x1, x22, #16
+    mov x2, #RD_SIZE
     mov x8, #63
     svc #0
-    cmp x0, #1
-    b.ne .Lrl_eof
+    cmp x0, #0
+    b.le .Lrl_eof
 #endif
-    mov w21, #1
-    ldrb w9, [sp, #56]
-    cmp w9, #10
-    b.eq .Lrl_done
-    mov w10, #65535
-    cmp w20, w10
-    b.hs 1b
-    strb w9, [x19, x20]
-    add x20, x20, #1
-    b 1b
+    // bacaan pertama: BOM utf-8 bukan bagian dari input, lewatin
+    mov w9, #0
+    ldr w10, [x22, #8]
+    cbnz w10, 5f
+    mov w10, #1
+    str w10, [x22, #8]
+    cmp w0, #3
+    b.lo 5f
+    ldr w10, [x22, #16]
+    and w10, w10, #0xFFFFFF
+    MOV32 w11, 0xBFBBEF
+    cmp w10, w11
+    b.ne 5f
+    mov w9, #3
+5:  stp w9, w0, [x22]
+    b .Lrl_scan
+.Lrl_nl:
+    str w9, [x22]
+    b .Lrl_done
 .Lrl_eof:
     cbnz w21, .Lrl_done
     mov x0, #0
@@ -279,6 +330,7 @@ rt_read_line:
     ldp x21, x22, [sp, #32]
     ldp x29, x30, [sp], #64
     ret
+
 .Lrl_full:
     ldr w0, [sp, #48]
     adr x9, rt_s_inbig

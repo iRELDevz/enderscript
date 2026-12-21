@@ -79,7 +79,7 @@ if ($Os -eq 'linux') {
         if ($LASTEXITCODE -ne 0) { Stop-Build ('clang on ' + $f.Name) }
         $objs += $obj
     }
-    & lld-link -nologo -entry:start -subsystem:console -nodefaultlib ('-out:' + $exe) @objs $lib
+    & lld-link -nologo -entry:start -subsystem:console -stack:0x200000 -nodefaultlib ('-out:' + $exe) @objs $lib
     if ($LASTEXITCODE -ne 0) { Stop-Build 'lld-link' }
 } else {
     $fmt = 'win64'

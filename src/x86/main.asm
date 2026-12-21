@@ -332,14 +332,9 @@ start:
     call exe_path
     mov [out_path], eax
     mov ecx, eax
-    call read_file
-    test eax, eax
-    jz .not_built
-    mov ecx, [out_path]
     call run_process
     cmp eax, -1
     jne .run_exit
-.not_built:
     mov ecx, s_err_q
     call write_errz
     mov ecx, [out_path]

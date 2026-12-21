@@ -428,14 +428,9 @@ start:
     call exe_path
     mov r13, rax
     mov rcx, r13
-    call read_file
-    test rax, rax
-    jz .not_built
-    mov rcx, r13
     call run_process
     cmp eax, -1
     jne .run_exit
-.not_built:
     mov rcx, r13
     call zlen
     mov rdx, rax
