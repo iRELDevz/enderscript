@@ -367,13 +367,10 @@ start:
 1:  mov x0, x22
     bl exe_path
     mov x23, x0
-    bl read_file
-    cbz x0, 2f
-    mov x0, x23
     bl run_process
     cmn x0, #1
     b.ne .Lst_exit
-2:  LA x0, s_err_q
+    LA x0, s_err_q
     bl write_errz
     mov x0, x23
     bl write_errz
