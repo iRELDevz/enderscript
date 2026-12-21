@@ -43,6 +43,8 @@ s_exp_colon_e db "expected ':' after 'else'", 0
 s_exp_blk_els db "expected an indented block after 'else'", 0
 s_else_no_if  db "'else' must follow an 'if' block", 0
 s_too_many_or db "more than 64 values joined with 'or' or 'and'", 0
+s_long_cond   db "condition has more than 8000 comparisons", 0
+s_nest_blocks db "blocks are nested more than 100 levels deep", 0
 s_exp_loopvar db "expected a variable name after 'for'", 0
 s_exp_in      db "expected 'in' after the loop variable", 0
 s_exp_range   db "expected 'range' after 'in'", 0
@@ -86,6 +88,7 @@ ps_vstack resq 2 * (MAX_ELIF + 1)
 pr_bmsg  resq 1
 ps_stack resq MAX_BLOCKS + 1
 pg_nops  resq 1
+pg_ncmp  resq 1
 pg_ops   resd MAX_OR
 pg_conn  resd MAX_OR
 pg_oracc resd 1
@@ -130,7 +133,8 @@ XFUNC parse
     mov dword [vr14], eax
     mov ecx, [g_ntok]
     inc ecx
-    shl ecx, 4
+    lea ecx, [ecx + ecx * 2]
+    shl ecx, 3
     call mem_alloc
     mov [g_parts], eax
     mov ecx, [g_ntok]
@@ -912,7 +916,7 @@ XFUNC parse
     mov eax, [ps_gn]
     cmp eax, MAX_BLOCKS
     jb .gs_room
-    SYNERR s_too_many_or
+    SYNERR s_nest_blocks
 .gs_room:
     push ebx
     mov ebx, [vr14]
@@ -1145,7 +1149,7 @@ XFUNC parse
     mov eax, [ps_depth]
     cmp eax, MAX_BLOCKS
     jb .count_room
-    SYNERR s_too_many_or
+    SYNERR s_nest_blocks
 .count_room:
     lea ecx, [ps_pflag]
     mov byte [ecx + eax], 1
@@ -2029,6 +2033,7 @@ new_pair:
     ret
 
 parse_cond:
+    mov dword [pg_ncmp], 0
     call parse_and
 .loop:
     push eax
@@ -2078,6 +2083,10 @@ parse_and:
 
 parse_group:
     mov dword [pg_nops], 0
+    ; sema sama codegen jalan rekursif per 'or'/'and', jadi harus ada batesnya
+    inc dword [pg_ncmp]
+    cmp dword [pg_ncmp], MAX_COND
+    ja .too_long
 .operand:
     mov eax, [pg_nops]
     cmp eax, MAX_OR
@@ -2212,3 +2221,5 @@ parse_group:
     ret
 .too_many:
     SYNERR s_too_many_or
+.too_long:
+    SYNERR s_long_cond

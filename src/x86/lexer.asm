@@ -610,6 +610,10 @@ XFUNC lex
     cmp dword [lx_silent], 0
     je .ls_close
     mov dword [lx_silent], 0
+    ; blok kosong: langsung ketemu ')', jadi gaada indent yang perlu dicatet
+    mov eax, [vr8]
+    cmp byte [eax], ')'
+    je .next
     mov eax, [lx_depth]
     cmp eax, MAX_BLOCKS
     jae .ls_too_deep
