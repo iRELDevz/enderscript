@@ -258,6 +258,7 @@ if a or b is "Hellowin":
 | `or` | one or both sides are true | conditions |
 
 - `and` binds tighter than `or`. Evaluation stops as soon as the result is known.
+- One condition can hold up to 8000 comparisons.
 - Short form: `x or y is Z` means `x is Z or y is Z`, and `x and y is Z` means `x is Z and y is Z`.
 - Strings are compared by content and can be compared with `null`.
 - `if`, `elif`, and `else` lines end with `:`. The block body is indented deeper. Any number of spaces works as long as it is the same within one block, and tabs cannot be mixed with spaces.
@@ -662,6 +663,7 @@ if a or b is "Hellowin":
 | `or` | salah satu atau kedua sisi benar | kondisi |
 
 - `and` lebih kuat dari `or`. Pengecekan berhenti begitu hasilnya sudah pasti.
+- Satu kondisi bisa berisi sampai 8000 perbandingan.
 - Bentuk singkat: `x or y is Z` artinya `x is Z or y is Z`, dan `x and y is Z` artinya `x is Z and y is Z`.
 - Str dibandingkan isinya, dan boleh dibandingkan dengan `null`.
 - Baris `if`, `elif`, dan `else` diakhiri `:`. Isi blok ditulis menjorok lebih dalam. Jumlah spasinya bebas asal sama dalam satu blok, dan tab tidak boleh dicampur dengan spasi.
@@ -1066,6 +1068,7 @@ if a or b is "Hellowin":
 | `or` | どちらか一方または両方が真 | 条件 |
 
 - `and` は `or` より優先されます。結果が確定した時点で評価を止めます。
+- 1 つの条件に書ける比較は 8000 個までです。
 - 省略形: `x or y is Z` は `x is Z or y is Z`、`x and y is Z` は `x is Z and y is Z` を意味します。
 - 文字列は内容で比較され、`null` と比較することもできます。
 - `if`、`elif`、`else` の行は `:` で終わります。ブロックの中身はより深くインデントします。スペースの数は自由ですが、1 つのブロック内では同じにする必要があり、タブとスペースを混在させることはできません。
@@ -1470,6 +1473,7 @@ if a or b is "Hellowin":
 | `or` | 一边或两边为真 | 条件 |
 
 - `and` 的优先级高于 `or`。结果一旦确定就停止求值。
+- 一个条件最多可以有 8000 个比较。
 - 简写形式: `x or y is Z` 表示 `x is Z or y is Z`，`x and y is Z` 表示 `x is Z and y is Z`。
 - 字符串按内容比较，也可以与 `null` 比较。
 - `if`、`elif` 和 `else` 行以 `:` 结尾。代码块内容需要更深的缩进。空格数量不限，但同一代码块内必须一致，且不能混用制表符和空格。
