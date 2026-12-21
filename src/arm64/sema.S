@@ -638,6 +638,27 @@ FUNC check_expr
     bl set_const
 
 .Lcheck_expr_int_result:
+    ldrb w16, [x19, #V_KIND]
+    cmp w16, #VK_EXPR
+    b.ne .Lcheck_expr_no_fail
+    // tandain hitungan yang bisa error pas jalan (bagi nol, index), biar gak kebuang sama fold or/and
+    ldrb w10, [x24, #V_BAD]
+    cmp w23, #OP_NEG
+    b.eq .Lcheck_expr_set_fail
+    ldrb w16, [x26, #V_BAD]
+    orr w10, w10, w16
+    cmp w23, #OP_DIV
+    b.eq .Lcheck_expr_may_div
+    cmp w23, #OP_MOD
+    b.ne .Lcheck_expr_set_fail
+.Lcheck_expr_may_div:
+    ldrb w16, [x26, #V_KIND]
+    cmp w16, #VK_INT
+    b.eq .Lcheck_expr_set_fail
+    orr w10, w10, #VB_FAIL
+.Lcheck_expr_set_fail:
+    strb w10, [x19, #V_BAD]
+.Lcheck_expr_no_fail:
     mov w9, #1
     mov sp, x29
     ldp x19, x20, [sp, #16]
@@ -1099,8 +1120,14 @@ FUNC check_value
     bl node_ptr
     mov x10, x9
     mov w11, w24
+    mov x20, x10
     bl check_index
     stur w24, [x19, #8]
+    ldrb w16, [x20, #V_KIND]
+    cmp w16, #VK_INT
+    b.eq .Lcheck_value_done
+    mov w16, #VB_FAIL
+    strb w16, [x19, #V_BAD]
     b .Lcheck_value_done
 .Lcheck_value_len:
     ldur w16, [x19, #4]
@@ -1209,9 +1236,8 @@ FUNC check_value
 
 FUNC value_finish
     mov x19, x10
-    ldurb w16, [x19, #3]
-    cmp w16, #0
-    b.eq .Lvalue_finish_ok
+    ldrb w16, [x19, #V_BAD]
+    tbz w16, #0, .Lvalue_finish_ok
     bl msg_reset
     ldurb w16, [x19, #0]
     cmp w16, #1
@@ -3405,6 +3431,10 @@ FUNC check_cond
 .Lcheck_cond_store_type:
     and w17, w9, #0xff
     sturb w17, [x19, #2]
+    ldrb w10, [x24, #V_BAD]
+    ldrb w16, [x26, #V_BAD]
+    orr w10, w10, w16
+    strb w10, [x19, #V_BAD]
     ldurb w21, [x24, #0]
     ldurb w10, [x26, #0]
     cmp w9, #2
@@ -3541,7 +3571,7 @@ FUNC check_cond
     b.ne .Lcheck_cond_or_done
     ldur x16, [x26, #8]
     cmp x16, #0
-    b.ne .Lcheck_cond_or_true
+    b.ne .Lcheck_cond_or_drop
     mov x10, x24
     bl copy_node
     mov sp, x29
@@ -3552,10 +3582,25 @@ FUNC check_cond
     ldp x27, x28, [sp, #80]
     ldp x29, x30, [sp], #96
     ret
+.Lcheck_cond_or_drop:
+    ldrb w16, [x24, #V_BAD]
+    tbnz w16, #1, .Lcheck_cond_or_done
 .Lcheck_cond_or_true:
     mov w9, #1
     bl make_bool_const
+    mov sp, x29
+    ldp x19, x20, [sp, #16]
+    ldp x21, x22, [sp, #32]
+    ldp x23, x24, [sp, #48]
+    ldp x25, x26, [sp, #64]
+    ldp x27, x28, [sp, #80]
+    ldp x29, x30, [sp], #96
+    ret
 .Lcheck_cond_or_done:
+    ldrb w10, [x24, #V_BAD]
+    ldrb w16, [x26, #V_BAD]
+    orr w10, w10, w16
+    strb w10, [x19, #V_BAD]
     mov sp, x29
     ldp x19, x20, [sp, #16]
     ldp x21, x22, [sp, #32]
@@ -3600,7 +3645,7 @@ FUNC check_cond
     b.ne .Lcheck_cond_and_done
     ldur x16, [x26, #8]
     cmp x16, #0
-    b.eq .Lcheck_cond_and_false
+    b.eq .Lcheck_cond_and_drop
     mov x10, x24
     bl copy_node
     mov sp, x29
@@ -3611,10 +3656,12 @@ FUNC check_cond
     ldp x27, x28, [sp, #80]
     ldp x29, x30, [sp], #96
     ret
+.Lcheck_cond_and_drop:
+    ldrb w16, [x24, #V_BAD]
+    tbnz w16, #1, .Lcheck_cond_or_done
 .Lcheck_cond_and_false:
     eor w9, w9, w9
     bl make_bool_const
-.Lcheck_cond_and_done:
     mov sp, x29
     ldp x19, x20, [sp, #16]
     ldp x21, x22, [sp, #32]
@@ -3623,6 +3670,8 @@ FUNC check_cond
     ldp x27, x28, [sp, #80]
     ldp x29, x30, [sp], #96
     ret
+.Lcheck_cond_and_done:
+    b .Lcheck_cond_or_done
 
 .Lcheck_cond_bad_ordered_left:
     mov w20, w25

@@ -378,6 +378,24 @@ FUNC check_expr
     call set_const
 
 .int_result:
+    cmp byte [rbx + V_KIND], VK_EXPR
+    jne .no_fail
+    ; tandain hitungan yang bisa error pas jalan (bagi nol, index), biar gak kebuang sama fold or/and
+    mov al, [r13 + V_BAD]
+    cmp r12d, OP_NEG
+    je .set_fail
+    or al, [r15 + V_BAD]
+    cmp r12d, OP_DIV
+    je .may_div
+    cmp r12d, OP_MOD
+    jne .set_fail
+.may_div:
+    cmp byte [r15 + V_KIND], VK_INT
+    je .set_fail
+    or al, VB_FAIL
+.set_fail:
+    mov [rbx + V_BAD], al
+.no_fail:
     mov eax, TY_INT
     ENDF
 
@@ -566,7 +584,7 @@ FUNC check_value
     mov [rbx + V_DATA], r8
     jmp .done
 .int_bad:
-    mov byte [rbx + V_BAD], 1
+    mov byte [rbx + V_BAD], VB_LIT
     jmp .done
 
 .str:
@@ -619,7 +637,7 @@ FUNC check_value
     mov [rbx + V_DATA], rax
     cmp r15, 65535
     jbe .done
-    mov byte [rbx + V_BAD], 1
+    mov byte [rbx + V_BAD], VB_LIT
     jmp .done
 
 .var:
@@ -653,10 +671,14 @@ FUNC check_value
     movzx r12d, word [rax + VR_TYPE]
     mov ecx, [rbx + V_DATA + 4]
     call node_ptr
+    mov r14, rax
     mov rcx, rax
     mov edx, r13d
     call check_index
     mov [rbx + V_DATA], r13d
+    cmp byte [r14 + V_KIND], VK_INT
+    je .done
+    mov byte [rbx + V_BAD], VB_FAIL
     jmp .done
 .len:
     mov ecx, [rbx + V_TOK]
@@ -716,8 +738,8 @@ FUNC check_value
 
 FUNC value_finish
     mov rbx, rcx
-    cmp byte [rbx + V_BAD], 0
-    je .ok
+    test byte [rbx + V_BAD], VB_LIT
+    jz .ok
     call msg_reset
     cmp byte [rbx + V_KIND], VK_INT
     jne .str
@@ -1636,7 +1658,7 @@ FUNC pool_compact
     mov [pc_new], rax
     mov qword [pc_len], 0
     mov rcx, [g_npieces]
-    add rcx, [g_nstmt]
+    add rcx, [g_nparts]
     shl rcx, 1
     mov eax, 16
 .cap:
@@ -1759,6 +1781,9 @@ FUNC intern
 .hash_full:
     xor rbx, rax
     imul rbx, r9
+    mov rax, rbx
+    shr rax, 32
+    xor rbx, rax
     add rcx, 8
     jmp .hash
 .hashed:
@@ -1903,6 +1928,9 @@ FUNC check_cond
     mov eax, esi
 .store_type:
     mov [rbx + V_TYPE], al
+    mov cl, [r13 + V_BAD]
+    or cl, [r15 + V_BAD]
+    mov [rbx + V_BAD], cl
     movzx edi, byte [r13 + V_KIND]
     movzx ecx, byte [r15 + V_KIND]
     cmp eax, TY_STR
@@ -2010,14 +2038,21 @@ FUNC check_cond
     cmp byte [r15 + V_KIND], VK_BOOL
     jne .or_done
     cmp qword [r15 + V_DATA], 0
-    jne .or_true
+    jne .or_drop
     mov rcx, r13
     call copy_node
     ENDF
+.or_drop:
+    test byte [r13 + V_BAD], VB_FAIL
+    jnz .or_done
 .or_true:
     mov eax, 1
     call make_bool_const
+    ENDF
 .or_done:
+    mov al, [r13 + V_BAD]
+    or al, [r15 + V_BAD]
+    mov [rbx + V_BAD], al
     ENDF
 
 .and:
@@ -2042,15 +2077,19 @@ FUNC check_cond
     cmp byte [r15 + V_KIND], VK_BOOL
     jne .and_done
     cmp qword [r15 + V_DATA], 0
-    je .and_false
+    je .and_drop
     mov rcx, r13
     call copy_node
     ENDF
+.and_drop:
+    test byte [r13 + V_BAD], VB_FAIL
+    jnz .or_done
 .and_false:
     xor eax, eax
     call make_bool_const
-.and_done:
     ENDF
+.and_done:
+    jmp .or_done
 
 .bad_ordered_left:
     mov esi, r14d
