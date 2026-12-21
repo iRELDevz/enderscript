@@ -35,7 +35,7 @@ function Show-Text([string]$Text) {
     return $Text
 }
 
-function Invoke-Native([string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory, [string]$InputText = $null) {
+function Invoke-Native([string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory, [byte[]]$InputBytes = $null) {
     $quoted = @()
     foreach ($a in $Arguments) {
         if ($a -eq '' -or $a -match '\s') { $quoted += ('"' + $a + '"') } else { $quoted += $a }
@@ -50,7 +50,10 @@ function Invoke-Native([string]$Exe, [string[]]$Arguments, [string]$WorkingDirec
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardInput = $true
     $proc = [System.Diagnostics.Process]::Start($psi)
-    if ($InputText) { $proc.StandardInput.Write($InputText) }
+    if ($InputBytes) {
+        $proc.StandardInput.BaseStream.Write($InputBytes, 0, $InputBytes.Length)
+        $proc.StandardInput.BaseStream.Flush()
+    }
     $proc.StandardInput.Close()
     $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
     $stderrTask = $proc.StandardError.ReadToEndAsync()
@@ -171,9 +174,9 @@ foreach ($f in $runCases) {
         continue
     }
     $inPath = Join-Path $f.DirectoryName ($name + '.in')
-    $inText = $null
-    if (Test-Path -LiteralPath $inPath) { $inText = [System.IO.File]::ReadAllText($inPath) }
-    $r = Invoke-Native $compiler @($f.Name) $f.DirectoryName $inText
+    $inBytes = $null
+    if (Test-Path -LiteralPath $inPath) { $inBytes = [System.IO.File]::ReadAllBytes($inPath) }
+    $r = Invoke-Native $compiler @($f.Name) $f.DirectoryName $inBytes
     $expected = Normalize-Text $expectedOut
     $actual = Normalize-Text $r.Stdout
     $ok = ($r.ExitCode -eq 0 -and $actual -eq $expected)
@@ -215,11 +218,58 @@ if (Test-Selected 'input_big') {
     [void]$sb.Append("awal`n")
     for ($i = 0; $i -lt $n; $i++) { [void]$sb.Append(('baris{0:D6}' -f $i) + ('x' * 40) + "`n") }
     [void]$sb.Append("akhir`n")
-    $r = Invoke-Native $compiler @('input_big.es') $dir $sb.ToString()
+    $r = Invoke-Native $compiler @('input_big.es') $dir ([Text.Encoding]::ASCII.GetBytes($sb.ToString()))
     $expected = 'awal ' + $n + ' ' + ('baris{0:D6}' -f ($n - 1)) + ('x' * 40) + ' akhir'
     $actual = (Normalize-Text $r.Stdout).Trim()
     Write-Result 'run\input_big' ($r.ExitCode -eq 0 -and $actual -eq $expected) @(
         ('expected: exit 0, stdout: ' + $expected),
+        ('actual: exit ' + $r.ExitCode + ', stdout: ' + (Show-Text $actual) + ', stderr: ' + (Normalize-Text $r.Stderr).Trim())
+    )
+}
+
+# yang isinya kegedean buat ditaro di repo dibikin di sini
+if (Test-Selected 'cond_max') {
+    $dir = Join-Path $PSScriptRoot 'out'
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+    foreach ($n in 8000, 8001) {
+        $isi = 'x is ' + ((1..$n) -join ' or x is ')
+        [IO.File]::WriteAllText((Join-Path $dir "cond_$n.es"), "x.int = 8000`nif ${isi}:`n  print>>""ok""`n")
+    }
+    $r = Invoke-Native $compiler @('cond_8000.es') $dir
+    $actual = (Normalize-Text $r.Stdout).Trim()
+    Write-Result 'run\cond_max' ($r.ExitCode -eq 0 -and $actual -eq 'ok') @(
+        ('expected: exit 0, stdout: ok'),
+        ('actual: exit ' + $r.ExitCode + ', stdout: ' + (Show-Text $actual) + ', stderr: ' + (Normalize-Text $r.Stderr).Trim())
+    )
+    $r = Invoke-Native $compiler @('run', 'cond_8000.es') $dir
+    $actual = (Normalize-Text $r.Stdout).Trim()
+    Write-Result 'run\run_again' ($r.ExitCode -eq 0 -and $actual -eq 'ok') @(
+        ('expected: exit 0, stdout: ok'),
+        ('actual: exit ' + $r.ExitCode + ', stdout: ' + (Show-Text $actual) + ', stderr: ' + (Normalize-Text $r.Stderr).Trim())
+    )
+    $r = Invoke-Native $compiler @('run', 'not_built.es') $dir
+    $actual = (Normalize-Text $r.Stderr).Trim()
+    Write-Result 'fail\run_not_built' ($r.ExitCode -eq 1 -and $actual.Contains('is not built yet')) @(
+        ('expected: exit 1, stderr: ... is not built yet ...'),
+        ('actual: exit ' + $r.ExitCode + ', stderr: ' + (Show-Text $actual))
+    )
+    $r = Invoke-Native $compiler @('cond_8001.es') $dir
+    $actual = (Normalize-Text $r.Stderr).Trim()
+    Write-Result 'check\err\cond_long' ($r.ExitCode -eq 1 -and $actual.EndsWith('syntax error: condition has more than 8000 comparisons')) @(
+        ('expected: exit 1, stderr: ... condition has more than 8000 comparisons'),
+        ('actual: exit ' + $r.ExitCode + ', stderr: ' + (Show-Text $actual))
+    )
+}
+
+if (Test-Selected 'nodes_many') {
+    $dir = Join-Path $PSScriptRoot 'out'
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+    $isi = 'if ' + ('a or ' * 63) + "a is 3:`n  n = n + 1`n"
+    [IO.File]::WriteAllText((Join-Path $dir 'nodes_many.es'), "a.int = 3`nn.int = 0`n" + ($isi * 400) + "print>>n`n")
+    $r = Invoke-Native $compiler @('nodes_many.es') $dir
+    $actual = (Normalize-Text $r.Stdout).Trim()
+    Write-Result 'run\nodes_many' ($r.ExitCode -eq 0 -and $actual -eq '400') @(
+        ('expected: exit 0, stdout: 400'),
         ('actual: exit ' + $r.ExitCode + ', stdout: ' + (Show-Text $actual) + ', stderr: ' + (Normalize-Text $r.Stderr).Trim())
     )
 }
