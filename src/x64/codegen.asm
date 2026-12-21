@@ -74,6 +74,9 @@ ja_step    resd 1
 ja_first   resd 1
 ja_end     resd 1
 ja_start   resq 1
+ja_sv_top  resq 1
+ja_sv_np   resq 1
+ja_sv_nlp  resq 1
 ja_A       resd 1
 ja_B       resd 1
 ja_k       resd 1
@@ -100,6 +103,7 @@ cg_dleft   resd 1
 cg_nonneg  resd 1
 cg_extra   resq 1
 cg_inoff   resq 1
+ad_self    resd 1
 ix_c       resd 1
 ix_node    resd 1
 sv_t       resd 1
@@ -2680,6 +2684,47 @@ tree_uses:
 .r:
     ret
 
+; ecx = node, edx = variabel array, eax = 1 kalo ada elemennya yang dibaca
+tree_reads:
+    call node_addr
+    movzx r8d, byte [rax + V_KIND]
+    cmp r8d, VK_ELEM
+    je .elem
+    cmp r8d, VK_EXPR
+    je .expr
+    cmp r8d, VK_CMP
+    je .both
+    cmp r8d, VK_OR
+    je .both
+    cmp r8d, VK_AND
+    je .both
+    xor eax, eax
+    ret
+.elem:
+    cmp [rax + V_DATA], edx
+    je .yes
+    mov ecx, [rax + V_DATA + 4]
+    jmp tree_reads
+.yes:
+    mov eax, 1
+    ret
+.expr:
+    cmp byte [rax + V_NEG], OP_NEG
+    jne .both
+    mov ecx, [rax + V_DATA]
+    jmp tree_reads
+.both:
+    push rax
+    mov ecx, [rax + V_DATA]
+    call tree_reads
+    pop rcx
+    test eax, eax
+    jnz .r
+    mov ecx, [rcx + V_DATA + 4]
+    jmp tree_reads
+.r:
+    ret
+
 stmt_ptr:
     mov rax, rcx
     shl rax, 5
@@ -3298,6 +3343,13 @@ try_jump_ahead:
     test edx, edx
     jnz .pick
     mov [ja_u], r8d
+    ; simpen dulu keadaan loopnya, kalo kegedean bisa dibalikin utuh
+    mov rax, [rsi + 16]
+    mov [ja_sv_top], rax
+    mov rax, [cg_npatch]
+    mov [ja_sv_np], rax
+    mov rax, [cg_nlp]
+    mov [ja_sv_nlp], rax
 
     call jv_check
     test eax, eax
@@ -3431,6 +3483,12 @@ try_jump_ahead:
     imul eax, [ja_a]
     add eax, [ja_b]
     mov [ja_B], eax
+    ; dicek tiap salinan, jangan sampe buffer keburu kelewat
+    mov rax, rdi
+    sub rax, [ja_start]
+    add rax, [cg_extra]
+    cmp rax, 65536
+    ja .rewind
     mov eax, [ja_k]
     inc eax
     mov [ja_k], eax
@@ -3477,6 +3535,14 @@ try_jump_ahead:
     ret
 .rewind:
     mov rdi, [ja_start]
+    mov rax, [ja_sv_top]
+    mov [rsi + 16], rax
+    mov qword [rsi + 112], 0
+    mov rax, [ja_sv_np]
+    mov [cg_npatch], rax
+    mov rax, [ja_sv_nlp]
+    mov [cg_nlp], rax
+    call kv_invalidate
 .no:
     xor eax, eax
     ret
@@ -3938,7 +4004,7 @@ range_setup:
     call rg_add
     mov rdx, [rg_state]
     mov dword [rdx + rcx * 4], -2
-    mov r8d, 0x7FFFFFFE
+    mov r8d, 0x7FFFFFFF
     mov eax, [r12 + S_PARTS]
     mov rdx, [g_roots]
     mov eax, [rdx + rax * 4]
@@ -6760,6 +6826,8 @@ emit_loop_head:
 .for_head:
     cmp qword [rsi + 40], 0
     je .for_simd
+    ; yang disimpen max(n, 0) + 1, jadi buntutnya cukup jne dan n = 2147483647 tetep kelar
+    BYTES 0xC0FFD021D2F799, 7
     mov ecx, [rsi + 48]
     OPD 0x878941, 3, ecx
     jmp .for_init
@@ -6826,7 +6894,7 @@ emit_loop_head:
     inc r8d
     or r8d, 0x40
     mov [rax + rcx], r8b
-    mov r8d, 0x7FFFFFFE
+    mov r8d, 0x7FFFFFFF
     cmp qword [rsi + 40], 0
     jne .alias_hi
     mov r8, [rsi + 48]
@@ -6859,6 +6927,15 @@ emit_loop_head:
     call try_jump_ahead
     pop rbx
     pop rsi
+    ret
+
+; edx = max(n, 0) + 1, nilai counter pas loopnya abis
+loop_end:
+    mov rax, [rsi + 48]
+    xor edx, edx
+    test eax, eax
+    cmovg edx, eax
+    inc edx
     ret
 
 emit_loop_tail:
@@ -6908,30 +6985,30 @@ emit_loop_tail:
     or eax, 0x81
     mov r8d, 2
     call x64_bytes
-    mov rdx, [rsi + 48]
+    call loop_end
     call x64_imm32
-    jmp .jl_back
+    jmp .jne_back
 .for_cmp_reg_slot:
     mov rcx, [rsi + 24]
     mov rdx, [rsi + 48]
     mov r9d, 0x3B
     call emit_mem_reg
-    jmp .jl_back
+    jmp .jne_back
 .for_cmp_mem:
     cmp qword [rsi + 40], 0
     jne .for_cmp_mem_slot
     mov ecx, [rsi + 32]
     OPD 0xBF8141, 3, ecx
-    mov rdx, [rsi + 48]
+    call loop_end
     call x64_imm32
-    jmp .jl_back
+    jmp .jne_back
 .for_cmp_mem_slot:
     mov ecx, [rsi + 32]
     OPD 0x878B41, 3, ecx
     mov ecx, [rsi + 48]
     OPD 0x873B41, 3, ecx
-.jl_back:
-    BYTES 0x8E0F, 2
+.jne_back:
+    BYTES 0x850F, 2
     mov rcx, [rsi + 16]
     call emit_rel32_back
     mov ecx, [rsi + 88]
@@ -7336,8 +7413,10 @@ emit_adecl:
     mov r15d, eax
     cmp dword [r12 + S_PIECES], 0
     jne .fill_value
+    mov dword [ad_self], 0
     cmp dword [r12 + S_NPIECES], 0
     je .values
+    call .save_self
     BYTES 0xC031, 2
     cmp esi, TY_STR
     jne .zero_fill
@@ -7363,9 +7442,10 @@ emit_adecl:
     jmp .done
 .values:
     xor ebx, ebx
+    push 0
 .v_loop:
     cmp ebx, [r12 + S_NPARTS]
-    jae .done
+    jae .v_done
     mov eax, [r12 + S_PARTS]
     add eax, ebx
     mov rdx, [g_roots]
@@ -7377,6 +7457,21 @@ emit_adecl:
     test eax, eax
     jnz .v_next
 .v_emit:
+    cmp dword [ad_self], 0
+    je .v_node
+    mov ecx, [rsp]
+    mov edx, [r12 + S_VAR]
+    call tree_reads
+    test eax, eax
+    jz .v_node
+    ; nilainya udah disimpen di stack sebelum arraynya dikosongin
+    mov edx, [rsp + 8]
+    add dword [rsp + 8], 16
+    mov eax, 0x24848B48
+    call .slot_op
+    mov eax, 0x24848B44
+    jmp .v_slot_len
+.v_node:
     mov ecx, [rsp]
     call node_addr
     mov r9d, ebx
@@ -7390,6 +7485,14 @@ emit_adecl:
     mov ecx, [rsp]
     mov edx, esi
     call load_value
+    jmp .v_store
+.v_slot_len:
+    cmp esi, TY_STR
+    jne .v_store
+    mov edx, [rsp + 8]
+    sub edx, 8
+    call .slot_op
+.v_store:
     mov r9d, ebx
     imul r9d, r15d
     add r9d, r14d
@@ -7414,11 +7517,101 @@ emit_adecl:
     pop rcx
     inc ebx
     jmp .v_loop
+.v_done:
+    pop rdx
+    test edx, edx
+    jz .done
+    push rdx
+    BYTES 0xC48148, 3
+    pop rdx
+    call x64_imm32
 .done:
     pop r15
     pop r14
     pop rsi
     pop rbx
+    ret
+
+; edx = posisi slot, eax = opcode 4 byte
+.slot_op:
+    push rdx
+    mov r8d, 4
+    call x64_bytes
+    pop rdx
+    jmp x64_imm32
+
+; nilai yang baca array ini sendiri dihitung dulu semua ke stack
+.save_self:
+    xor ebx, ebx
+.s_count:
+    cmp ebx, [r12 + S_NPARTS]
+    jae .s_room
+    call .s_reads
+    add [ad_self], eax
+    inc ebx
+    jmp .s_count
+.s_room:
+    mov ebx, [ad_self]
+    test ebx, ebx
+    jz .s_r
+    cmp ebx, 32768
+    ja .s_large
+    shl ebx, 4
+.s_page:
+    cmp ebx, 4096
+    jbe .s_last
+    BYTES 0xEC8148, 3
+    mov edx, 4096
+    call x64_imm32
+    BYTES 0x242485, 3
+    sub ebx, 4096
+    jmp .s_page
+.s_last:
+    BYTES 0xEC8148, 3
+    mov edx, ebx
+    call x64_imm32
+    xor ebx, ebx
+    push 0
+.s_loop:
+    cmp ebx, [r12 + S_NPARTS]
+    jae .s_done
+    call .s_reads
+    test eax, eax
+    jz .s_next
+    mov edx, esi
+    call load_value
+    mov edx, [rsp]
+    mov eax, 0x24848948
+    call .slot_op
+    cmp esi, TY_STR
+    jne .s_step
+    mov edx, [rsp]
+    add edx, 8
+    mov eax, 0x24848944
+    call .slot_op
+.s_step:
+    add dword [rsp], 16
+.s_next:
+    inc ebx
+    jmp .s_loop
+.s_done:
+    pop rdx
+.s_r:
+    ret
+.s_large:
+    lea rcx, [s_too_large]
+    call fatal
+
+; nilai ke-ebx: ecx = nodenya, eax = 1 kalo baca array ini
+.s_reads:
+    mov eax, [r12 + S_PARTS]
+    add eax, ebx
+    mov rdx, [g_roots]
+    mov ecx, [rdx + rax * 4]
+    push rcx
+    mov edx, [r12 + S_VAR]
+    call tree_reads
+    pop rcx
     ret
 .fill_loop:
     mov eax, [r12 + S_VAR]

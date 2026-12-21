@@ -73,6 +73,8 @@ cg_blacc:   .zero 8
 mg_m:       .zero 8
 mg_k:       .zero 8
 ix_c:       .zero 8
+ad_self:    .zero 8
+ad_slot:    .zero 8
 cg_bstack:  .zero B_SIZE * (MAX_NEST + 1)
 
     .text
@@ -126,7 +128,7 @@ FUNC codegen
     and x9, x9, #~15
     add x10, x9, #RT_VARS
     STX x10, cg_inoff
-    MOV32 w11, IN_SIZE
+    MOV32 w11, IN_SIZE + 16 + RD_SIZE
     add x9, x9, x11
     STX x9, g_vars_size
 64: bl img_layout
@@ -245,6 +247,11 @@ FUNC codegen
     MOV32 w1, IN_SIZE
     bl e_mov32
     LDST OP_STR_W, 9, 28, 22
+    mov w0, #9
+    LDX x1, cg_inoff
+    add x1, x1, #IN_SIZE
+    bl e_addr
+    LDST OP_STR_X, 9, 28, RT_RDBUF / 8
 61:
 
     LDX x19, g_stmts
@@ -2011,6 +2018,9 @@ emit_loop_head:
     ldr w22, [x20, #B_REG]
     ldr w9, [x20, #B_DYN]
     cbz w9, 11f
+    // yang disimpen max(n, 0) + 1, jadi buntutnya cukup b.ne dan n = 2147483647 tetep kelar
+    WORD 0x0AA07C00
+    WORD 0x11000400
     ldr w0, [x20, #B_LIMIT]
     bl emit_slot_addr
     WORD 0xB9000140
@@ -2119,6 +2129,8 @@ emit_loop_tail:
 4:  ldr w9, [x20, #B_DYN]
     cbnz w9, 5f
     ldr w1, [x20, #B_LIMIT]
+    bic w1, w1, w1, asr #31
+    add w1, w1, #1
     mov w0, #11
     bl e_mov32
     b 6f
@@ -2128,7 +2140,7 @@ emit_loop_tail:
 6:  MOV32 w0, 0x6B0B001F
     orr w0, w0, w22, lsl #5
     bl e_word
-    mov w0, #13
+    mov w0, #1
     ldr w1, [x20, #B_TOP]
     bl emit_rel_back
     b .Llt_done
@@ -2558,7 +2570,8 @@ idx_proven:
     ldr w13, [x12, #B_DYN]
     cbnz w13, .Lip_no
     ldr w13, [x12, #B_LIMIT]
-    add w13, w13, w22
+    adds w13, w13, w22
+    b.vs .Lip_no
     cmp w13, w19
     b.gt .Lip_no
     STX x22, ix_c
@@ -2807,8 +2820,10 @@ emit_adecl:
     mov w22, w0
     ldr w9, [x19, #S_PIECES]
     cbnz w9, .Lad_fill
+    STX xzr, ad_self
     ldr w9, [x19, #S_NPIECES]
     cbz w9, .Lad_values
+    bl .Lad_save
     WORD 0xD2800000
     WORD 0xD2800001
     bl .Lad_loop
@@ -2831,7 +2846,7 @@ emit_adecl:
     mov w23, #0
 2:  ldr w9, [x19, #S_NPARTS]
     cmp w23, w9
-    b.hs .Lad_done
+    b.hs .Lad_pop
     ldr w9, [x19, #S_PARTS]
     add w9, w9, w23
     LDX x10, g_roots
@@ -2841,7 +2856,17 @@ emit_adecl:
     cbnz w9, 3f
     bl is_default
     cbnz w0, 6f
-3:  ldr x0, [sp]
+3:  LDX x9, ad_self
+    cbz x9, 7f
+    ldr x0, [sp]
+    ldr w1, [x19, #S_VAR]
+    bl tree_reads
+    cbz w0, 7f
+    // nilainya udah disimpen di stack sebelum arraynya dikosongin: ldp x0, x1, [x10]
+    bl .Lad_slot
+    WORD 0xA9400540
+    b 8f
+7:  ldr x0, [sp]
     bl cg_node_addr
     ldrb w9, [x0, #V_KIND]
     cmp w9, #VK_INT
@@ -2851,7 +2876,7 @@ emit_adecl:
     ldr x0, [sp]
     mov w1, w20
     bl load_value
-    madd w1, w23, w21, w22
+8:  madd w1, w23, w21, w22
     mov w0, #10
     bl e_addr
     mov w0, w20
@@ -2871,8 +2896,142 @@ emit_adecl:
 6:  add sp, sp, #16
     add w23, w23, #1
     b 2b
+.Lad_pop:
+    LDX x9, ad_self
+    cbz x9, .Lad_done
+    // add sp, sp, #atas, lsl #12 / add sp, sp, #bawah
+    lsl w9, w9, #4
+    lsr w10, w9, #12
+    MOV32 w0, 0x914003FF
+    orr w0, w0, w10, lsl #10
+    bl e_word
+    LDX x9, ad_self
+    ubfiz w10, w9, #4, #8
+    MOV32 w0, 0x910003FF
+    orr w0, w0, w10, lsl #10
+    bl e_word
 .Lad_done:
     LEAVE
+
+// x10 = alamat slot berikutnya di stack
+.Lad_slot:
+    stp x29, x30, [sp, #-16]!
+    LDX x9, ad_slot
+    lsr w10, w9, #12
+    MOV32 w0, 0x914003EA
+    orr w0, w0, w10, lsl #10
+    bl e_word
+    LDX x9, ad_slot
+    and w10, w9, #0xFFF
+    add x9, x9, #16
+    STX x9, ad_slot
+    MOV32 w0, 0x9100014A
+    orr w0, w0, w10, lsl #10
+    bl e_word
+    ldp x29, x30, [sp], #16
+    ret
+
+// nilai ke-w23: w0 = nodenya, w1 = 1 kalo baca array ini
+.Lad_reads:
+    stp x29, x30, [sp, #-32]!
+    ldr w9, [x19, #S_PARTS]
+    add w9, w9, w23
+    LDX x10, g_roots
+    ldr w0, [x10, x9, lsl #2]
+    str x0, [sp, #16]
+    ldr w1, [x19, #S_VAR]
+    bl tree_reads
+    mov w1, w0
+    ldr x0, [sp, #16]
+    ldp x29, x30, [sp], #32
+    ret
+
+// nilai yang baca array ini sendiri dihitung dulu semua ke stack
+.Lad_save:
+    stp x29, x30, [sp, #-16]!
+    mov w23, #0
+1:  ldr w9, [x19, #S_NPARTS]
+    cmp w23, w9
+    b.hs 2f
+    bl .Lad_reads
+    LDX x9, ad_self
+    add x9, x9, w1, uxtw
+    STX x9, ad_self
+    add w23, w23, #1
+    b 1b
+2:  LDX x9, ad_self
+    cbz x9, 9f
+    cmp x9, #8, lsl #12
+    b.hi .Lad_large
+    lsr w23, w9, #8
+3:  cbz w23, 4f
+    // sub sp, sp, #4096 / str xzr, [sp]
+    WORD 0xD14007FF
+    WORD 0xF90003FF
+    sub w23, w23, #1
+    b 3b
+4:  LDX x9, ad_self
+    ubfiz w9, w9, #4, #8
+    MOV32 w0, 0xD10003FF
+    orr w0, w0, w9, lsl #10
+    bl e_word
+    STX xzr, ad_slot
+5:  ldr w9, [x19, #S_NPARTS]
+    cmp w23, w9
+    b.hs 7f
+    bl .Lad_reads
+    cbz w1, 6f
+    mov w1, w20
+    bl load_value
+    bl .Lad_slot
+    // stp x0, x1, [x10]
+    WORD 0xA9000540
+6:  add w23, w23, #1
+    b 5b
+7:  STX xzr, ad_slot
+9:  ldp x29, x30, [sp], #16
+    ret
+.Lad_large:
+    LA x0, s_too_large
+    bl fatal
+
+// w0 = node, w1 = variabel array, w0 = 1 kalo ada elemennya yang dibaca
+tree_reads:
+    LDX x9, g_parts
+    add x10, x9, w0, uxtw #4
+    ldrb w9, [x10, #V_KIND]
+    cmp w9, #VK_ELEM
+    b.eq 2f
+    cmp w9, #VK_EXPR
+    b.eq 3f
+    sub w9, w9, #VK_CMP
+    cmp w9, #VK_AND - VK_CMP
+    b.ls 4f
+    mov w0, #0
+    ret
+1:  mov w0, #1
+    ret
+2:  ldr w9, [x10, #V_DATA]
+    cmp w9, w1
+    b.eq 1b
+    ldr w0, [x10, #V_DATA_HI]
+    b tree_reads
+3:  ldrb w9, [x10, #V_NEG]
+    cmp w9, #OP_NEG
+    b.ne 4f
+    ldr w0, [x10, #V_DATA]
+    b tree_reads
+4:  stp x29, x30, [sp, #-32]!
+    ldr w9, [x10, #V_DATA_HI]
+    stp w1, w9, [sp, #16]
+    ldr w0, [x10, #V_DATA]
+    bl tree_reads
+    ldp w1, w9, [sp, #16]
+    ldp x29, x30, [sp], #32
+    cbnz w0, 5f
+    mov w0, w9
+    b tree_reads
+5:  ret
 .Lad_loop:
     stp x29, x30, [sp, #-16]!
     mov w0, #10
