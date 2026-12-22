@@ -217,6 +217,8 @@ FUNC v_value, 16
     ; avx: yang boleh di memori cuma operand terakhir
     cmp esi, LOC_VMEM
     jb .ops
+    cmp byte [rbx + N_OP], O_VQUO
+    je .ops
     cmp dword [v_avx], 0
     je .ops
     movzx eax, byte [rbx + N_OP]
@@ -257,6 +259,8 @@ FUNC v_value, 16
     je .mul
     cmp eax, O_MULH
     je .mulh
+    cmp eax, O_VQUO
+    je .quo
     cmp eax, O_CMP
     je .cmp
     cmp eax, O_SEL
@@ -370,6 +374,70 @@ FUNC v_value, 16
     VRI 0x70 | VX, VEC0, VEC0, 0x08
     VRR 0x62 | VX, r12d, VEC0
     jmp .r
+
+.quo:
+    cmp word [rbx + N_AUX], 0
+    je .quo_d
+    VR1 0x5B | X0F, VEC0, edi
+    VR1 0x5B | X0F, r12d, esi
+    VRR 0x5E | X0F, r12d, VEC0
+    VR1 0x5B | X0F | XF3, r12d, r12d
+    jmp .r
+.quo_d:
+    ; double: separo lajur dulu, terus separo atasnya
+    VR1 0xE6 | X0F | XF3, VEC0, edi
+    VR1 0xE6 | X0F | XF3, r12d, esi
+    VRR 0x5E | VX, r12d, VEC0
+    VR1 0xE6 | VX, r12d, r12d
+    ND rax, [rbx + N_B]
+    cmp byte [rax + N_OP], O_VSPLAT
+    jne .quo_b
+    cmp word [rax + N_AUX], 0
+    je .quo_a                       ; pembaginya sama semua: yang tadi masih ada
+.quo_b:
+    mov ecx, VEC0
+    mov edx, edi
+    call .top
+    VR1 0xE6 | X0F | XF3, VEC0, VEC0
+.quo_a:
+    mov ecx, VEC0 + 1
+    mov edx, esi
+    call .top
+    VR1 0xE6 | X0F | XF3, VEC0 + 1, VEC0 + 1
+    VRR 0x5E | VX, VEC0 + 1, VEC0
+    VR1 0xE6 | VX, VEC0 + 1, VEC0 + 1
+    cmp dword [v_len], 0
+    je .quo_16
+    VR3 0x38 | X3A | X66, r12d, r12d, VEC0 + 1
+    mov eax, 1
+    call o1
+    jmp .r
+.quo_16:
+    VRR 0x6C | VX, r12d, VEC0 + 1
+    jmp .r
+; separo atas register edx -> register ecx
+.top:
+    cmp edx, LOC_VMEM
+    jae v_mov                       ; di memori: isinya sama semua
+    mov r8d, ecx
+    cmp dword [v_len], 0
+    je .top_16
+    push rdx
+    call rm_reg
+    pop rdx
+    mov ecx, 0x39 | X3A | X66
+    call vins1
+    mov eax, 1
+    jmp o1
+.top_16:
+    mov ecx, edx
+    push r8
+    call rm_reg
+    pop rdx
+    mov ecx, 0x70 | VX
+    call vins1
+    mov eax, 0xEE
+    jmp o1
 
 .mulh:
     mov r14d, 0xE4
@@ -1234,6 +1302,8 @@ v_info:
     je .x1
     cmp eax, O_VSPLAT
     je .splat
+    cmp eax, O_VQUO
+    je .quo
     cmp eax, O_MUL
     jne .r
     test byte [rbx + N_FL], FL_L16
@@ -1247,6 +1317,11 @@ v_info:
 .x1:
     mov dword [ci_first], 1 << (VEC0 + 1)
     ret
+.quo:
+    cmp word [rbx + N_AUX], 0
+    jne .r
+    mov dword [ci_flag], CI_EARLY
+    jmp .x1
 .splat:
     mov ecx, [rbx + N_A]
     add rcx, [ir]
