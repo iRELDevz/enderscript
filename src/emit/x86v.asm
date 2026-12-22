@@ -26,6 +26,7 @@ CODE
 %endmacro
 ; sama, tambah satu byte angka
 %macro VRI 4
+    mov dword [e_ilen], 1           ; alamatnya diitung dari ujung instruksi
     VR1 %1, %2, %3
     mov eax, %4
     call o1
@@ -213,6 +214,35 @@ FUNC v_value, 16
     call v_loc
     mov edi, eax
 .one:
+    ; avx: yang boleh di memori cuma operand terakhir
+    cmp esi, LOC_VMEM
+    jb .ops
+    cmp dword [v_avx], 0
+    je .ops
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_VMM
+    je .flip
+    cmp eax, O_ADD
+    je .flip
+    cmp eax, O_MUL
+    jb .fetch
+    cmp eax, O_XOR
+    ja .fetch
+.flip:
+    cmp edi, LOC_VMEM
+    jae .fetch
+    xchg esi, edi
+    jmp .ops
+.fetch:
+    mov edx, esi
+    mov esi, r12d
+    cmp esi, edi
+    jne .fetch_go
+    mov esi, VEC0
+.fetch_go:
+    mov ecx, esi
+    call v_mov
+.ops:
     movzx eax, byte [rbx + N_OP]
     mov r15d, 1                     ; operand boleh dituker
     cmp eax, O_ADD
@@ -225,6 +255,8 @@ FUNC v_value, 16
     je .xor
     cmp eax, O_MUL
     je .mul
+    cmp eax, O_MULH
+    je .mulh
     cmp eax, O_CMP
     je .cmp
     cmp eax, O_SEL
@@ -339,6 +371,38 @@ FUNC v_value, 16
     VRR 0x62 | VX, r12d, VEC0
     jmp .r
 
+.mulh:
+    mov r14d, 0xE4
+    cmp r13d, 1
+    je .bin
+    cmp word [rbx + N_AUX], 0
+    jne .bin
+    ; lajur ganjil di xmm0, yang genap di tujuannya, terus separo atasnya dijahit
+    VRI 0x70 | VX, VEC0, esi, 0xF5
+    VRR 0xF4 | VX, VEC0, edi
+    cmp dword [v_avx], 0
+    jne .h_avx
+    cmp edi, r12d
+    jne .h_a
+    mov edi, esi
+    mov esi, r12d
+.h_a:
+    mov ecx, r12d
+    mov edx, esi
+    call v_mov
+    VRR 0xF4 | VX, r12d, edi
+    VRI 0x70 | VX, r12d, r12d, 0x0D
+    VRI 0x70 | VX, VEC0, VEC0, 0x0D
+    VRR 0x62 | VX, r12d, VEC0
+    jmp .r
+.h_avx:
+    VR3 0xF4 | VX, r12d, esi, edi
+    VRI 0x70 | VX, r12d, r12d, 0xF5
+    VR3 0x02 | X3A | X66, r12d, r12d, VEC0
+    mov eax, 0xAA
+    call o1
+    jmp .r
+
 .neg:
     VRR 0xEF | VX, VEC0, VEC0
     mov r14d, 0xFA | VX
@@ -359,13 +423,18 @@ FUNC v_value, 16
 .sar:
     mov r14d, 4
 .shift:
+    cmp dword [v_avx], 0
+    jne .sh_go
     mov ecx, r12d
     mov edx, esi
     call v_mov
+    mov esi, r12d
+.sh_go:
     mov ecx, r12d
     mov edx, r14d
     mov r8d, [rbx + N_C]
-    call v_shift
+    mov r9d, esi
+    call v_shift_of
     jmp .r
 
 .sel:
@@ -381,6 +450,14 @@ FUNC v_value, 16
     jz .sel_b0
     cmp dword [v_avx], 0
     je .sel_sse
+    cmp r14d, LOC_VMEM
+    jb .sel_avx
+    mov ecx, VEC0
+    mov edx, r14d
+    call v_mov
+    mov r14d, VEC0
+.sel_avx:
+    mov dword [e_ilen], 1
     VR3 0x4C | X3A | X66, r12d, r14d, edi
     lea eax, [rsi - VEC0]
     shl eax, 4
@@ -731,6 +808,10 @@ FUNC v_value, 16
     ret
 
 .splat:
+    cmp r12d, LOC_VMEM
+    jb .sp_go
+    mov r12d, VEC0
+.sp_go:
     mov ecx, [rbx + N_A]
     add rcx, [ir]
     cmp byte [rcx + N_OP], O_CONST
@@ -798,7 +879,16 @@ FUNC v_value, 16
     VRI 0x70 | VX, r12d, r12d, 0
 .sp_iota:
     cmp word [rbx + N_AUX], 0
-    je .r
+    jne .sp_add
+    mov ecx, [rbx + N_LOC]
+    cmp ecx, LOC_VMEM
+    jb .r
+    call rm_reg
+    mov edx, VEC0
+    mov ecx, 0x29 | X0F
+    call vins1
+    jmp .r
+.sp_add:
     ; + 0 1 2 3 ..
     mov rcx, [av_ptr]
     sub rcx, [g_image]
@@ -973,16 +1063,21 @@ v_small:
 
 ; geser semua lajur (r13d) register ecx: edx = jenis (2 shr 4 sar 6 shl), r8d = banyaknya
 v_shift:
+    mov r9d, ecx
+; sama, tapi asalnya register r9d (yang beda dari ecx cuma boleh di avx)
+v_shift_of:
+    push rcx
     push rdx
     push r8
+    mov ecx, r9d
     call rm_reg
     pop r8
     pop rdx
+    pop rax
     push r8
+    mov [v_src], eax
     mov ecx, 0x72 | VX
     sub ecx, r13d
-    mov eax, [m_reg]
-    mov [v_src], eax
     call vins_go
     pop rax
     jmp o1
@@ -1030,6 +1125,13 @@ FUNC v_store
     mov ecx, [rbx + N_B]
     call v_loc
     mov esi, eax
+    cmp esi, LOC_VMEM
+    jb .val
+    mov edx, esi
+    mov esi, VEC0
+    mov ecx, esi
+    call v_mov
+.val:
     movzx r13d, byte [rbx + N_FL]
     shr r13d, 2
     and r13d, 3

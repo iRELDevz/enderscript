@@ -20,6 +20,8 @@ ra_bits  resq 1
 ra_words resd 1         ; dword per register
 ra_npos  resd 1
 ra_spill resd 1         ; ada nilai yang ga kebagian register
+ra_vslot resd 1         ; kotak simd yang udah kepake di unit ini
+ra_vlow  resd 1         ; 1 = simd yang nilainya tetap ngalah, dapet register paling belakangan
 ra_vspill resd 1        ; nilai simd ga kebagian register: unitnya diulang tanpa simd
 ra_tight resd 1         ; 1 = register bantu disisihin
 ra_frame resd 1         ; byte stack yang kepake unit ini
@@ -173,7 +175,7 @@ use_tab:
     db 3, 3, 3, 3, 3, 3             ; add sub mul and or xor
     db 1, 1, 1, 1                   ; neg shl shr sar
     db 3, 3, 3, 7                   ; div mod cmp sel
-    db 1, 1, 0, 1, 1, 1, 1          ; load pi phi mulh umulh vsplat vsum
+    db 1, 1, 0, 3, 1, 1, 1          ; load pi phi mulh - vsplat vsum
     db 0, 3, 1, 3, 3, 1, 7, 1       ; input streq vlast vacc vmm vrot vdot vrev
     db 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 ; arg if else endif loop endloop exit block endblk br
     db 1, 3, 1, 1                   ; storev store check divchk
@@ -550,7 +552,7 @@ FUNC ra_clean
     jz .k2
     mov [rbx + N_POS], edi
     add edi, 64                     ; dikasih jarak biar masih bisa disisipin
-    cmp byte [rbx + N_OP], O_UMULH
+    cmp byte [rbx + N_OP], O_PUREEND
     ja .k1
     mov dword [rbx + N_SEG], 0      ; pemakai pertama
     mov dword [rbx + N_W], 0        ; posisi pemakai terakhir
@@ -680,7 +682,7 @@ FUNC ra_clean
     test eax, eax
     jz .us_r
     ND rcx, eax
-    cmp byte [rcx + N_OP], O_UMULH
+    cmp byte [rcx + N_OP], O_PUREEND
     ja .us_r
     mov eax, [rcx + N_SEG]
     test eax, eax
@@ -703,7 +705,7 @@ FUNC ra_clean
     ND rcx, eax
     cmp byte [rcx + N_OP], O_CONST
     je .li_r
-    cmp byte [rcx + N_OP], O_UMULH
+    cmp byte [rcx + N_OP], O_PUREEND
     ja .li_no
     mov eax, [r13 + N_POS]
     cmp [rcx + N_W], eax
@@ -972,7 +974,9 @@ FUNC ra_run, 32
     call mark_live
     call ra_clean
     mov dword [ra_tight], 0
+    mov dword [ra_vlow], 0
 .again:
+    mov dword [ra_vslot], 0
     mov dword [seg_top], 0
     mov dword [seg_end], 0
     mov dword [ra_spill], 0
@@ -1173,6 +1177,14 @@ FUNC ra_run, 32
     call ilog
     sub eax, edi
     add eax, NBUCKET / 2
+    cmp dword [ra_vlow], 0
+    je .put
+    cmp byte [rbx + N_OP], O_VSPLAT
+    jne .put
+    test byte [rbx + N_FL], FL_GROUP
+    jnz .put
+    xor eax, eax
+.put:
     lea rcx, [bucket]
     mov edx, [rcx + rax * 4]
     mov [rbx + N_LOC], edx
@@ -1196,6 +1208,15 @@ FUNC ra_run, 32
     call ra_pick
     jmp .bk_l
 .finish:
+%ifndef CPU_ARM64
+    cmp dword [ra_vspill], 0
+    je .v_ok
+    cmp dword [ra_vlow], 0
+    jne .v_ok
+    mov dword [ra_vlow], 1
+    jmp .again
+.v_ok:
+%endif
     cmp dword [ra_spill], 0
     je .ok
     cmp dword [ra_tight], 0
@@ -1598,6 +1619,24 @@ FUNC ra_pick
     mov dword [rbx + N_LOC], LOC_HOME
     jmp .spilled
 .stack:
+%ifndef CPU_ARM64
+    ; nilai simd yang disebar: taruh di memori aja, instruksinya bisa baca langsung dari situ
+    cmp byte [rbx + N_OP], O_VSPLAT
+    jne .st_go
+    cmp word [rbx + N_AUX], 0
+    jne .st_go
+    test byte [rbx + N_FL], FL_GROUP
+    jnz .st_go
+    mov eax, [ra_vslot]
+    cmp eax, VS_MAX
+    jae .st_go
+    lea ecx, [eax + LOC_VMEM]
+    mov [rbx + N_LOC], ecx
+    inc eax
+    mov [ra_vslot], eax
+    jmp .r
+.st_go:
+%endif
     mov dword [rbx + N_LOC], LOC_STACK
     mov ecx, 4
     test byte [rbx + N_FL], FL_VEC

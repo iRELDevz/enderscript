@@ -73,6 +73,8 @@ FUNC v_value, 16
     je .cmp
     cmp eax, O_SEL
     je .sel
+    cmp eax, O_MULH
+    je .mulh
     cmp eax, O_SAR
     jbe .shift
     cmp eax, O_VACC
@@ -102,6 +104,23 @@ FUNC v_value, 16
     jnz .sized
     or r14d, 0x20000000
     jmp .sized
+
+.mulh:
+    cmp word [rbx + N_AUX], 0
+    je .h_full
+    ; hasil kalinya muat 32 bit
+    RRR 0x4EA09C00, r12d, esi, edi
+    RRR 0x6F000400, r12d, r12d, 48
+    jmp .r
+.h_full:
+    mov r14d, 0x2E20C000
+    or r14d, r15d
+    RRR r14d, V31, esi, edi
+    or r14d, 0x40000000
+    RRR r14d, r12d, esi, edi
+    or r15d, 0x4E005800
+    RRR r15d, r12d, V31, r12d
+    jmp .r
 
 .rot:
     movzx r14d, word [rbx + N_AUX]

@@ -50,9 +50,8 @@
 %define O_LOAD    17    ; a = index, b = versi isi array, c = variabel, d = tambahan index
 %define O_PI      18    ; a dengan jangkauan [c, d], ga ada kodenya
 %define O_PHI     19    ; a = arg pertama, b = marker pemiliknya
-%define O_MULH    20    ; 32 bit atas a * c (bertanda), c = angka
-%define O_UMULH   21    ; sama, tanpa tanda
-%define O_PUREEND 21
+%define O_MULH    20    ; simd: separo atas a * b (tanpa tanda). aux 1: lajur 32 bit tapi isinya muat 16
+%define O_PUREEND 21    ; op biasa sampai sini
 %define O_VSPLAT  22    ; a disebar ke semua lajur, aux 1: + 0 1 2 3 .., aux 2: - 0 1 2 3 ..
 %define O_VSUM    23    ; jumlah semua lajur 32 bit a
 %define O_INPUT   24    ; d = baris
@@ -209,6 +208,8 @@
 ; tempat nilai (N_LOC): di bawah VEC0 register biasa, sisanya register simd
 %define LOC_NONE  0xFF
 %define LOC_STACK 0x100  ; di stack, N_W = jaraknya
+%define LOC_VMEM  0x200  ; + n: nilai simd di memori, kotak ke-n (32 byte). x86 aja
+%define VS_MAX    24     ; paling banyak segini kotak
 %define LOC_HOME  0x200  ; masih di variabelnya sendiri (O_LOADV)
 
 ; frame yang lagi dibuka pas ngebangun

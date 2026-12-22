@@ -231,6 +231,13 @@ FUNC codegen, 16
     mov [data_va], eax
 %endif
     add eax, [data_len]
+%ifndef CPU_ARM64
+    ; kotak-kotak simd dulu, pas di kelipatan 32
+    add eax, 31
+    and eax, -32
+    mov [vs_va], eax
+    add eax, VS_MAX * 32
+%endif
     mov [tmp_va], eax
     mov dword [pool_va], tp_end - tp_start + IMG_VA
     mov rcx, [g_image]
@@ -563,7 +570,8 @@ FUNC finish_image
     mov esi, eax
     mov ecx, [tmp_max]
     shl ecx, 4
-    add ecx, [data_len]
+    add ecx, [tmp_va]
+    sub ecx, [data_va]
     add ecx, 16
     mov edi, ecx                    ; byte variabel
     mov rbx, [g_image]
