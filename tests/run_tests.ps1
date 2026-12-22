@@ -4,6 +4,8 @@ param(
     [string]$Filter = ''
 )
 $ErrorActionPreference = 'Stop'
+# encoding konsol yang pakai bom bikin input tesnya ketambahan bom satu lagi
+try { [Console]::InputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
 
 if ($Compiler -eq '') {
     $diWindows = $env:OS -eq 'Windows_NT'
