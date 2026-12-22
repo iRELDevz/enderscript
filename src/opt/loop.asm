@@ -14,6 +14,7 @@ lc_slots resd 1
 lc_n     resd 1
 lc_vec   resd 1         ; byte per lajur kalo loop ini mau dijadiin simd, 0 = biasa
 lc_wide  resd 1         ; badan simdnya disalin berapa kali
+lc_vf    resd 1         ; putaran per salinan
 lc_fast  resd 1         ; 1 = cek batas array dipindah ke sebelum loop
 lc_plan  resq 1         ; entri keputusan unroll, 0 = jangan dipikirin
 pl_new   resd 1         ; 1 = ada keputusan baru, bangun ulang
@@ -148,7 +149,7 @@ FUNC b_loop, 56
     mov [L(36)], eax
     mov [L(40)], rbx
     mov ebx, [bl_path]
-    lea eax, [rbx * 4 + 1]
+    lea eax, [rbx + rbx * 4 + 1]
     mov [bl_path], eax
     mov ecx, 1
     call mk_const
@@ -164,7 +165,7 @@ FUNC b_loop, 56
     MK O_MOD, r15d, [L(8)], 0
     push rax
     push rax
-    lea eax, [rbx * 4 + 3]
+    lea eax, [rbx + rbx * 4 + 3]
     mov [bl_path], eax
     mov eax, r13d
     xor edx, edx
@@ -176,7 +177,23 @@ FUNC b_loop, 56
     mov edx, 1
 .last:
     call .part
-    lea eax, [rbx * 4 + 2]
+    ; avx2: sisanya masih cukup buat yang 16 byte?
+    mov eax, r13d
+    imul eax, [L(32)]
+    cmp eax, 32
+    jne .rest
+    MK O_MOD, r15d, [L(8)], 0
+    mov r8d, eax
+    shr r13d, 1
+    ND rcx, eax
+    cmp [rcx + N_HI], r13d
+    jl .rest
+    lea eax, [rbx + rbx * 4 + 4]
+    mov [bl_path], eax
+    mov edx, 1
+    call .part
+.rest:
+    lea eax, [rbx + rbx * 4 + 2]
     mov [bl_path], eax
     MK O_MOD, r15d, [L(8)], 0
     mov [L(12)], eax
@@ -202,7 +219,7 @@ FUNC b_loop, 56
 .version:
     push rax
     mov [fc_arm], eax
-    lea ecx, [r13 * 4]
+    lea ecx, [r13 + r13 * 4]
     add ecx, eax
     mov [bl_path], ecx
     mov ecx, [L(0) + 16]
@@ -233,6 +250,14 @@ FUNC b_loop, 56
     pop rdx
     pop rdx
     mov [lc_wide], edx
+    mov eax, r13d
+    cmp edx, 1
+    je .one
+    mov ecx, edx
+    xor edx, edx
+    div ecx
+.one:
+    mov [lc_vf], eax
     mov eax, [L(12) + 8]
     mov [lc_count], eax
     mov [lc_step], r13d
@@ -301,6 +326,8 @@ FUNC loop_core, 120
     mov [L(92)], eax
     mov eax, [lc_wide]
     mov [L(100)], eax
+    mov eax, [lc_vf]
+    mov [L(116)], eax
     mov eax, [lc_fast]
     mov [L(108)], eax
     mov dword [L(96)], 0
@@ -607,8 +634,7 @@ FUNC loop_core, 120
     mov ecx, [L(92)]
     test ecx, ecx
     jz .plan
-    mov rax, [L(72)]
-    mov eax, [rax + PT_LO]
+    mov eax, [L(116)]
     imul eax, ecx
     mov [vx_size], eax
     call vec_apply
