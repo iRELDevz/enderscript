@@ -46,6 +46,30 @@ o4:
     mov [o_ptr], rdx
     ret
 
+; perbandingan rbx cuma ngebalik nilai 0/1 yang udah ada di register? nz kalo iya
+cmp_flip:
+    cmp word [rbx + N_AUX], C_EQ
+    jne .no
+    ND rax, [rbx + N_B]
+    cmp byte [rax + N_OP], O_CONST
+    jne .no
+    cmp dword [rax + N_LO], 0
+    jne .no
+    ND rax, [rbx + N_A]
+    test byte [rax + N_FL], FL_FUSE
+    jnz .no
+    cmp dword [rax + N_LO], 0
+    jne .no
+    cmp dword [rax + N_HI], 1
+    jne .no
+    mov eax, 1
+    test eax, eax
+    ret
+.no:
+    xor eax, eax
+    test eax, eax
+    ret
+
 ; posisi sekarang (relatif ke awal kode) -> eax
 o_pos:
     mov rax, [o_ptr]

@@ -15,6 +15,7 @@ lc_n     resd 1
 lc_vec   resd 1         ; byte per lajur kalo loop ini mau dijadiin simd, 0 = biasa
 lc_wide  resd 1         ; badan simdnya disalin berapa kali
 lc_vf    resd 1         ; putaran per salinan
+lc_while resd 1         ; akar kondisi keluarnya kalo loopnya jalan tanpa counter
 lc_fast  resd 1         ; 1 = cek batas array dipindah ke sebelum loop
 lc_plan  resq 1         ; entri keputusan unroll, 0 = jangan dipikirin
 pl_new   resd 1         ; 1 = ada keputusan baru, bangun ulang
@@ -73,8 +74,10 @@ FUNC b_loop, 56
     jz .plain
     cmp dword [rbx + PT_CNT], 0
     je .plain
-    cmp dword [rbx + PT_SAFE], 0
-    jne .two
+    mov eax, [rbx + PT_SAFE]
+    cmp eax, 1
+    je .two
+    ja .while
     mov r13d, [rbx + PT_LO]
     cmp r13d, 1
     ja .unroll
@@ -94,6 +97,33 @@ FUNC b_loop, 56
     MK O_ADD, r15d, eax, 0
     mov [lc_end], eax
     call loop_core
+    jmp .ret
+
+.while:
+    ; ga pakai counter: kondisi keluarnya dicek dulu sekali, sisanya di ujung putaran
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    call wh_form
+    mov [L(8)], eax
+    mov ecx, eax
+    call b_cond
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_CONST
+    jne .w_guard
+    cmp dword [rcx + N_LO], 0
+    jne .ret
+    call .set
+    call .w_loop
+    jmp .ret
+.w_guard:
+    mov ecx, eax
+    mov edx, edi
+    mov r8d, esi
+    call b_if
+    call b_else
+    call .set
+    call .w_loop
+    call b_endif
     jmp .ret
 
 .two:
@@ -215,6 +245,33 @@ FUNC b_loop, 56
     mov [bl_path], ebx
 .ret:
     ENDF
+; .set udah dipanggil
+.w_loop:
+    ; tebakan jangkauan dari bentuk biasanya kegedean, mulai dari awal lagi
+    mov eax, [bl_path]
+    push rax
+    push rax
+    lea eax, [rax + rax * 4 + 1]
+    mov [bl_path], eax
+    add dword [lc_from], 2
+    mov eax, [L(8) + 24]
+    mov [lc_while], eax
+    mov [lc_plan], rbx
+    mov dword [lc_step], 1
+    mov [lc_count], r15d
+    ND rcx, r15d
+    mov eax, [rcx + N_HI]
+    mov [lc_hi], eax
+    mov ecx, 1
+    call mk_const
+    mov [lc_start], eax
+    MK O_ADD, r15d, eax, 0
+    mov [lc_end], eax
+    call loop_core
+    pop rax
+    pop rax
+    mov [bl_path], eax
+    ret
 ; versi eax
 .version:
     push rax
@@ -300,10 +357,11 @@ FUNC b_loop, 56
     xor eax, eax
     mov [lc_plan], rax
     mov [lc_vec], eax
+    mov [lc_while], eax
     ret
 
 ; satu loop beneran, isinya dari lc_*
-FUNC loop_core, 120
+FUNC loop_core, 128
     mov eax, [lc_from]
     mov [L(0)], eax
     mov eax, [lc_to]
@@ -332,6 +390,8 @@ FUNC loop_core, 120
     mov [L(108)], eax
     mov dword [L(96)], 0
     mov dword [L(112)], 0
+    mov eax, [lc_while]
+    mov [L(120)], eax
     mov eax, [bl_stmt]
     mov [L(80)], eax
     mov r15d, [lc_count]
@@ -493,6 +553,12 @@ FUNC loop_core, 120
     call mk_const
     MK O_ADD, [L(32)], eax, 0
     mov [L(40)], eax
+    mov ecx, [L(120)]
+    test ecx, ecx
+    jz .count
+    call b_cond
+    jmp .tested
+.count:
     ; yang dibandingin nilai barunya, biar counter cukup satu register.
     ; dibikin langsung (ga lewat mk) soalnya mk bakal balikin ke nilai lama
     mov ecx, eax
@@ -606,6 +672,21 @@ FUNC loop_core, 120
     or eax, [L(108)]
     test eax, eax
     jnz .no_closed
+    ND rcx, r15d
+    mov r8d, [rcx + N_LO]
+    cmp dword [L(120)], 0
+    je .counted
+    ; beneran bakal berenti sendiri?
+    mov ecx, [L(44)]
+    mov edx, 1
+    call wh_ends
+    test eax, eax
+    jnz .no_closed
+    mov rax, [L(72)]
+    mov dword [rax + PT_SAFE], 0
+    mov dword [pl_new], 1
+    jmp .no_closed
+.counted:
     mov eax, [L(44)]
     mov [vx_cmp], eax
     mov eax, [L(64)]
@@ -616,6 +697,33 @@ FUNC loop_core, 120
     mov [L(112)], eax
     test eax, eax
     jnz .leave
+    ; counternya mubazir?
+    mov rax, [L(72)]
+    test rax, rax
+    jz .no_closed
+    cmp r14d, -1
+    jne .no_closed
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    call wh_form
+    test eax, eax
+    jz .no_closed
+    call wh_first
+    test eax, eax
+    jz .no_closed
+    mov ecx, eax
+    xor edx, edx
+    ND rax, r15d
+    mov r8d, [rax + N_LO]
+    call wh_ends
+    test eax, eax
+    jz .no_closed
+    mov rax, [L(72)]
+    mov dword [rax + PT_CNT], 1
+    mov dword [rax + PT_LO], 1
+    mov dword [rax + PT_HI], 0
+    mov dword [rax + PT_SAFE], 2
+    mov dword [pl_new], 1
 .no_closed:
     mov ecx, [L(104)]
     call hoist
@@ -623,6 +731,10 @@ FUNC loop_core, 120
     mov rax, [L(72)]
     test rax, rax
     jz .exit
+    cmp dword [L(120)], 0
+    jne .exit
+    cmp dword [rax + PT_SAFE], 2
+    je .exit
     cmp dword [pl_again], 0
     jne .exit
     mov eax, [rbx + CF_MARK]
