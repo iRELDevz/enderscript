@@ -53,6 +53,9 @@ FUNC b_loop, 32
     mov edi, edx
     ; udah diputusin mau diapain?
     mov r13d, 1
+    xor ebx, ebx
+    cmp dword [sweep], 0
+    jne .plain
     mov ecx, [bl_stmt]
     mov edx, -1
     call pt_get
