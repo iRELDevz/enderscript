@@ -13,6 +13,7 @@ lc_var   resd 1         ; variabel for, -1 kalo ga ada
 lc_slots resd 1
 lc_n     resd 1
 lc_vec   resd 1         ; byte per lajur kalo loop ini mau dijadiin simd, 0 = biasa
+lc_wide  resd 1         ; badan simdnya disalin berapa kali
 lc_plan  resq 1         ; entri keputusan unroll, 0 = jangan dipikirin
 pl_new   resd 1         ; 1 = ada keputusan baru, bangun ulang
 ld_cost  resd 1
@@ -90,49 +91,38 @@ FUNC b_loop, 48
     ; n / U putaran isi U salinan (atau U lajur simd), sisanya n % U putaran biasa
     mov eax, [rbx + PT_HI]
     mov [L(32)], eax
+    mov eax, [rbx + PT_CNT]
+    mov [L(36)], eax
     mov [L(40)], rbx
     mov ebx, [bl_path]
     lea eax, [rbx * 4 + 1]
     mov [bl_path], eax
-    mov ecx, r13d
-    call mk_const
-    mov [L(8)], eax
-    MK O_DIV, r15d, eax, 0
-    mov [L(12)], eax
-    MK O_MUL, eax, [L(8)], 0
-    mov [L(16)], eax                ; counter terakhir yang kena bagian ini
     mov ecx, 1
     call mk_const
     mov [L(20)], eax
-    MK O_ADD, [L(16)], eax, 0
     mov [L(24)], eax
-    call .set
-    mov eax, [L(20)]
-    mov [lc_start], eax
-    mov eax, [L(24)]
-    mov [lc_end], eax
-    mov eax, [L(12)]
-    mov [lc_count], eax
-    mov [lc_step], r13d
-    mov ecx, r15d
-    add rcx, [ir]
-    mov eax, [rcx + N_HI]
-    sub eax, r13d
-    inc eax
-    cmp dword [L(32)], 0
-    je .main
-    ; simd: dibangun kayak loop biasa n / U * U putaran, diubahnya belakangan
-    mov eax, [L(16)]
-    mov [lc_count], eax
-    mov dword [lc_step], 1
-    mov eax, [L(32)]
-    mov [lc_vec], eax
-    mov rax, [L(40)]
-    mov [lc_plan], rax
-    mov eax, [rcx + N_HI]
-.main:
-    mov [lc_hi], eax
-    call loop_core
+    mov r8d, r15d
+    mov edx, [L(36)]
+    cmp edx, 1
+    je .last
+    ; simd dobel dulu, sisanya yang cukup buat satu simd belakangan
+    imul r13d, edx
+    call .part
+    MK O_MOD, r15d, [L(8)], 0
+    push rax
+    push rax
+    lea eax, [rbx * 4 + 3]
+    mov [bl_path], eax
+    mov eax, r13d
+    xor edx, edx
+    mov ecx, [L(36) + 16]
+    div ecx
+    mov r13d, eax
+    pop r8
+    pop r8
+    mov edx, 1
+.last:
+    call .part
     lea eax, [rbx * 4 + 2]
     mov [bl_path], eax
     MK O_MOD, r15d, [L(8)], 0
@@ -155,11 +145,62 @@ FUNC b_loop, 48
     mov [bl_path], ebx
 .ret:
     ENDF
+; r8d putaran (node) dibagi per r13d, mulai dari counter L(24). edx = salinan badan simdnya
+.part:
+    push rdx
+    push r8
+    mov ecx, r13d
+    call mk_const
+    mov [L(8) + 24], eax
+    pop rcx
+    push rcx
+    MK O_DIV, ecx, eax, 0
+    mov [L(12) + 24], eax
+    MK O_MUL, eax, [L(8) + 24], 0
+    mov [L(16) + 24], eax
+    call .set2
+    mov eax, [L(24) + 24]
+    mov [lc_start], eax
+    MK O_ADD, [L(16) + 24], eax, 0
+    mov [L(24) + 24], eax
+    mov [lc_end], eax
+    pop rdx
+    pop rdx
+    mov [lc_wide], edx
+    mov eax, [L(12) + 8]
+    mov [lc_count], eax
+    mov [lc_step], r13d
+    mov ecx, r15d
+    add rcx, [ir]
+    mov eax, [rcx + N_HI]
+    sub eax, r13d
+    inc eax
+    cmp dword [L(32) + 8], 0
+    je .main
+    ; simd: dibangun kayak loop biasa n / U * U putaran, diubahnya belakangan
+    mov eax, [L(16) + 8]
+    mov [lc_count], eax
+    mov dword [lc_step], 1
+    mov eax, [L(32) + 8]
+    mov [lc_vec], eax
+    mov rax, [L(40) + 8]
+    mov [lc_plan], rax
+    mov eax, [rcx + N_HI]
+.main:
+    mov [lc_hi], eax
+    jmp loop_core
+.set2:
+    mov eax, [L(0) + 32]
+    mov [lc_from], eax
+    mov eax, [L(4) + 32]
+    mov [lc_to], eax
+    jmp .set_go
 .set:
     mov eax, [L(0) + 8]
     mov [lc_from], eax
     mov eax, [L(4) + 8]
     mov [lc_to], eax
+.set_go:
     mov [lc_var], r14d
     mov [lc_slots], esi
     mov [lc_n], edi
@@ -190,6 +231,8 @@ FUNC loop_core, 104
     mov [L(72)], rax
     mov eax, [lc_vec]
     mov [L(92)], eax
+    mov eax, [lc_wide]
+    mov [L(100)], eax
     mov dword [L(96)], 0
     mov eax, [bl_stmt]
     mov [L(80)], eax
@@ -468,7 +511,11 @@ FUNC loop_core, 104
     call vec_apply
     mov [L(96)], eax
     test eax, eax
-    jnz .exit
+    jz .no_simd
+    mov ecx, [L(100)]
+    call vec_wide
+    jmp .exit
+.no_simd:
     ; ternyata ga bisa: balik jadi loop biasa
     mov rax, [L(72)]
     mov dword [rax + PT_LO], 1
@@ -955,6 +1002,10 @@ FUNC loop_plan, 16
     mov [r12 + PT_LO], eax
     mov [r12 + PT_HI], ecx
     mov dword [pl_new], 1
+    mov ecx, eax
+    mov edx, r8d
+    call vec_many
+    mov [r12 + PT_CNT], eax
     jmp .r
 .no_vec:
     mov dword [ld_cost], 0

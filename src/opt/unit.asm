@@ -385,7 +385,7 @@ FUNC do_unit
     cmp dword [ra_vspill], 0
     je .fits
     ; register simd ga cukup: jangkauan dibalikin, terus ulang tanpa simd
-    mov dword [vec_off], 1
+    inc dword [vec_off]
     xor ecx, ecx
 .back:
     cmp ecx, [n_touch]

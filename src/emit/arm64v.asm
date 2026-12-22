@@ -79,7 +79,71 @@ FUNC v_value, 16
     je .acc
     cmp eax, O_VSUM
     je .sum
+    cmp eax, O_VMM
+    je .mm
+    cmp eax, O_VROT
+    je .rot
+    cmp eax, O_VDOT
+    je .dot
+    cmp eax, O_VREV
+    je .rev
     jmp .last
+
+.mm:
+    mov r14d, 0x4E206400
+    movzx ecx, word [rbx + N_AUX]
+    test ecx, 1
+    jz .mm_max
+    or r14d, 0x800
+.mm_max:
+    cmp r13d, 2
+    jne .sized
+    test ecx, 2
+    jnz .sized
+    or r14d, 0x20000000
+    jmp .sized
+
+.rot:
+    movzx r14d, word [rbx + N_AUX]
+    shl r14d, 11
+    or r14d, 0x6E000000
+    RRR r14d, r12d, esi, esi
+    jmp .r
+
+.dot:
+    ; penampungnya nambah di tempat
+    mov ecx, [rbx + N_C]
+    call v_loc
+    mov r14d, eax
+    mov r15d, r12d
+    cmp r15d, edi
+    je .dot_tmp
+    cmp r15d, r14d
+    jne .dot_go
+.dot_tmp:
+    mov r15d, V31
+.dot_go:
+    mov ecx, r15d
+    mov edx, esi
+    call v_mov
+    mov esi, 0x0E608000
+    cmp word [rbx + N_AUX], 0
+    je .dot_op
+    mov esi, 0x0E60A000
+.dot_op:
+    RRR esi, r15d, edi, r14d
+    or esi, 0x40000000
+    RRR esi, r15d, edi, r14d
+    mov ecx, r12d
+    mov edx, r15d
+    call v_mov
+    jmp .r
+
+.rev:
+    or r15d, 0x4E200800
+    RRR r15d, r12d, esi, 0
+    RRR 0x6E004000, r12d, r12d, r12d
+    jmp .r
 
 .cmp:
     mov r14d, 0x6E208C00
@@ -161,6 +225,18 @@ FUNC v_value, 16
     mov ecx, [rbx + N_A]
     add rcx, [ir]
     movzx eax, byte [rcx + N_FL]
+    cmp word [rbx + N_AUX], 0
+    je .last_go
+    ; lajur pertama
+    mov r14d, 0x0E043C00
+    test eax, FL_L16 | FL_L8
+    jz .to_reg
+    mov r14d, 0x0E023C00
+    test eax, FL_L16
+    jnz .last_s
+    mov r14d, 0x0E013C00
+    jmp .last_s
+.last_go:
     mov r14d, 0x0E1C3C00
     test eax, FL_L16 | FL_L8
     jz .to_reg
@@ -214,10 +290,10 @@ FUNC v_value, 16
     mov edx, eax
     call mov_ri
     RRR 0x4E040C00, r12d, SCRATCH, 0
-    jmp .r
+    jmp .sp_iota
 .sp_imm:
     RRR r14d, r12d, 0, 0
-    jmp .r
+    jmp .sp_iota
 .sp_var:
     mov ecx, [rbx + N_A]
     mov edx, SCRATCH
@@ -230,6 +306,7 @@ FUNC v_value, 16
     or eax, 0x4E000C00
     mov r14d, eax
     RRR r14d, r12d, edi, 0
+.sp_iota:
     cmp word [rbx + N_AUX], 0
     je .r
     ; + 0 1 2 3 ..
@@ -248,6 +325,10 @@ FUNC v_value, 16
     xor r9d, r9d
     call v_widen
     or r15d, 0x4E208400
+    cmp word [rbx + N_AUX], 1
+    je .io_op
+    or r15d, 0x20000000
+.io_op:
     RRR r15d, r12d, r12d, V31
     jmp .r
 
