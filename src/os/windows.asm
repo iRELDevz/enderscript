@@ -43,7 +43,7 @@ FUNC utf8_16
     jb .put
     ; ecx = byte lanjutannya ada berapa
     mov ecx, 1
-    cmp eax, 0xC0
+    cmp eax, 0xC2                   ; c0 sama c1 ga pernah sah
     jb .bad
     mov edx, 0x1F
     cmp eax, 0xE0
