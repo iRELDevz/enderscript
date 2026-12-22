@@ -112,9 +112,7 @@
 %else
 %define SCRATCH 0
 %define VEC0 16
-%ifndef NO_AVX2                 ; NO_AVX2: buat ngetes versi sse2-nya doang
 %define AVX2
-%endif
 %endif
 %define NREGS (VEC0 * 2)
 
