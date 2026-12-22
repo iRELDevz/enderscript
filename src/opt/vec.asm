@@ -2148,6 +2148,98 @@ FUNC mask_plain
 .r:
     ENDF
 
+; semua array di loop vx_* dibaca sama ditulis mundur, terus urutan lajurnya ga ngaruh ke hasilnya?
+; kalo gitu ga usah dibalik sama sekali -> [vx_flip]
+BSS
+vx_flip resd 1
+CODE
+FUNC vec_flip
+    mov dword [vx_flip], 0
+    xor r14d, r14d
+    mov esi, [vx_mark]
+.l:
+    call vstep
+    je .done
+    movzx r12d, byte [rbx + N_OP]
+    cmp r12d, O_STORE
+    je .store
+    cmp r12d, O_ARG
+    jae .l
+    cmp r12d, O_PI
+    je .l
+    cmp r12d, O_CONST
+    je .l
+    mov eax, esi
+    call vent
+    mov edi, [rax]
+    test edi, VF_LIVE
+    jz .l
+    mov eax, edi
+    and eax, VC_CLASS
+    cmp eax, VC_VEC
+    jne .l
+    test edi, VF_AFF | VF_AFTER | VF_CHAIN
+    jnz .no
+    test edi, VF_RED | VF_MMR
+    jnz .sum
+    test edi, VF_EXIT | VF_EXIT2
+    jnz .no
+    cmp r12d, O_PHI
+    je .no
+.sum:
+    cmp r12d, O_PHI
+    je .l
+    cmp r12d, O_LOAD
+    je .mem
+    mov eax, r12d
+    call op_uses
+    mov r13d, eax
+    test r13d, 1
+    jz .b
+    mov eax, [rbx + N_A]
+    call .order
+    je .no
+.b:
+    test r13d, 2
+    jz .c
+    mov eax, [rbx + N_B]
+    call .order
+    je .no
+.c:
+    test r13d, 4
+    jz .l
+    mov eax, [rbx + N_C]
+    call .order
+    je .no
+    jmp .l
+.store:
+    mov eax, [rbx + N_B]
+    call .order
+    je .no
+.mem:
+    mov eax, [rbx + N_A]
+    call vclass
+    cmp eax, VC_REV
+    je .rev
+    cmp eax, VC_SAME
+    je .l
+    jmp .no
+.rev:
+    inc r14d
+    jmp .l
+.done:
+    mov [vx_flip], r14d
+.no:
+    ENDF
+; nilainya beda tiap lajur dari counternya sendiri? z kalo iya
+.order:
+    call vclass
+    cmp eax, VC_LIN
+    je .o_r
+    cmp eax, VC_REV
+.o_r:
+    ret
+
 ; ubah loop di vx_* jadi lajur ecx byte. eax = 1 kalo jadi
 FUNC vec_apply, 16
     mov [L(0)], ecx
@@ -2181,6 +2273,7 @@ FUNC vec_apply, 16
     xor edx, edx
     div ecx
     mov [vx_vf], eax
+    call vec_flip
 
     mov esi, [vx_mark]
 .after:
@@ -2324,7 +2417,36 @@ FUNC vec_apply, 16
     jmp .l
 .any:
     mov eax, [rbx + N_A]
+%ifndef CPU_ARM64
+    ; ada yang nyala di topeng yang kebalik = topeng aslinya ga nyala semua
+    call as_mask
+    test edx, edx
+    jz .any_set
+    ND rcx, [rbx + N_NEXT]
+    cmp byte [rcx + N_OP], O_CMP
+    jne .any_inv
+    cmp [rcx + N_A], esi
+    jne .any_inv
+    ND rdx, [rcx + N_B]
+    cmp dword [rdx + N_LO], 0
+    jne .any_inv
+    mov [rbx + N_A], eax
+    mov dword [rbx + N_LO], INT_MIN
+    push rcx
+    mov ecx, -1
+    cmp dword [vx_size], 32
+    je .any_all
+    mov ecx, 0xFFFF
+.any_all:
+    call mk_const
+    pop rcx
+    mov [rcx + N_B], eax
+    jmp .l
+.any_inv:
+    mov eax, [rbx + N_A]
+%endif
     call mask_plain
+.any_set:
     mov [rbx + N_A], eax
     jmp .l
 .logic_k:
@@ -2392,6 +2514,8 @@ FUNC vec_apply, 16
     mov eax, [vx_vf]
     dec eax
     sub [rbx + N_D], eax
+    cmp dword [vx_flip], 0
+    jne .l
     mov ecx, esi
     call vafter
     mov ecx, O_VREV
@@ -2635,6 +2759,8 @@ FUNC vec_apply, 16
     mov eax, [vx_vf]
     dec eax
     sub [rbx + N_D], eax
+    cmp dword [vx_flip], 0
+    jne .l
     mov ecx, O_VREV
     mov edx, [rbx + N_B]
     mov r8d, esi
