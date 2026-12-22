@@ -194,6 +194,7 @@ FUNC codegen, 16
     mov ecx, eax
     call mem_alloc
     mov [ir], rax
+    call wh_mark
     call arr_scan
     call layout
     ; image: cetakan + teks + kode

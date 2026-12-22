@@ -1175,6 +1175,24 @@ FUNC b_ifstmt, 32
     mov eax, [r12 + S_PARTS]
     mov rcx, [g_roots]
     mov ebx, [rcx + rax * 4]
+    cmp word [r12 + S_MODE], 0
+    je .normal
+    ; ditandain wh_mark: kondisinya salah = keluar dari loopnya
+    mov r8, [cf_top]
+.f_loop:
+    cmp dword [r8 + CF_KIND], 2
+    je .f_go
+    sub r8, CF_SIZE
+    jmp .f_loop
+.f_go:
+    mov ecx, ebx
+    xor edx, edx
+    call b_jump_if
+    lea ecx, [r13d + 1]
+    mov edx, r14d
+    call b_range
+    jmp .r
+.normal:
     mov ecx, ebx
     mov edx, 1
     call cond_cost
