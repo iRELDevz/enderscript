@@ -115,7 +115,7 @@ FUNC b_loop, 56
     call wh_form
     mov [L(8)], eax
     mov ecx, eax
-    call b_cond
+    call wh_cond
     ND rcx, eax
     cmp byte [rcx + N_OP], O_CONST
     jne .w_guard
@@ -262,9 +262,15 @@ FUNC b_loop, 56
     push rax
     lea eax, [rax + rax * 4 + 1]
     mov [bl_path], eax
-    add dword [lc_from], 2
+    ; badannya sesudah 'if ..: break', atau isi if yang ditandain
+    mov ecx, 2
     mov eax, [L(8) + 24]
     mov [lc_while], eax
+    test eax, eax
+    jns .w_from
+    dec ecx
+.w_from:
+    add [lc_from], ecx
     mov [lc_plan], rbx
     mov eax, [rbx + PT_CNT]
     mov [lc_step], eax
@@ -566,7 +572,7 @@ FUNC loop_core, 128
     mov ecx, [L(120)]
     test ecx, ecx
     jz .count
-    call b_cond
+    call wh_cond
     jmp .tested
 .count:
     ; yang dibandingin nilai barunya, biar counter cukup satu register.
@@ -881,7 +887,7 @@ FUNC loop_core, 128
     test ecx, ecx
     jz .copy
     ; loop tanpa counter: kondisi keluarnya dicek di antara salinan
-    call b_cond
+    call wh_cond
     mov ecx, eax
     mov rdx, [rsp + 16]
     call b_br_if
@@ -1248,10 +1254,20 @@ has_jump:
     je .skip
     cmp r9d, SK_LOOPS
     je .skip
+    cmp r9d, SK_IF
+    je .if
     cmp r9d, r8d
     jne has_jump
     cmp word [rax + S_MODE], 0
     jne has_jump
+    mov eax, 1
+    ret
+.if:
+    ; if yang ditandain wh_mark nyimpen break
+    cmp r8d, SK_BREAK
+    jne has_jump
+    cmp word [rax + S_MODE], 0
+    je has_jump
     mov eax, 1
     ret
 .skip:

@@ -2,14 +2,82 @@
 ; kondisinya pasti udah bener, counternya ga usah ada: kondisinya dicek sekali sebelum loop, terus
 ; di ujung tiap putaran pakai nilai yang baru.
 
-; badan ecx..edx diawali 'if kondisi: break' yang murah? eax = akar kondisinya, 0 kalo bukan
+; loops(n) yang isinya cuma satu if (boleh pakai elif) tanpa else: begitu semua kondisinya salah
+; ga ada lagi yang berubah, jadi langsung keluar aja. if yang terakhir ditandain (S_MODE = 1)
+FUNC wh_mark
+    xor ebx, ebx
+.l:
+    cmp rbx, [g_nstmt]
+    jae .r
+    STMT rsi, ebx
+    inc ebx
+    cmp word [rsi + S_KIND], SK_LOOPS
+    jne .l
+    cmp word [rsi + S_MODE], 1
+    ja .l
+    mov edi, [rsi + S_PIECES]
+    mov ecx, ebx
+.if:
+    cmp ecx, edi
+    jae .l
+    STMT rdx, ecx
+    cmp word [rdx + S_KIND], SK_IF
+    jne .l
+    mov eax, [rdx + S_PIECES]
+    cmp eax, edi
+    je .found
+    ja .l
+    STMT rdx, eax
+    cmp word [rdx + S_KIND], SK_ELSE
+    jne .l
+    cmp [rdx + S_VAR], ecx
+    jne .l
+    cmp [rdx + S_PIECES], edi
+    jne .l
+    lea ecx, [eax + 1]
+    jmp .if
+.found:
+    mov word [rdx + S_MODE], 1
+    or word [rsi + S_MODE], 1
+    jmp .l
+.r:
+    ENDF
+
+; kondisi keluar dari wh_form (ecx) -> eax = nilainya
+wh_cond:
+    push rbx
+    push rbx
+    mov ebx, ecx
+    and ecx, 0x7FFFFFFF
+    call b_cond
+    test ebx, ebx
+    jns .r
+    mov ebx, eax
+    xor ecx, ecx
+    call mk_const
+    MK O_CMP, ebx, eax, 0, C_EQ
+.r:
+    pop rbx
+    pop rbx
+    ret
+
+; badan ecx..edx diawali 'if kondisi: break' yang murah, atau cuma satu if yang ditandain?
+; eax = akar kondisinya (bit 31 = keluarnya kalo salah), 0 kalo bukan
 FUNC wh_form
+    xor esi, esi
     lea eax, [ecx + 2]
     cmp eax, edx
     ja .no
     STMT rbx, ecx
     cmp word [rbx + S_KIND], SK_IF
     jne .no
+    cmp word [rbx + S_MODE], 0
+    je .break
+    cmp [rbx + S_PIECES], edx
+    jne .no
+    mov esi, 0x80000000
+    jmp .last_ok
+.break:
     cmp [rbx + S_PIECES], eax
     jne .no
     cmp eax, edx
@@ -22,6 +90,7 @@ FUNC wh_form
     jne .no
     cmp word [rbx + S_SIZE + S_MODE], 0
     jne .no
+.last_ok:
     mov eax, [rbx + S_PARTS]
     mov rcx, [g_roots]
     mov ebx, [rcx + rax * 4]
@@ -31,6 +100,7 @@ FUNC wh_form
     cmp eax, 12
     ja .no
     mov eax, ebx
+    or eax, esi
     jmp .r
 .no:
     xor eax, eax
