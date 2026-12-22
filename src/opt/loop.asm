@@ -1133,6 +1133,19 @@ FUNC loop_plan, 16
     ja .rec_no
     mov esi, eax
 .rec_no:
+    ; badannya kecil banget: digandain biar ongkos muter sama tukeran registernya kebagi
+    cmp esi, 1
+    jne .worth
+    cmp r14d, 32
+    jl .r
+    mov esi, 4
+    cmp edi, 10
+    jbe .worth
+    mov esi, 2
+    cmp edi, 20
+    jbe .worth
+    mov esi, 1
+.worth:
     ; putarannya kudu cukup banyak biar ada gunanya
     lea eax, [rsi + rsi]
     cmp r14d, eax
