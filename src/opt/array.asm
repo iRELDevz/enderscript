@@ -3,7 +3,7 @@
 ; loncat-loncat biar cepet, jadi terakhir dihitung sekali lagi: yang bener-bener disimpan doang yang dicatat.
 ; array yang isinya kecil disimpan 1 atau 2 byte per elemen, jadi lebih muat di cache.
 
-%define NARROW_MIN 256  ; array sekecil ini ga usah dipersempit
+%define NARROW_MIN 32   ; array sekecil ini ga usah dipersempit
 
 BSS
 sweep    resd 1         ; 1 = lagi ngitung doang, ga ada kode yang ditulis
@@ -106,10 +106,18 @@ FUNC arr_scan
     jne .s_n
     cmp eax, NARROW_MIN
     jb .s_n
+%ifdef CPU_X86
+    mov r8d, eax
+%endif
     mov rax, [av_range]
     lea rax, [rax + rsi * 8]
     mov edx, [rax]
     mov ecx, [rax + 4]
+%ifdef CPU_X86
+    ; register yang punya bentuk 8-bit cuma empat: yang kecil 2 byte aja
+    cmp r8d, 256
+    jb .s_two
+%endif
     mov eax, 1
     cmp edx, 0
     jl .s_neg
