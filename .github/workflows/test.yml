@@ -1,0 +1,46 @@
+name: test
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux, arch: x64, runner: ubuntu-24.04 }
+          - { os: linux, arch: x86, runner: ubuntu-24.04 }
+          - { os: linux, arch: arm64, runner: ubuntu-24.04-arm }
+          - { os: windows, arch: x64, runner: windows-2025 }
+          - { os: windows, arch: x86, runner: windows-2025 }
+          - { os: windows, arch: arm64, runner: windows-11-arm }
+    name: ${{ matrix.os }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: nasm (linux)
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q nasm
+
+      - name: nasm (windows)
+        if: matrix.os == 'windows'
+        run: |
+          choco install nasm -y --no-progress
+          'C:\Program Files\NASM' >> $env:GITHUB_PATH
+
+      - name: build
+        run: ./build.ps1 -Os ${{ matrix.os }} -Arch ${{ matrix.arch }}
+
+      - name: version
+        run: '& (Resolve-Path ./build/${{ matrix.os }}-${{ matrix.arch }}/ender*).Path --version'
+
+      - name: test
+        run: ./tests/run_tests.ps1 -Arch ${{ matrix.arch }}
