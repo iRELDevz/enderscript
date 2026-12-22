@@ -278,7 +278,7 @@ FUNC b_loop, 56
     ret
 
 ; satu loop beneran, isinya dari lc_*
-FUNC loop_core, 112
+FUNC loop_core, 120
     mov eax, [lc_from]
     mov [L(0)], eax
     mov eax, [lc_to]
@@ -304,6 +304,7 @@ FUNC loop_core, 112
     mov eax, [lc_fast]
     mov [L(108)], eax
     mov dword [L(96)], 0
+    mov dword [L(112)], 0
     mov eax, [bl_stmt]
     mov [L(80)], eax
     mov r15d, [lc_count]
@@ -571,6 +572,24 @@ FUNC loop_core, 112
     mov eax, [rbx + CF_MARK]
     mov [vx_mark], eax
     mov [vx_end], edi
+    ; hasil akhirnya bisa langsung dihitung?
+    mov eax, [L(60)]
+    dec eax
+    or eax, [L(92)]
+    or eax, [L(108)]
+    test eax, eax
+    jnz .no_closed
+    mov eax, [L(44)]
+    mov [vx_cmp], eax
+    mov eax, [L(64)]
+    mov [cl_beg], eax
+    mov eax, [L(20)]
+    mov [cl_lim], eax
+    call cl_test
+    mov [L(112)], eax
+    test eax, eax
+    jnz .leave
+.no_closed:
     mov ecx, [L(104)]
     call hoist
 .hoisted:
@@ -633,6 +652,11 @@ FUNC loop_core, 112
     add rcx, [ir]
     mov [rcx + N_B], esi
     call b_pop
+    cmp dword [L(112)], 0
+    je .not_closed
+    call cl_exit
+    jmp .close
+.not_closed:
     cmp dword [L(96)], 0
     je .close
     call vec_exit
