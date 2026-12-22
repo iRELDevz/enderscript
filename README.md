@@ -1,4 +1,4 @@
-# EnderScript 1.2.1
+# EnderScript 1.2.2
 
 English · Bahasa Indonesia · 日本語 · 简体中文
 
@@ -89,7 +89,7 @@ All six targets are built from the same source in `src`, with the same version, 
 
 ## Download
 
-Get the `ender.exe` for your machine from the [releases](https://github.com/iRELDevz/enderscript/releases) page. Nothing to install. Releases currently ship Windows x86 and x64. For the other targets, build it yourself: it takes one command.
+Get the file for your machine from the [releases](https://github.com/iRELDevz/enderscript/releases) page: Windows or Linux, x64, x86, or ARM64. Nothing to install, extract it and run `ender.exe` (`ender` on Linux).
 
 ## Build it yourself
 
@@ -482,7 +482,7 @@ enam target ini dibangun dari sumber yang sama di `src`, versinya sama, fiturnya
 
 ## download
 
-ambil `ender.exe` yang sesuai mesin lo dari halaman [releases](https://github.com/iRELDevz/enderscript/releases), ga perlu install apa-apa. rilis sekarang baru ada windows x86 sama x64. target lain build sendiri aja, cuma satu perintah.
+ambil file yang sesuai mesin lo dari halaman [releases](https://github.com/iRELDevz/enderscript/releases): windows atau linux, x64, x86, atau arm64. ga perlu install apa-apa, tinggal ekstrak terus jalanin `ender.exe` (`ender` di linux).
 
 ## build sendiri
 
@@ -875,7 +875,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ## ダウンロード
 
-[releases](https://github.com/iRELDevz/enderscript/releases) ページから、お使いのマシンに合った `ender.exe` を入手してください。インストールは不要です。リリースは現在 Windows x86 と x64 のみです。その他のターゲットはコマンド 1 つで自分でビルドできます。
+[releases](https://github.com/iRELDevz/enderscript/releases) ページから、お使いのマシンに合ったファイルを入手してください: Windows または Linux の x64、x86、ARM64。インストールは不要です。展開して `ender.exe` (Linux では `ender`) を実行します。
 
 ## 自分でビルドする
 
@@ -1268,7 +1268,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ## 下载
 
-从 [releases](https://github.com/iRELDevz/enderscript/releases) 页面下载适合你机器的 `ender.exe`，无需安装。目前发布版只提供 Windows x86 和 x64。其他目标只需一条命令即可自行构建。
+从 [releases](https://github.com/iRELDevz/enderscript/releases) 页面下载适合你机器的文件: Windows 或 Linux 的 x64、x86、ARM64。无需安装，解压后运行 `ender.exe` (Linux 上是 `ender`)。
 
 ## 自行构建
 
