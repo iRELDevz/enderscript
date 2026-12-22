@@ -53,13 +53,18 @@
 %define O_MULH    20    ; 32 bit atas a * c (bertanda), c = angka
 %define O_UMULH   21    ; sama, tanpa tanda
 %define O_PUREEND 21
-%define O_VSPLAT  22    ; a disebar ke semua lajur, aux 1: + 0 1 2 3 ..
+%define O_VSPLAT  22    ; a disebar ke semua lajur, aux 1: + 0 1 2 3 .., aux 2: - 0 1 2 3 ..
 %define O_VSUM    23    ; jumlah semua lajur 32 bit a
 %define O_INPUT   24    ; d = baris
 %define O_STREQ   25    ; a,c = kiri, b,d = kanan (aux 1: kanan teks konstan d,w ; aux 2: kanan null)
 ; efek
-%define O_VLAST   26    ; lajur terakhir a
+%define O_VLAST   26    ; lajur terakhir a, aux 1: lajur pertama
 %define O_VACC    27    ; a (lajur 32 bit) + jumlah tetangga lajur sempit b. aux 1: dikurangin
+%define O_VMM     28    ; tiap lajur yang lebih gede dari a sama b. aux + 1: yang lebih kecil,
+                        ; + 2: bisa negatif, + 4: muat 16 bit bertanda, + 8: urutannya sama kayak float
+%define O_VROT    29    ; a digeser turun aux byte (yang kepake cuma lajur bawahnya)
+%define O_VDOT    30    ; a (lajur 32 bit) + jumlah tetangga b * c (lajur 16 bit). aux 1: dikurangin
+%define O_VREV    31    ; urutan lajur a dibalik
 
 %define O_ARG     32    ; a = nilai, b = phi, c = arg berikutnya dari phi yang sama
 %define O_IF      33    ; a = kondisi, b = else

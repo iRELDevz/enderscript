@@ -93,6 +93,14 @@ FUNC v_value, 16
     je .acc
     cmp eax, O_VSUM
     je .sum
+    cmp eax, O_VMM
+    je .mm
+    cmp eax, O_VROT
+    je .rot
+    cmp eax, O_VDOT
+    je .dot
+    cmp eax, O_VREV
+    je .rev
     jmp .last
 
 .add:
@@ -256,6 +264,147 @@ FUNC v_value, 16
     VRR r14d, r12d, VEC0
     jmp .r
 
+.dot:
+    mov ecx, [rbx + N_C]
+    call v_loc
+    mov r14d, eax
+    mov ecx, VEC0
+    mov edx, edi
+    call v_mov
+    VRR 0xF5 | VX, VEC0, r14d
+    mov r14d, 0xFE | VX
+    cmp word [rbx + N_AUX], 0
+    je .acc_go
+    mov r14d, 0xFA | VX
+    jmp .acc_go
+
+.mm:
+    movzx ecx, word [rbx + N_AUX]
+    mov r15d, 1
+    cmp r13d, 2
+    je .mm_8
+    ; lajur 16 bit, atau 32 bit yang isinya kecil: ada instruksinya
+    mov r14d, 0xEE
+    test ecx, 4
+    jz .mm_wide
+.mm_op:
+    test ecx, 1
+    jz .bin
+    sub r14d, 4
+    jmp .bin
+.mm_8:
+    mov r14d, 0xDE
+    test ecx, 2
+    jz .mm_op
+.mm_wide:
+    ; ga ada yang negatif: maxps / minps, soalnya bit float positif urutannya sama
+    test r13d, r13d
+    jnz .mm_any
+    test ecx, 8
+    jz .mm_any
+    mov r14d, 0x5F | X0F
+    test ecx, 1
+    jz .mm_ps
+    mov r14d, 0x5D | X0F
+.mm_ps:
+    cmp edi, r12d
+    jne .mm_ps_a
+    mov edi, esi
+    mov esi, r12d
+.mm_ps_a:
+    mov ecx, r12d
+    mov edx, esi
+    call v_mov
+    VRR r14d, r12d, edi
+    jmp .r
+.mm_any:
+    ; a = a ^ ((a ^ b) & topeng), topengnya nyala kalo yang bener b
+    cmp edi, r12d
+    jne .mm_a
+    mov edi, esi
+    mov esi, r12d
+.mm_a:
+    mov ecx, r12d
+    mov edx, esi
+    call v_mov
+    mov r14d, 0x66 | VX
+    sub r14d, r13d
+    test word [rbx + N_AUX], 1
+    jz .mm_max
+    mov ecx, VEC0
+    mov edx, edi
+    call v_mov
+    VRR r14d, VEC0, r12d
+    jmp .mm_mix
+.mm_max:
+    mov ecx, VEC0
+    mov edx, r12d
+    call v_mov
+    VRR r14d, VEC0, edi
+.mm_mix:
+    ; topeng nyala = a yang dipake
+    VRR 0xEF | VX, r12d, edi
+    VRR 0xDB | VX, r12d, VEC0
+    VRR 0xEF | VX, r12d, edi
+    jmp .r
+
+.rot:
+    movzx r14d, word [rbx + N_AUX]
+    cmp r14d, 2
+    jb .rot_1
+    je .rot_2
+    cmp r14d, 4
+    je .rot_4
+    VRI 0x70 | VX, r12d, esi, 0x4E
+    jmp .r
+.rot_4:
+    VRI 0x70 | VX, r12d, esi, 0xB1
+    jmp .r
+.rot_2:
+    VRI 0x70 | X0F | XF2, r12d, esi, 0xB1
+    jmp .r
+.rot_1:
+    mov ecx, r12d
+    mov edx, esi
+    call v_mov
+    mov r13d, 1
+    mov ecx, r12d
+    mov edx, 2
+    mov r8d, 8
+    call v_shift
+    jmp .r
+
+.rev:
+    cmp r13d, 1
+    jae .rev_n
+    VRI 0x70 | VX, r12d, esi, 0x1B
+    jmp .r
+.rev_n:
+    mov ecx, r12d
+    mov edx, esi
+    call v_mov
+    cmp r13d, 1
+    je .rev_16
+    ; tetangga byte dituker dulu
+    mov ecx, VEC0
+    mov edx, r12d
+    call v_mov
+    mov r13d, 1
+    mov ecx, VEC0
+    mov edx, 2
+    mov r8d, 8
+    call v_shift
+    mov ecx, r12d
+    mov edx, 6
+    mov r8d, 8
+    call v_shift
+    VRR 0xEB | VX, r12d, VEC0
+.rev_16:
+    VRI 0x70 | X0F | XF2, r12d, r12d, 0x1B
+    VRI 0x70 | X0F | XF3, r12d, r12d, 0x1B
+    VRI 0x70 | VX, r12d, r12d, 0x4E
+    jmp .r
+
 .sum:
     VRI 0x70 | VX, VEC0, esi, 0x4E
     VRR 0xFE | VX, VEC0, esi
@@ -269,8 +418,18 @@ FUNC v_value, 16
     movzx r13d, byte [rcx + N_FL]
     shr r13d, 2
     and r13d, 3
+    cmp word [rbx + N_AUX], 0
+    jne .first
+    test r13d, r13d
     jnz .last_n
     VRI 0x70 | VX, VEC0, esi, 0xFF
+    jmp .to_reg
+.first:
+    test r13d, r13d
+    jnz .first_n
+    mov ecx, VEC0
+    mov edx, esi
+    call v_mov
 .to_reg:
     call .gpr
     mov ecx, VEC0
@@ -282,11 +441,31 @@ FUNC v_value, 16
     mov ecx, 0x7E | VX
     call ins
     jmp .store
+.first_n:
+    call .gpr
+    VRI 0xC5 | VX, r14d, esi, 0
+    cmp r13d, 1
+    je .last_16
+    ; byte paling bawah
+    mov ecx, r14d
+    mov edx, 4
+    mov r8d, 24
+    call sh_ri
+    mov edx, 5
+    cmp dword [rbx + N_LO], 0
+    jge .first_s
+    mov edx, 7
+.first_s:
+    mov ecx, r14d
+    mov r8d, 24
+    call sh_ri
+    jmp .store
 .last_n:
     call .gpr
     VRI 0xC5 | VX, r14d, esi, 7
     cmp r13d, 1
     jne .last_8
+.last_16:
     cmp dword [rbx + N_LO], 0
     jge .store
     VRR 0xBF | X0F, r14d, r14d
@@ -343,10 +522,10 @@ FUNC v_value, 16
     jmp .sp_all
 .sp_zero:
     VRR 0xEF | VX, r12d, r12d
-    jmp .r
+    jmp .sp_iota
 .sp_ones:
     VRR 0x76 | VX, r12d, r12d
-    jmp .r
+    jmp .sp_iota
 .sp_var:
     mov ecx, [rbx + N_A]
     call rm_node
@@ -362,6 +541,7 @@ FUNC v_value, 16
     VRI 0x70 | X0F | XF2, r12d, r12d, 0
 .sp_all:
     VRI 0x70 | VX, r12d, r12d, 0
+.sp_iota:
     cmp word [rbx + N_AUX], 0
     je .r
     ; + 0 1 2 3 ..
@@ -383,6 +563,10 @@ FUNC v_value, 16
     mov r9d, 0
     call v_widen
     mov r14d, 0xFE | VX
+    cmp word [rbx + N_AUX], 1
+    je .io_op
+    mov r14d, 0xFA | VX
+.io_op:
     sub r14d, r13d
     VRR r14d, r12d, VEC0
     jmp .r
