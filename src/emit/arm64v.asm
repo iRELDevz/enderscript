@@ -1,0 +1,356 @@
+; bagian simd emitter arm64 (neon). v30 sama v31 register bantu
+
+%define P_IOTA (p_iota - tp_start + IMG_VA)
+
+; ecx = tujuan, edx = asal (nomor v)
+v_mov:
+    cmp ecx, edx
+    je .r
+    mov r8d, edx
+    mov eax, 0x4EA01C00
+    jmp o_rrr
+.r:
+    ret
+
+; ecx = node -> eax = nomor v-nya
+v_loc:
+    add rcx, [ir]
+    mov eax, [rcx + N_LOC]
+    sub eax, VEC0
+    ret
+
+; nilai simd (atau angka dari nilai simd), node rsi
+FUNC v_value, 16
+    mov rbx, rsi
+    mov r12d, [rbx + N_LOC]
+    sub r12d, VEC0
+    movzx r13d, byte [rbx + N_FL]
+    shr r13d, 2
+    and r13d, 3                     ; 0 = lajur 32 bit, 1 = 16, 2 = 8
+    mov r15d, 2
+    sub r15d, r13d
+    shl r15d, 22                    ; kolom ukuran
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_VSPLAT
+    je .splat
+    cmp eax, O_LOAD
+    je .load
+    mov ecx, [rbx + N_A]
+    call v_loc
+    mov esi, eax
+    xor edi, edi
+    movzx eax, byte [rbx + N_OP]
+    call op_uses
+    test eax, 2
+    jz .one
+    mov ecx, [rbx + N_B]
+    call v_loc
+    mov edi, eax
+.one:
+    movzx eax, byte [rbx + N_OP]
+    mov r14d, 0x4E208400
+    cmp eax, O_ADD
+    je .sized
+    mov r14d, 0x6E208400
+    cmp eax, O_SUB
+    je .sized
+    mov r14d, 0x4E209C00
+    cmp eax, O_MUL
+    je .sized
+    mov r14d, 0x4E201C00
+    cmp eax, O_AND
+    je .bin
+    mov r14d, 0x4EA01C00
+    cmp eax, O_OR
+    je .bin
+    mov r14d, 0x6E201C00
+    cmp eax, O_XOR
+    je .bin
+    mov r14d, 0x6E20B800
+    cmp eax, O_NEG
+    je .sized
+    cmp eax, O_CMP
+    je .cmp
+    cmp eax, O_SEL
+    je .sel
+    cmp eax, O_SAR
+    jbe .shift
+    cmp eax, O_VACC
+    je .acc
+    cmp eax, O_VSUM
+    je .sum
+    jmp .last
+
+.cmp:
+    mov r14d, 0x6E208C00
+    cmp word [rbx + N_AUX], C_EQ
+    je .sized
+    mov r14d, 0x4E203400
+.sized:
+    or r14d, r15d
+.bin:
+    RRR r14d, r12d, esi, edi
+    jmp .r
+
+.shift:
+    ; angkanya nyampur sama ukuran lajur di bit 16-22
+    mov ecx, r13d
+    mov edx, 32
+    shr edx, cl
+    mov ecx, [rbx + N_C]
+    lea r8d, [edx + ecx]
+    mov r14d, 0x4F005400
+    cmp eax, O_SHL
+    je .bin_i
+    lea r8d, [edx + edx]
+    sub r8d, ecx
+    mov r14d, 0x6F000400
+    cmp eax, O_SHR
+    je .bin_i
+    mov r14d, 0x4F000400
+.bin_i:
+    mov edi, r8d
+    jmp .bin
+
+.sel:
+    ; a = topeng, b = kalo nyala, c = kalo mati
+    mov ecx, [rbx + N_C]
+    call v_loc
+    mov r14d, eax
+    mov ecx, r12d
+    cmp ecx, esi
+    je .sel_go
+    mov ecx, V31
+.sel_go:
+    mov r15d, ecx
+    mov edx, esi
+    call v_mov
+    RRR 0x6E601C00, r15d, edi, r14d
+    mov ecx, r12d
+    mov edx, r15d
+    call v_mov
+    jmp .r
+
+.acc:
+    ; tetangganya dijumlahin dulu jadi lajur 32 bit di v31
+    mov ecx, [rbx + N_B]
+    add rcx, [ir]
+    test byte [rcx + N_FL], FL_L8
+    jz .acc_16
+    RRR 0x6E202800, V31, edi, 0
+    RRR 0x6E602800, V31, V31, 0
+    jmp .acc_go
+.acc_16:
+    RRR 0x4E602800, V31, edi, 0
+.acc_go:
+    mov r14d, 0x4EA08400
+    cmp word [rbx + N_AUX], 0
+    je .acc_op
+    mov r14d, 0x6EA08400
+.acc_op:
+    RRR r14d, r12d, esi, V31
+    jmp .r
+
+.sum:
+    RRR 0x4EB1B800, V31, esi, 0
+    mov esi, V31
+    mov r14d, 0x0E043C00
+    jmp .to_reg
+.last:
+    ; lajur terakhir node simd a
+    mov ecx, [rbx + N_A]
+    add rcx, [ir]
+    movzx eax, byte [rcx + N_FL]
+    mov r14d, 0x0E1C3C00
+    test eax, FL_L16 | FL_L8
+    jz .to_reg
+    mov r14d, 0x0E1E3C00
+    test eax, FL_L16
+    jnz .last_s
+    mov r14d, 0x0E1F3C00
+.last_s:
+    cmp dword [rbx + N_LO], 0
+    jge .to_reg
+    sub r14d, 0x1000
+.to_reg:
+    mov r13d, [rbx + N_LOC]
+    cmp r13d, LOC_STACK
+    jb .to_go
+    mov r13d, SCRATCH
+.to_go:
+    RRR r14d, r13d, esi, 0
+    cmp dword [rbx + N_LOC], LOC_STACK
+    jb .r
+    mov ecx, r13d
+    mov edx, [rbx + N_W]
+    mov r8d, 2
+    mov eax, STR_W
+    call mem_stk
+    jmp .r
+
+.splat:
+    mov ecx, [rbx + N_A]
+    call is_const
+    jne .sp_var
+    ; pola 32 bit
+    test r13d, r13d
+    jz .sp_pat
+    cmp r13d, 1
+    je .sp_h
+    and eax, 0xFF
+    imul eax, eax, 0x01010101
+    jmp .sp_pat
+.sp_h:
+    and eax, 0xFFFF
+    imul eax, eax, 0x00010001
+.sp_pat:
+    mov r14d, 0x4F000400
+    test eax, eax
+    jz .sp_imm
+    mov r14d, 0x6F000400
+    cmp eax, -1
+    je .sp_imm
+    mov ecx, SCRATCH
+    mov edx, eax
+    call mov_ri
+    RRR 0x4E040C00, r12d, SCRATCH, 0
+    jmp .r
+.sp_imm:
+    RRR r14d, r12d, 0, 0
+    jmp .r
+.sp_var:
+    mov ecx, [rbx + N_A]
+    mov edx, SCRATCH
+    call reg_of
+    mov edi, eax
+    mov ecx, r13d
+    mov eax, 4
+    shr eax, cl
+    shl eax, 16
+    or eax, 0x4E000C00
+    mov r14d, eax
+    RRR r14d, r12d, edi, 0
+    cmp word [rbx + N_AUX], 0
+    je .r
+    ; + 0 1 2 3 ..
+    mov ecx, X8
+    mov edx, P_IOTA
+    call adr_to
+    lea rcx, [v_ldr]
+    ; q buat lajur 8 bit, d buat 16, s buat 32
+    mov eax, 2
+    sub eax, r13d
+    mov r14d, [rcx + rax * 4]
+    RRR r14d, V31, X8, 0
+    mov ecx, V31
+    mov edx, 2
+    mov r8d, r13d
+    xor r9d, r9d
+    call v_widen
+    or r15d, 0x4E208400
+    RRR r15d, r12d, r12d, V31
+    jmp .r
+
+.load:
+    call v_addr
+    mov r14d, eax                   ; lajur di memori
+    sub eax, r13d
+    lea rcx, [v_ldr]
+    mov edi, [rcx + rax * 4]
+    RRR edi, r12d, X8, 0
+    mov eax, [rbx + N_C]
+    mov rcx, [av_range]
+    mov eax, [rcx + rax * 8]
+    shr eax, 31
+    mov r9d, eax
+    mov ecx, r12d
+    mov edx, r14d
+    mov r8d, r13d
+    call v_widen
+.r:
+    ENDF
+RODATA
+    align 4, db 0
+v_ldr dd 0x3DC00000, 0xFD400000, 0xBD400000
+v_str dd 0x3D800000, 0xFD000000, 0xBD000000
+CODE_AFTER_RODATA
+
+; x8 = alamat elemen array node rbx. balik eax = lajur di memori (0 = 32 bit, 1 = 16, 2 = 8)
+FUNC v_addr
+    mov ecx, [rbx + N_C]
+    call el_size
+    shr eax, 1
+    mov edi, eax
+    mov ecx, [rbx + N_C]
+    call var_va
+    mov edx, [rbx + N_D]
+    dec edx
+    mov ecx, edi
+    shl edx, cl
+    lea edx, [eax + edx]
+    mov ecx, X8
+    call adr_to
+    mov ecx, [rbx + N_A]
+    mov edx, X17
+    call reg_of
+    mov esi, eax
+    mov r14d, edi
+    shl r14d, 10
+    or r14d, 0x8B204000 | (2 << 13)
+    RRR r14d, X8, X8, esi
+    mov eax, 2
+    sub eax, edi
+    ENDF
+
+; lebarin isi v ecx dari lajur edx jadi lajur r8d (0 = 32, 1 = 16, 2 = 8). r9d = 1 kalo bertanda
+FUNC v_widen
+    mov ebx, ecx
+    mov esi, edx
+    mov edi, r8d
+    mov r12d, 0x2F08A400
+    test r9d, r9d
+    jz .l
+    mov r12d, 0x0F08A400
+.l:
+    cmp esi, edi
+    je .r
+    mov r13d, r12d
+    cmp esi, 2
+    je .go
+    add r13d, 0x80000
+.go:
+    RRR r13d, ebx, ebx, 0
+    dec esi
+    jmp .l
+.r:
+    ENDF
+
+; simpan node simd ke array: node rbx = store
+FUNC v_store
+    mov ecx, [rbx + N_B]
+    call v_loc
+    mov esi, eax
+    movzx r13d, byte [rbx + N_FL]
+    shr r13d, 2
+    and r13d, 3
+    call v_addr
+    mov r14d, eax
+    sub eax, r13d
+    lea rcx, [v_str]
+    mov r15d, [rcx + rax * 4]
+.l:
+    cmp r13d, r14d
+    je .go
+    ; disempitin dulu di v31
+    mov edi, 0x0E612800
+    test r13d, r13d
+    jz .n
+    mov edi, 0x0E212800
+.n:
+    RRR edi, V31, esi, 0
+    mov esi, V31
+    inc r13d
+    jmp .l
+.go:
+    RRR r15d, esi, X8, 0
+    ENDF

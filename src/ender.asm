@@ -54,14 +54,17 @@ CODE
 %include "opt/range.asm"
 %include "opt/ifconv.asm"
 %include "opt/build.asm"
+%include "opt/vec.asm"
 %include "opt/loop.asm"
 %include "opt/array.asm"
 %include "opt/ra.asm"
 %include "emit/common.asm"
 %ifdef CPU_ARM64
 %include "emit/arm64.asm"
+%include "emit/arm64v.asm"
 %else
 %include "emit/x86.asm"
+%include "emit/x86v.asm"
 %endif
 %include "opt/unit.asm"
 %include "front/main.asm"

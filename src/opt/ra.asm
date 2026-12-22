@@ -20,6 +20,7 @@ ra_bits  resq 1
 ra_words resd 1         ; dword per register
 ra_npos  resd 1
 ra_spill resd 1         ; ada nilai yang ga kebagian register
+ra_vspill resd 1        ; nilai simd ga kebagian register: unitnya diulang tanpa simd
 ra_tight resd 1         ; 1 = register bantu disisihin
 ra_frame resd 1         ; byte stack yang kepake unit ini
 frame_max resd 1
@@ -172,8 +173,8 @@ use_tab:
     db 3, 3, 3, 3, 3, 3             ; add sub mul and or xor
     db 1, 1, 1, 1                   ; neg shl shr sar
     db 3, 3, 3, 7                   ; div mod cmp sel
-    db 1, 1, 0, 1, 1, 0, 0          ; load pi phi mulh umulh
-    db 0, 3, 0, 0, 0, 0, 0, 0       ; input streq
+    db 1, 1, 0, 1, 1, 1, 1          ; load pi phi mulh umulh vsplat vsum
+    db 0, 3, 1, 3, 0, 0, 0, 0       ; input streq vlast vacc
     db 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 ; arg if else endif loop endloop exit block endblk br
     db 1, 3, 1, 1                   ; storev store check divchk
     db 0, 1, 1, 1, 1, 3, 1, 3       ; ptext pint pbool pstr strset strcpy instr fill
@@ -224,6 +225,8 @@ FUNC ra_clean
 .c_use:
     mov ecx, [rbx + N_A]
     add rcx, [ir]
+    test byte [rcx + N_FL], FL_VEC
+    jnz .c1
     movzx eax, byte [rcx + N_OP]
     cmp eax, O_CMP
     je .c_count
@@ -242,6 +245,8 @@ FUNC ra_clean
 .c3:
     call .step
     jz .c3_done
+    test byte [rbx + N_FL], FL_VEC
+    jnz .c3
     movzx eax, byte [rbx + N_OP]
     cmp eax, O_ADD
     je .c3_add
@@ -600,6 +605,7 @@ FUNC ra_run, 32
     mov dword [seg_top], 0
     mov dword [seg_end], 0
     mov dword [ra_spill], 0
+    mov dword [ra_vspill], 0
     mov dword [ra_frame], 0
     mov ecx, [ra_npos]
     lea ecx, [ecx * 4 + 31]
@@ -1219,6 +1225,7 @@ FUNC ra_pick
     mov ecx, 4
     test byte [rbx + N_FL], FL_VEC
     jz .size
+    mov dword [ra_vspill], 1
     mov ecx, 16
     mov eax, [ra_frame]
     add eax, 15

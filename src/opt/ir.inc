@@ -53,9 +53,14 @@
 %define O_MULH    20    ; 32 bit atas a * c (bertanda), c = angka
 %define O_UMULH   21    ; sama, tanpa tanda
 %define O_PUREEND 21
+%define O_VSPLAT  22    ; a disebar ke semua lajur, aux 1: + 0 1 2 3 ..
+%define O_VSUM    23    ; jumlah semua lajur 32 bit a
 %define O_INPUT   24    ; d = baris
 %define O_STREQ   25    ; a,c = kiri, b,d = kanan (aux 1: kanan teks konstan d,w ; aux 2: kanan null)
 ; efek
+%define O_VLAST   26    ; lajur terakhir a
+%define O_VACC    27    ; a (lajur 32 bit) + jumlah tetangga lajur sempit b. aux 1: dikurangin
+
 %define O_ARG     32    ; a = nilai, b = phi, c = arg berikutnya dari phi yang sama
 %define O_IF      33    ; a = kondisi, b = else
 %define O_ELSE    34    ; b = endif
@@ -160,7 +165,9 @@
 %define FL_FUSE 2       ; nilainya dihitung di tempat pemakainya, ga punya register
 %define FL_UNS  4       ; bagi: dua-duanya pasti >= 0
 %define FL_M1   8       ; bagi: bisa ketemu -2147483648 / -1
-%define FL_VEC  16      ; 4 x 32 bit di register simd
+%define FL_VEC  16      ; 16 byte di register simd, lajurnya 32 bit
+%define FL_L16  4       ; simd: lajurnya 16 bit
+%define FL_L8   8       ; simd: lajurnya 8 bit
 %define FL_BYTE 64      ; grup ini harus dapet register yang punya bentuk byte (x86)
 %define FL_GROUP 128    ; beberapa nilai berbagi satu tempat
 %define FL_NEAR 32      ; loadv: ga boleh dibaca langsung dari rumahnya
