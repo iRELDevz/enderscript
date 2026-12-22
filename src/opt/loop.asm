@@ -588,6 +588,8 @@ FUNC loop_plan, 16
     je .mod
     cmp eax, O_AND
     je .and
+    cmp eax, O_CMP
+    je .cmp
 .add:
     add [ld_cost], ecx
     jmp .scan
@@ -598,6 +600,7 @@ FUNC loop_plan, 16
     mov ecx, [rcx + N_LO]
     mov eax, 5
     jne .heavy
+    mov edx, [rdi + N_A]
     call .period
     mov eax, 5
 .heavy:
@@ -613,10 +616,37 @@ FUNC loop_plan, 16
     lea eax, [ecx - 1]
     test eax, ecx
     jnz .and_r
+    mov edx, [rdi + N_A]
     call .period
 .and_r:
     mov ecx, 1
     jmp .add
+.cmp:
+    ; x % d == 0 udah jadi x * (1 / d) <= batas: balikin d-nya
+    movzx eax, word [rdi + N_AUX]
+    cmp eax, C_ULE
+    je .cmp_u
+    cmp eax, C_UGT
+    jne .and_r
+.cmp_u:
+    mov eax, [rdi + N_A]
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_MUL
+    jne .and_r
+    mov eax, [rcx + N_B]
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_CONST
+    jne .and_r
+    mov ecx, [rcx + N_LO]
+    test ecx, 1
+    jz .and_r
+    call inverse
+    mov ecx, eax
+    mov eax, [rdi + N_A]
+    add rax, [ir]
+    mov edx, [rax + N_A]
+    call .period
+    jmp .and_r
 .scanned:
     ; rantai x = x * a + c atau x = (.. x ..) % m
     xor esi, esi
@@ -712,7 +742,7 @@ FUNC loop_plan, 16
     mov dword [pl_new], 1
 .r:
     ENDF
-; node rdi = sesuatu % ecx: kalo sesuatunya jalan bareng counter, ikutin periodenya
+; node edx % ecx: kalo nilainya jalan bareng counter, ikutin periodenya
 .period:
     cmp ecx, 2
     jl .p_r
@@ -723,10 +753,10 @@ FUNC loop_plan, 16
     push r14
     push r15
     mov esi, ecx
-    mov ecx, [rdi + N_A]
+    mov ecx, edx
     call cong
-    cmp edx, 1
-    jbe .p_out
+    cmp edx, 0
+    jle .p_out
     ; perlu salinan sebanyak ecx / gcd(ecx, langkahnya)
     mov ecx, esi
     call gcd
@@ -753,6 +783,20 @@ FUNC loop_plan, 16
     pop rdi
     pop rsi
 .p_r:
+    ret
+
+; ecx = angka ganjil -> eax = kebalikannya, ecx * eax = 1 (mod 2^32)
+inverse:
+    mov eax, ecx
+    mov r8d, 4
+.l:
+    mov edx, ecx
+    imul edx, eax
+    neg edx
+    add edx, 2
+    imul eax, edx
+    dec r8d
+    jnz .l
     ret
 
 ; ecx, edx (> 0) -> eax = fpb
@@ -810,7 +854,7 @@ FUNC reaches
 .r:
     ENDF
 
-; node ecx = kelipatan edx + eax (hasilnya eax, edx). edx = 1 kalo ga ketauan, 0 = pasti eax
+; node ecx = kelipatan edx + eax (hasilnya eax, edx). edx = -1 kalo ga ketauan, 0 = pasti eax
 FUNC cong
     mov eax, ecx
     call strip
@@ -829,7 +873,7 @@ FUNC cong
     je .shl
 .no:
     xor eax, eax
-    mov edx, 1
+    mov edx, -1
     jmp .r
 .const:
     mov eax, [rbx + N_LO]
@@ -866,13 +910,13 @@ FUNC cong
     jo .no
     mov ecx, [rbx + N_A]
     call cong
-    cmp edx, 1
+    cmp edx, -1
     je .no
     mov r12d, eax
     mov r13d, edx
     mov ecx, [rbx + N_B]
     call cong
-    cmp edx, 1
+    cmp edx, -1
     je .no
     add r12d, eax
     jo .no
@@ -914,7 +958,7 @@ FUNC cong
     IMULO eax, r12d, .no
     mov ecx, [rbx + N_A]
     call cong
-    cmp edx, 1
+    cmp edx, -1
     je .no
     IMULO eax, r12d, .no
     mov ecx, edx
