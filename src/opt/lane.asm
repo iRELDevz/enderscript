@@ -5,7 +5,8 @@
 ;
 ; loop pencarian (if ..: break, selain itu ga ngubah apa-apa) beda lagi: selebar simd dicek sekaligus, kalo ada
 ; yang kena langsung keluar, terus versi biasanya ngulang dari situ. jadi yang diitung di sini cuma
-; ada yang kena apa ga.
+; ada yang kena apa ga. nyimpen ke array boleh asal sesudah semua break-nya (insertion sort): baru disimpen
+; kalo pasti ga ada yang kena.
 ;
 ; yang diubah di sini masih bentuk biasa (satu nilai per putaran), jadi lajurnya tetep urusan vec.asm
 
@@ -253,6 +254,7 @@ FUNC ln_check, 24
 .pass:
     xor eax, eax
     mov [L(16)], eax
+    mov [L(20)], eax                ; pencarian: udah ada yang disimpen
     mov [ln_fp], eax
     mov [ln_msk], eax
     mov r14d, eax                   ; loop di dalamnya
@@ -284,10 +286,17 @@ FUNC ln_check, 24
     cmp r12d, O_BR
     je .br
     ; simpanan sama pengecekan ga boleh jalan buat lajur yang mati
+    cmp dword [ln_mode], 2
+    jne .alone
+    cmp r12d, O_STORE
+    jne .no
+    cmp dword [ln_fp], 0
+    jne .no
+    mov dword [L(20)], 1
+    jmp .l
+.alone:
     cmp dword [ln_msk], 0
     jne .no
-    cmp dword [ln_mode], 2
-    je .no
     jmp .l
 
 .if:
@@ -464,6 +473,8 @@ FUNC ln_check, 24
 .br_out:
     ; keluar dari loop ini sendiri: sesudahnya belum tentu jalan
     cmp dword [ln_mode], 2
+    jne .no
+    cmp dword [L(20)], 0
     jne .no
     inc r14d
     inc dword [ln_msk]
@@ -1012,6 +1023,7 @@ FUNC ln_apply, 72
     mov [ln_fp], eax
     mov [ln_m], eax
     mov [ln_arg], eax
+    mov [ln_br], eax
     dec eax
     mov [ln_out], eax
     ND rbx, [vx_mark]
@@ -1048,6 +1060,13 @@ FUNC ln_apply, 72
     je .endblk
     cmp r12d, O_BR
     je .br
+    cmp r12d, O_STORE
+    jne .stay
+    cmp dword [ln_mode], 2
+    jne .stay
+    cmp dword [ln_br], 0
+    jne .stay
+    call .leave
 .stay:
     mov eax, [ln_rg]
     mov [rbx + N_RG], eax
@@ -1511,11 +1530,10 @@ FUNC ln_apply, 72
     cmp dword [ln_mode], 2
     jne .fin
     mov [ln_tail], esi
-    mov ecx, [ln_out]
-    mov edx, [vx_mark]
-    mov r8d, C_NE
-    call ln_any
-    mov [ln_br], eax
+    cmp dword [ln_br], 0
+    jne .left
+    call .leave
+.left:
     ; variabelnya keluar persis kayak pas masuk
     mov rdi, [vx_frame]
     mov ecx, [rdi + CF_EDGE]
@@ -1544,6 +1562,15 @@ FUNC ln_apply, 72
     mov eax, [L(4)]
     mov [rg_cur], eax
     ENDF
+
+; pencarian: ada yang kena? langsung keluar
+.leave:
+    mov ecx, [ln_out]
+    mov edx, [vx_mark]
+    mov r8d, C_NE
+    call ln_any
+    mov [ln_br], eax
+    ret
 
 ; arg r13d dicabut -> eax = nilainya, r13d = arg berikutnya
 .take:
