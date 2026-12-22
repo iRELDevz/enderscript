@@ -368,8 +368,19 @@ FUNC dep_ok, 16
     mov r8d, [rcx + N_LO]
     mov r9d, [rcx + N_HI]
 .sp_go:
-    add r8d, r10d
-    add r9d, r10d
+    ; batasnya muter = ga ketauan
+    mov eax, r8d
+    add eax, r10d
+    jo .sp_full
+    mov r8d, eax
+    mov eax, r9d
+    add eax, r10d
+    jo .sp_full
+    mov r9d, eax
+    ret
+.sp_full:
+    mov r8d, INT_MIN
+    mov r9d, INT_MAX
     ret
 ; node r8 = node nomor r9d + w (atau - w)? z kalo iya, w di ecx..edx
 .offset:
