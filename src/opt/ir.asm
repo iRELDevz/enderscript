@@ -2553,10 +2553,19 @@ mk_check:
     pop rbx
     ret
 .need:
+    cmp dword [fc_phi], 0
+    je .guard
+    mov ecx, ebx
+    mov edx, esi
+    call fc_try
+    test eax, eax
+    jnz .safe
+.guard:
     mov ecx, O_CHECK
     mov edx, ebx
     mov r9d, esi
     call mk_guard
+.safe:
     mov ecx, ebx
     mov edx, 1
     mov r8d, esi

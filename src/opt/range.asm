@@ -8,6 +8,7 @@
 %define PT_HI   16
 %define PT_CNT  20
 %define PT_NEXT 24
+%define PT_SAFE 28              ; 1 = cek batas arraynya dipindah ke sebelum loop
 %define PT_SIZE 32
 %define MAX_PT  8192
 %define MAX_RF  16384
@@ -95,6 +96,7 @@ pt_get:
     mov dword [rax + PT_LO], INT_MAX
     mov dword [rax + PT_HI], INT_MIN
     mov dword [rax + PT_CNT], 0
+    mov dword [rax + PT_SAFE], 0
 .r:
     ; udah kelamaan nebak: nyerah, anggap bisa apa aja
     test rax, rax
