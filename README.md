@@ -17,9 +17,10 @@ EnderScript compiles straight to machine code, with no interpreter, VM, garbage 
 
 The compiler applies optimizations aimed at loops and arithmetic. All of them come from one shared source, so every target gets the same ones:
 
-- Loops run 4, 8, or 16 iterations at a time with SIMD (SSE2, NEON), including outer loops such as in matrix multiplication.
+- Loops run up to 32 iterations at a time with SIMD, including outer loops such as in matrix multiplication. On x64 and x86 the program carries both an AVX2 and an SSE2 version and picks one when it starts. ARM64 uses NEON.
+- Loops made only of adds and multiplies become a formula, and an inner loop that always gives the same result runs once.
 - Loops are unrolled to match the pattern of `i % m`, so most of the `if`s in the body disappear.
-- Value ranges are tracked through loops and conditions. Array index checks, sign handling, and branches that can never happen are dropped.
+- Value ranges are tracked through loops and conditions. Array index checks, sign handling, and branches that can never happen are dropped. When the index moves steadily, the check happens once before the loop.
 - Arrays whose values fit are stored in 1 or 2 bytes per element.
 - Division and `%` by a constant never use a divide instruction. Chains of `%` are merged, and "divisible by" is tested without computing the remainder.
 - Variables and loop counters live in registers, and short `if`s become branchless code.
@@ -28,31 +29,31 @@ Benchmark results on Windows 32-bit (ms, fastest run, every language produces ex
 
 | Benchmark | EnderScript | C | C++ | Zig |
 |---|---|---|---|---|
-| hello | 4.2 | 5.2 | 5.4 | 4.6 |
-| lcg | 110.7 | 142.4 | 139.5 | 219.2 |
-| fizz | 197.6 | 306.9 | 306.2 | 303.7 |
-| modchain | 274.8 | 360.6 | 357.3 | 356.3 |
-| sieve | 50.5 | 52.9 | 53.1 | 56.4 |
-| print | 20.9 | 95.4 | 102.0 | 23.3 |
-| pipe | 30.9 | 243.3 | 1460.2 | 31.4 |
+| hello | 10.8 | 12.0 | 12.2 | 11.0 |
+| lcg | 52.0 | 153.0 | 152.0 | 233.8 |
+| fizz | 52.3 | 322.2 | 319.2 | 322.9 |
+| modchain | 242.5 | 381.8 | 378.0 | 380.1 |
+| sieve | 33.2 | 63.6 | 63.0 | 66.0 |
+| print | 29.3 | 104.9 | 113.4 | 34.5 |
+| pipe | 39.5 | 252.1 | 1482.6 | 41.1 |
 
 Benchmark results on Windows x64 (ms, fastest run, every language produces exactly the same output):
 
 | Benchmark | EnderScript | C | C++ | Rust | Zig | Python |
 |---|---|---|---|---|---|---|
-| hello | 3.2 | 3.9 | 3.9 | 4.3 | 3.5 | 16.8 |
-| lcg | 151.9 | 177.5 | 176.1 | 175.0 | 172.9 | 30571.9 |
-| fizz | 175.7 | 264.8 | 263.3 | 260.5 | 277.1 | 17061.0 |
-| modchain | 235.8 | 388.4 | 384.3 | 393.0 | 416.5 | 12392.2 |
-| sieve | 50.7 | 51.7 | 51.2 | 51.2 | 53.2 | 2629.8 |
-| print | 11.3 | 69.4 | 83.4 | 21.6 | 12.0 | 583.4 |
-| pipe | 16.6 | 162.8 | 1081.6 | 34.3 | 20.3 | 352.2 |
+| hello | 8.4 | 9.6 | 9.8 | 10.4 | 8.7 | 29.5 |
+| lcg | 38.5 | 186.3 | 187.0 | 188.9 | 188.4 | 33673.0 |
+| fizz | 46.0 | 277.7 | 277.4 | 275.5 | 274.3 | 17619.9 |
+| modchain | 212.0 | 409.6 | 407.4 | 406.4 | 386.7 | 12134.1 |
+| sieve | 29.9 | 61.4 | 60.9 | 60.9 | 61.3 | 2638.0 |
+| print | 26.1 | 88.0 | 103.0 | 40.9 | 29.9 | 627.2 |
+| pipe | 34.8 | 193.4 | 1125.3 | 53.1 | 37.1 | 407.4 |
 
-C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`, and Zig with `-O ReleaseFast`. The source of every benchmark, the exact flags, and a script to rerun them are in [enderscript-bench](https://github.com/iRELDevz/enderscript-bench). ARM64 benchmarks are not available yet.
+C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`, and Zig with `-O ReleaseFast`. These flags produce code for every CPU of that type, while EnderScript picks AVX2 by itself. The source of every benchmark, the exact flags, and a script to rerun them are in [enderscript-bench](https://github.com/iRELDevz/enderscript-bench). ARM64 benchmarks are not available yet.
 
 ### Small
 
-- The compiler is a single file: 76 KB for Windows x64, 108 KB for x86, and 101 KB for ARM64.
+- The compiler is a single file: 128 KB for Windows x64, 180 KB for x86, and 167 KB for ARM64.
 - The program `print>>"halo"` becomes a 3 KB exe.
 
 ### Easy to remember
@@ -409,9 +410,10 @@ EnderScript itu bahasa yang langsung di-compile jadi machine code. ga ada interp
 
 compilernya punya optimasi yang ngincer loop sama hitung-hitungan. semuanya dari satu sumber yang dipake bareng, jadi tiap target dapet yang sama:
 
-- loop jalan 4, 8, atau 16 putaran sekaligus pake SIMD (SSE2, NEON), loop luar kayak di perkalian matriks juga bisa.
+- loop jalan sampe 32 putaran sekaligus pake SIMD, loop luar kayak di perkalian matriks juga bisa. di x64 sama x86 programnya bawa versi AVX2 sama SSE2, dipilih sendiri pas mulai jalan. arm64 pake NEON.
+- loop yang isinya cuma tambah sama kali jadi rumus, loop dalam yang hasilnya selalu sama cukup jalan sekali.
 - loop dibuka ngikutin pola `i % m`, jadi kebanyakan `if` di badannya ilang.
-- jangkauan nilai dilacak lewat loop sama kondisi. cek index array, urusan tanda, sama cabang yang ga mungkin kejadian dibuang.
+- jangkauan nilai dilacak lewat loop sama kondisi. cek index array, urusan tanda, sama cabang yang ga mungkin kejadian dibuang. kalo index-nya jalan teratur, ceknya cukup sekali sebelum loop.
 - array yang isinya muat disimpen 1 atau 2 byte per elemen.
 - bagi sama `%` angka tetap ga pernah pake instruksi bagi. rantai `%` digabung, cek "habis dibagi" ga perlu ngitung sisanya.
 - variabel sama counter loop tinggal di register, `if` pendek jadi kode tanpa cabang.
@@ -420,31 +422,31 @@ hasil bench di windows 32-bit (ms, ambil yang paling cepet, output semua bahasa 
 
 | bench | EnderScript | C | C++ | Zig |
 |---|---|---|---|---|
-| hello | 4.2 | 5.2 | 5.4 | 4.6 |
-| lcg | 110.7 | 142.4 | 139.5 | 219.2 |
-| fizz | 197.6 | 306.9 | 306.2 | 303.7 |
-| modchain | 274.8 | 360.6 | 357.3 | 356.3 |
-| sieve | 50.5 | 52.9 | 53.1 | 56.4 |
-| print | 20.9 | 95.4 | 102.0 | 23.3 |
-| pipe | 30.9 | 243.3 | 1460.2 | 31.4 |
+| hello | 10.8 | 12.0 | 12.2 | 11.0 |
+| lcg | 52.0 | 153.0 | 152.0 | 233.8 |
+| fizz | 52.3 | 322.2 | 319.2 | 322.9 |
+| modchain | 242.5 | 381.8 | 378.0 | 380.1 |
+| sieve | 33.2 | 63.6 | 63.0 | 66.0 |
+| print | 29.3 | 104.9 | 113.4 | 34.5 |
+| pipe | 39.5 | 252.1 | 1482.6 | 41.1 |
 
 hasil bench di windows x64 (ms, ambil yang paling cepet, output semua bahasa sama persis):
 
 | bench | EnderScript | C | C++ | Rust | Zig | Python |
 |---|---|---|---|---|---|---|
-| hello | 3.2 | 3.9 | 3.9 | 4.3 | 3.5 | 16.8 |
-| lcg | 151.9 | 177.5 | 176.1 | 175.0 | 172.9 | 30571.9 |
-| fizz | 175.7 | 264.8 | 263.3 | 260.5 | 277.1 | 17061.0 |
-| modchain | 235.8 | 388.4 | 384.3 | 393.0 | 416.5 | 12392.2 |
-| sieve | 50.7 | 51.7 | 51.2 | 51.2 | 53.2 | 2629.8 |
-| print | 11.3 | 69.4 | 83.4 | 21.6 | 12.0 | 583.4 |
-| pipe | 16.6 | 162.8 | 1081.6 | 34.3 | 20.3 | 352.2 |
+| hello | 8.4 | 9.6 | 9.8 | 10.4 | 8.7 | 29.5 |
+| lcg | 38.5 | 186.3 | 187.0 | 188.9 | 188.4 | 33673.0 |
+| fizz | 46.0 | 277.7 | 277.4 | 275.5 | 274.3 | 17619.9 |
+| modchain | 212.0 | 409.6 | 407.4 | 406.4 | 386.7 | 12134.1 |
+| sieve | 29.9 | 61.4 | 60.9 | 60.9 | 61.3 | 2638.0 |
+| print | 26.1 | 88.0 | 103.0 | 40.9 | 29.9 | 627.2 |
+| pipe | 34.8 | 193.4 | 1125.3 | 53.1 | 37.1 | 407.4 |
 
-C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`, Zig pake `-O ReleaseFast`. source tiap bench, flag lengkap, sama script buat ngulang bench-nya ada di [enderscript-bench](https://github.com/iRELDevz/enderscript-bench). bench arm64 belom ada.
+C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`, Zig pake `-O ReleaseFast`. flag itu bikin kode yang jalan di semua cpu sejenis, sedangkan EnderScript milih AVX2 sendiri. source tiap bench, flag lengkap, sama script buat ngulang bench-nya ada di [enderscript-bench](https://github.com/iRELDevz/enderscript-bench). bench arm64 belom ada.
 
 ### kecil
 
-- compilernya cuma satu file: 76 KB buat windows x64, 108 KB buat x86, 101 KB buat arm64.
+- compilernya cuma satu file: 128 KB buat windows x64, 180 KB buat x86, 167 KB buat arm64.
 - program `print>>"halo"` jadinya exe 3 KB.
 
 ### gampang diinget
@@ -801,9 +803,10 @@ EnderScript はインタプリタ、VM、ガベージコレクタ、大きなラ
 
 コンパイラはループと算術に的を絞った最適化を行います。すべて共通の 1 つのソースから来るため、どのターゲットでも同じ最適化が使われます:
 
-- SIMD (SSE2、NEON) でループの 4、8、16 反復をまとめて実行します。行列の積のような外側のループにも対応します。
+- SIMD でループを最大 32 反復までまとめて実行します。行列の積のような外側のループにも対応します。x64 と x86 のプログラムは AVX2 版と SSE2 版の両方を持ち、起動時に選びます。ARM64 では NEON を使います。
+- 加算と乗算だけのループは式に置き換えます。毎回同じ結果になる内側のループは 1 回だけ実行します。
 - `i % m` のパターンに合わせてループを展開し、本体の `if` のほとんどを取り除きます。
-- 値の範囲をループと条件を通して追跡し、配列インデックスのチェック、符号の処理、起こり得ない分岐を省きます。
+- 値の範囲をループと条件を通して追跡し、配列インデックスのチェック、符号の処理、起こり得ない分岐を省きます。インデックスが規則的に進む場合、チェックはループの前の 1 回だけです。
 - 値が収まる配列は 1 要素あたり 1 または 2 バイトで格納します。
 - 定数による除算と `%` に除算命令を使いません。`%` の連鎖はまとめられ、「割り切れるか」は余りを計算せずに判定します。
 - 変数とループカウンタはレジスタに置かれ、短い `if` は分岐のないコードになります。
@@ -812,31 +815,31 @@ Windows 32-bit でのベンチマーク結果 (ms、最速の実行、すべて�
 
 | ベンチマーク | EnderScript | C | C++ | Zig |
 |---|---|---|---|---|
-| hello | 4.2 | 5.2 | 5.4 | 4.6 |
-| lcg | 110.7 | 142.4 | 139.5 | 219.2 |
-| fizz | 197.6 | 306.9 | 306.2 | 303.7 |
-| modchain | 274.8 | 360.6 | 357.3 | 356.3 |
-| sieve | 50.5 | 52.9 | 53.1 | 56.4 |
-| print | 20.9 | 95.4 | 102.0 | 23.3 |
-| pipe | 30.9 | 243.3 | 1460.2 | 31.4 |
+| hello | 10.8 | 12.0 | 12.2 | 11.0 |
+| lcg | 52.0 | 153.0 | 152.0 | 233.8 |
+| fizz | 52.3 | 322.2 | 319.2 | 322.9 |
+| modchain | 242.5 | 381.8 | 378.0 | 380.1 |
+| sieve | 33.2 | 63.6 | 63.0 | 66.0 |
+| print | 29.3 | 104.9 | 113.4 | 34.5 |
+| pipe | 39.5 | 252.1 | 1482.6 | 41.1 |
 
 Windows x64 でのベンチマーク結果 (ms、最速の実行、すべての言語で出力は完全に同じ):
 
 | ベンチマーク | EnderScript | C | C++ | Rust | Zig | Python |
 |---|---|---|---|---|---|---|
-| hello | 3.2 | 3.9 | 3.9 | 4.3 | 3.5 | 16.8 |
-| lcg | 151.9 | 177.5 | 176.1 | 175.0 | 172.9 | 30571.9 |
-| fizz | 175.7 | 264.8 | 263.3 | 260.5 | 277.1 | 17061.0 |
-| modchain | 235.8 | 388.4 | 384.3 | 393.0 | 416.5 | 12392.2 |
-| sieve | 50.7 | 51.7 | 51.2 | 51.2 | 53.2 | 2629.8 |
-| print | 11.3 | 69.4 | 83.4 | 21.6 | 12.0 | 583.4 |
-| pipe | 16.6 | 162.8 | 1081.6 | 34.3 | 20.3 | 352.2 |
+| hello | 8.4 | 9.6 | 9.8 | 10.4 | 8.7 | 29.5 |
+| lcg | 38.5 | 186.3 | 187.0 | 188.9 | 188.4 | 33673.0 |
+| fizz | 46.0 | 277.7 | 277.4 | 275.5 | 274.3 | 17619.9 |
+| modchain | 212.0 | 409.6 | 407.4 | 406.4 | 386.7 | 12134.1 |
+| sieve | 29.9 | 61.4 | 60.9 | 60.9 | 61.3 | 2638.0 |
+| print | 26.1 | 88.0 | 103.0 | 40.9 | 29.9 | 627.2 |
+| pipe | 34.8 | 193.4 | 1125.3 | 53.1 | 37.1 | 407.4 |
 
-C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `-O ReleaseFast` でビルドしています。各ベンチマークのソース、正確なフラグ、再実行用のスクリプトは [enderscript-bench](https://github.com/iRELDevz/enderscript-bench) にあります。ARM64 のベンチマークはまだありません。
+C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `-O ReleaseFast` でビルドしています。これらのフラグは同じ種類のすべての CPU で動くコードを作りますが、EnderScript は AVX2 を自動で選びます。各ベンチマークのソース、正確なフラグ、再実行用のスクリプトは [enderscript-bench](https://github.com/iRELDevz/enderscript-bench) にあります。ARM64 のベンチマークはまだありません。
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 76 KB、x86 版 108 KB、ARM64 版 101 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 128 KB、x86 版 180 KB、ARM64 版 167 KB。
 - `print>>"halo"` のプログラムは 3 KB の exe になります。
 
 ### 覚えやすい構文
@@ -1193,9 +1196,10 @@ EnderScript 直接编译为机器码，没有解释器、虚拟机、垃圾回�
 
 编译器的优化主要针对循环和算术。所有优化都来自同一份共用源码，因此每个目标平台得到的优化完全相同:
 
-- 用 SIMD (SSE2、NEON) 一次执行 4、8 或 16 次迭代，矩阵乘法那样的外层循环也可以。
+- 用 SIMD 一次最多执行 32 次迭代，矩阵乘法那样的外层循环也可以。x64 和 x86 的程序同时带有 AVX2 和 SSE2 两个版本，启动时自动选择。ARM64 使用 NEON。
+- 只有加法和乘法的循环会变成公式，结果始终相同的内层循环只执行一次。
 - 按 `i % m` 的规律展开循环，循环体中的大部分 `if` 会消失。
-- 沿着循环和条件跟踪数值范围，去掉数组下标检查、符号处理和不可能发生的分支。
+- 沿着循环和条件跟踪数值范围，去掉数组下标检查、符号处理和不可能发生的分支。下标有规律地变化时，只在循环前检查一次。
 - 值放得下的数组每个元素只用 1 或 2 字节存储。
 - 除以常量和对常量取 `%` 从不使用除法指令。连续的 `%` 会合并，判断"能否整除"无需计算余数。
 - 变量和循环计数器放在寄存器中，短的 `if` 变成无分支代码。
@@ -1204,31 +1208,31 @@ Windows 32-bit 上的基准测试结果 (ms，取最快一次，所有语言的�
 
 | 基准测试 | EnderScript | C | C++ | Zig |
 |---|---|---|---|---|
-| hello | 4.2 | 5.2 | 5.4 | 4.6 |
-| lcg | 110.7 | 142.4 | 139.5 | 219.2 |
-| fizz | 197.6 | 306.9 | 306.2 | 303.7 |
-| modchain | 274.8 | 360.6 | 357.3 | 356.3 |
-| sieve | 50.5 | 52.9 | 53.1 | 56.4 |
-| print | 20.9 | 95.4 | 102.0 | 23.3 |
-| pipe | 30.9 | 243.3 | 1460.2 | 31.4 |
+| hello | 10.8 | 12.0 | 12.2 | 11.0 |
+| lcg | 52.0 | 153.0 | 152.0 | 233.8 |
+| fizz | 52.3 | 322.2 | 319.2 | 322.9 |
+| modchain | 242.5 | 381.8 | 378.0 | 380.1 |
+| sieve | 33.2 | 63.6 | 63.0 | 66.0 |
+| print | 29.3 | 104.9 | 113.4 | 34.5 |
+| pipe | 39.5 | 252.1 | 1482.6 | 41.1 |
 
 Windows x64 上的基准测试结果 (ms，取最快一次，所有语言的输出完全相同):
 
 | 基准测试 | EnderScript | C | C++ | Rust | Zig | Python |
 |---|---|---|---|---|---|---|
-| hello | 3.2 | 3.9 | 3.9 | 4.3 | 3.5 | 16.8 |
-| lcg | 151.9 | 177.5 | 176.1 | 175.0 | 172.9 | 30571.9 |
-| fizz | 175.7 | 264.8 | 263.3 | 260.5 | 277.1 | 17061.0 |
-| modchain | 235.8 | 388.4 | 384.3 | 393.0 | 416.5 | 12392.2 |
-| sieve | 50.7 | 51.7 | 51.2 | 51.2 | 53.2 | 2629.8 |
-| print | 11.3 | 69.4 | 83.4 | 21.6 | 12.0 | 583.4 |
-| pipe | 16.6 | 162.8 | 1081.6 | 34.3 | 20.3 | 352.2 |
+| hello | 8.4 | 9.6 | 9.8 | 10.4 | 8.7 | 29.5 |
+| lcg | 38.5 | 186.3 | 187.0 | 188.9 | 188.4 | 33673.0 |
+| fizz | 46.0 | 277.7 | 277.4 | 275.5 | 274.3 | 17619.9 |
+| modchain | 212.0 | 409.6 | 407.4 | 406.4 | 386.7 | 12134.1 |
+| sieve | 29.9 | 61.4 | 60.9 | 60.9 | 61.3 | 2638.0 |
+| print | 26.1 | 88.0 | 103.0 | 40.9 | 29.9 | 627.2 |
+| pipe | 34.8 | 193.4 | 1125.3 | 53.1 | 37.1 | 407.4 |
 
-C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3`，Zig 使用 `-O ReleaseFast`。每个基准测试的源代码、完整编译参数和重新运行的脚本都在 [enderscript-bench](https://github.com/iRELDevz/enderscript-bench)。ARM64 的基准测试暂未提供。
+C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3`，Zig 使用 `-O ReleaseFast`。这些选项生成的代码能在所有同类 CPU 上运行，而 EnderScript 会自动选择 AVX2。每个基准测试的源代码、完整编译参数和重新运行的脚本都在 [enderscript-bench](https://github.com/iRELDevz/enderscript-bench)。ARM64 的基准测试暂未提供。
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 76 KB，x86 版 108 KB，ARM64 版 101 KB。
+- 编译器只有一个文件: Windows x64 版 128 KB，x86 版 180 KB，ARM64 版 167 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 3 KB。
 
 ### 语法好记
