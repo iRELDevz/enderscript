@@ -481,6 +481,293 @@ FUNC share_div, 8
     pop rbx
     ret
 
+; beberapa sel sejajar dengan perbandingan yang sama (best = v, tempat = i): yang nimpa isi perbandingannya
+; ditaruh paling belakang, biar ga butuh salinan
+FUNC ra_sels
+    mov esi, H_FIRST
+.l:
+    add rsi, [ir]
+    mov esi, [rsi + N_NEXT]
+.again:
+    cmp esi, H_LAST
+    je .r
+    ND rbx, esi
+    cmp byte [rbx + N_OP], O_SEL
+    jne .l
+    mov edi, [rbx + N_PREV]
+    ND r12, edi
+    cmp byte [r12 + N_OP], O_SEL
+    jne .l
+    mov eax, [rbx + N_A]
+    cmp eax, [r12 + N_A]
+    jne .l
+    ND rdx, eax
+    cmp byte [rdx + N_OP], O_CMP
+    jne .l
+    mov al, [rbx + N_FL]
+    or al, [r12 + N_FL]
+    test al, FL_VEC
+    jnz .l
+    cmp [rbx + N_B], edi
+    je .l
+    cmp [rbx + N_C], edi
+    je .l
+    mov rcx, r12
+    call .hits
+    jnz .l
+    mov rcx, rbx
+    call .hits
+    jz .l
+    ; tuker tempat
+    mov eax, [r12 + N_PREV]
+    mov ecx, [rbx + N_NEXT]
+    mov [rbx + N_PREV], eax
+    mov [rbx + N_NEXT], edi
+    mov [r12 + N_PREV], esi
+    mov [r12 + N_NEXT], ecx
+    ND rdx, eax
+    mov [rdx + N_NEXT], esi
+    ND rdx, ecx
+    mov [rdx + N_PREV], edi
+    mov esi, ecx
+    jmp .again
+.r:
+    ENDF
+; z kalo sel rcx makai isi perbandingan rdx. angka ga diitung
+.hits:
+    mov eax, [rcx + N_B]
+    call .hit
+    jz .h_r
+    mov eax, [rcx + N_C]
+.hit:
+    mov r8d, eax
+    add r8, [ir]
+    cmp byte [r8 + N_OP], O_CONST
+    je .h_no
+    cmp eax, [rdx + N_A]
+    je .h_r
+    cmp eax, [rdx + N_B]
+.h_r:
+    ret
+.h_no:
+    mov eax, 1
+    test eax, eax
+    ret
+
+; counter yang cuma dipake buat ngitung putaran dibalik jadi turun ke nol: mentoknya keliatan dari
+; pengurangannya sendiri, jadi ga usah dibandingin lagi sama batasnya. kalo yang dipake selalu
+; counter + k yang sama (langkah = langkah + 1), counternya digeser sekalian
+FUNC ra_down, 8
+    xor r15d, r15d
+    mov esi, H_FIRST
+.l:
+    add rsi, [ir]
+    mov esi, [rsi + N_NEXT]
+    cmp esi, H_LAST
+    je .done
+    ND rdi, esi
+    cmp byte [rdi + N_OP], O_LOOP
+    jne .l
+    mov ecx, [rdi + N_C]
+    test ecx, ecx
+    jz .l
+    ND rbx, ecx
+    cmp byte [rbx + N_OP], O_PHI
+    jne .l
+    test byte [rbx + N_FL], FL_LIVE
+    jz .l
+    test byte [rbx + N_FL], FL_VEC
+    jnz .l
+    mov dword [L(0)], 0
+    cmp dword [rbx + N_USE], 1
+    je .alone
+    cmp dword [rbx + N_USE], 2
+    jne .l
+    mov dword [L(0)], 1
+.alone:
+    ND r12, [rbx + N_A]             ; ARG nilai awal
+    mov eax, [r12 + N_C]
+    test eax, eax
+    jz .l
+    ND rdx, eax
+    cmp dword [rdx + N_C], 0
+    jne .l
+    mov r14d, [rdx + N_A]
+    ND r13, r14d                    ; counter + langkah
+    cmp byte [r13 + N_OP], O_ADD
+    jne .l
+    cmp dword [r13 + N_USE], 2
+    jne .l
+    cmp [r13 + N_A], ecx
+    jne .l
+    ND rax, [r13 + N_B]
+    cmp byte [rax + N_OP], O_CONST
+    jne .l
+    ; yang satunya lagi harus perbandingan sama batasnya
+    mov rbx, r13
+    mov ecx, 40
+.find:
+    dec ecx
+    jz .l
+    mov eax, [rbx + N_NEXT]
+    cmp eax, H_LAST
+    je .l
+    ND rbx, eax
+    cmp byte [rbx + N_OP], O_CMP
+    jne .find
+    cmp [rbx + N_A], r14d
+    jne .find
+    cmp word [rbx + N_AUX], C_NE
+    ja .l
+    ; batasnya dari luar loop?
+    ND rdx, [rbx + N_B]
+    cmp byte [rdx + N_OP], O_CONST
+    je .limit
+    mov eax, [rdi + N_RG]
+.up:
+    cmp eax, [rdx + N_RG]
+    je .limit
+    ND rcx, eax
+    mov eax, [rcx + RG_PAR]
+    test eax, eax
+    jnz .up
+    jmp .l
+.limit:
+    cmp dword [L(0)], 0
+    jne .shift
+    ; mulai dari batas - awal
+    mov eax, [r12 + N_A]
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_CONST
+    jne .l
+    mov ecx, [rcx + N_LO]
+    neg ecx
+    cmp byte [rdx + N_OP], O_CONST
+    jne .var
+    add ecx, [rdx + N_LO]
+    call mk_const
+    jmp .have
+.var:
+    mov r14d, [rbx + N_B]
+    cmp byte [rdx + N_OP], O_ADD
+    jne .add
+    ND rax, [rdx + N_B]
+    cmp byte [rax + N_OP], O_CONST
+    jne .add
+    add ecx, [rax + N_LO]
+    mov r14d, [rdx + N_A]
+.add:
+    mov eax, r14d
+    test ecx, ecx
+    jz .have
+    call mk_const
+    mov r8d, eax
+    mov eax, [rdi + N_RG]
+    mov [rg_cur], eax
+    ; sebelum semua nilai awal loopnya disalin
+    mov eax, esi
+.front:
+    mov [ins_at], eax
+    ND rcx, eax
+    mov eax, [rcx + N_PREV]
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_ARG
+    je .front
+    mov [r12 + N_LO], r8d
+    mov ecx, O_ADD
+    call nd_new
+    mov [rax + N_A], r14d
+    mov ecx, [r12 + N_LO]
+    mov [rax + N_B], ecx
+    mov dword [r12 + N_LO], INT_MIN
+    mov dword [rax + N_LO], INT_MIN
+    mov dword [rax + N_HI], INT_MAX
+    mov eax, edx
+.have:
+    mov [r12 + N_A], eax
+    ND rcx, [rdi + N_C]
+    mov dword [rcx + N_LO], INT_MIN
+    mov dword [rcx + N_HI], INT_MAX
+    mov dword [r13 + N_LO], INT_MIN
+    mov dword [r13 + N_HI], INT_MAX
+    ND rcx, [r13 + N_B]
+    mov ecx, [rcx + N_LO]
+    neg ecx
+    call mk_const
+    mov [r13 + N_B], eax
+    xor ecx, ecx
+    call mk_const
+    mov [rbx + N_B], eax
+    inc r15d
+    jmp .l
+.shift:
+    ; semuanya harus angka
+    cmp byte [rdx + N_OP], O_CONST
+    jne .l
+    ND rax, [r12 + N_A]
+    cmp byte [rax + N_OP], O_CONST
+    jne .l
+    mov r8d, [rdi + N_C]
+    mov ecx, esi
+    mov r9d, 400
+.sh_l:
+    dec r9d
+    jz .l
+    ND rcx, ecx
+    mov ecx, [rcx + N_NEXT]
+    cmp ecx, H_LAST
+    je .l
+    cmp ecx, r14d
+    je .sh_l
+    ND rax, ecx
+    test byte [rax + N_FL], FL_LIVE
+    jz .sh_l
+    cmp byte [rax + N_OP], O_ADD
+    jne .sh_l
+    cmp [rax + N_A], r8d
+    jne .sh_l
+    ND rdx, [rax + N_B]
+    cmp byte [rdx + N_OP], O_CONST
+    jne .l
+    mov r14d, [rdx + N_LO]
+    ; node itu jadi counternya sendiri
+    mov byte [rax + N_OP], O_PI
+    mov dword [rax + N_B], 0
+    mov ecx, [rax + N_LO]
+    mov edx, [rax + N_HI]
+    ND rax, r8d
+    mov [rax + N_LO], ecx
+    mov [rax + N_HI], edx
+    mov dword [r13 + N_LO], INT_MIN
+    mov dword [r13 + N_HI], INT_MAX
+    ND rcx, [r12 + N_A]
+    mov ecx, [rcx + N_LO]
+    add ecx, r14d
+    call mk_const
+    mov [r12 + N_A], eax
+    ND rcx, [rbx + N_B]
+    mov ecx, [rcx + N_LO]
+    add ecx, r14d
+    call mk_const
+    mov [rbx + N_B], eax
+    inc r15d
+    jmp .l
+.done:
+    test r15d, r15d
+    jz .r
+    ; hitung ulang siapa dipake siapa
+    mov esi, H_FIRST
+.reset:
+    add rsi, [ir]
+    mov dword [rsi + N_USE], 0
+    and byte [rsi + N_FL], ~FL_LIVE & 0xFF
+    mov esi, [rsi + N_NEXT]
+    cmp esi, H_LAST
+    jne .reset
+    call mark_live
+.r:
+    ENDF
+
 ; buang yang ga kepake dari daftar, gabung perbandingan ke pemakainya, kasih nomor posisi
 FUNC ra_clean
     mov esi, H_FIRST
@@ -1083,6 +1370,8 @@ ilog:
 ; bagi register buat seluruh unit
 FUNC ra_run, 32
     call mark_live
+    call ra_down
+    call ra_sels
     call ra_clean
     mov dword [ra_tight], 0
     mov dword [ra_vlow], 0
