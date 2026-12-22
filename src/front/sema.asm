@@ -1581,7 +1581,7 @@ FUNC sema
     mov eax, [rbx + V_DATA]
     shl rax, 5
     add rax, [g_vars]
-    mov edx, [rax + VR_OFF]
+    mov edx, [rbx + V_DATA]
     mov ecx, PK_INT
     cmp edi, TY_INT
     je .part_var_add

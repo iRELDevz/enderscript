@@ -1,0 +1,2627 @@
+; emitter x64 sama x86: satu file, bedanya cuma prefix REX, banyaknya register, sama cara nulis alamat
+
+RODATA
+reg_order:
+%ifdef CPU_X64
+    db 1, 2, 6, 7, 0, 3, 5, 8, 9, 10, 11, 12, 13, 14, 15, 0xFF
+%else
+    db 1, 2, 6, 7, 0, 3, 5, 0xFF
+%endif
+vec_order:
+    db 17, 18, 19, 20, 21, 22, 23
+%ifdef CPU_X64
+    db 24, 25, 26, 27, 28, 29, 30, 31
+%endif
+    db 0xFF
+; kondisi kita -> nomor kondisi x86
+cc_tab db 4, 5, 12, 13, 14, 15, 2, 3, 6, 7
+CODE_AFTER_RODATA
+
+; register yang punya bentuk 8-bit
+%ifdef CPU_X64
+%define BYTE_REGS 16
+%else
+%define BYTE_REGS 4
+%endif
+
+%define STATE_VA (P_BASE + S_RVA)
+
+%define R_A 1
+%define R_C 2
+%define R_D 4
+%define R_ACD 7
+%define R_CALL (7 | 0x3E0000)       ; manggil runtime: eax ecx edx sama xmm1-5
+
+; alamat kode / teks di program hasil dari posisi di file
+%define IMG_VA (P_BASE + T_RVA + T_OFF - P_HEAD)
+
+BSS
+m_kind  resd 1          ; 0 register, 1 alamat tetap, 2 index*skala + angka, 3 basis + angka, 4 basis + index*skala + angka
+m_reg   resd 1
+m_idx   resd 1
+m_sc    resd 1
+m_disp  resd 1
+e_ilen  resd 1          ; byte angka di belakang operand memori
+e_keep  resd 1          ; 1 = flag lagi kepake, jangan pake xor buat ngosongin register
+end_lab resd 1
+data_va resd 1
+pool_va resd 1
+CODE
+
+; bentuk opcode: byte bawah = opcode, sisanya tanda
+%define X0F 0x100
+%define XW  0x200           ; operand 64-bit (x86: diabaikan)
+%define XBR 0x400           ; register di kolom reg itu 8-bit
+%define XBM 0x800           ; register di kolom r/m itu 8-bit
+%define X66 0x660000
+%define XF3 0xF30000
+%define XF2 0xF20000
+
+; tulis satu instruksi. ecx = opcode, edx = kolom reg, r/m dari m_*
+FUNC ins
+    mov ebx, ecx
+    mov esi, edx
+    mov rdi, [o_ptr]
+    shr ecx, 16
+    test ecx, ecx
+    jz .no_pre
+    mov [rdi], cl
+    inc rdi
+.no_pre:
+%ifdef CPU_X64
+    xor ecx, ecx
+    test ebx, XW
+    jz .rex_r
+    mov ecx, 0x48
+.rex_r:
+    mov eax, esi
+    and eax, 15
+    cmp eax, 8
+    jb .rex_rb
+    or ecx, 0x44
+    jmp .rex_m
+.rex_rb:
+    cmp eax, 4
+    jb .rex_m
+    test ebx, XBR
+    jz .rex_m
+    or ecx, 0x40
+.rex_m:
+    mov edx, [m_kind]
+    mov eax, [m_reg]
+    and eax, 15
+    test edx, edx
+    jz .rex_reg
+    cmp edx, 3
+    jb .rex_x
+    cmp eax, 8
+    jb .rex_x
+    or ecx, 0x41
+.rex_x:
+    cmp edx, 3
+    je .rex_put
+    cmp edx, 1
+    je .rex_put
+    cmp dword [m_idx], 8
+    jb .rex_put
+    or ecx, 0x42
+    jmp .rex_put
+.rex_reg:
+    cmp eax, 8
+    jb .rex_regb
+    or ecx, 0x41
+    jmp .rex_put
+.rex_regb:
+    cmp eax, 4
+    jb .rex_put
+    test ebx, XBM
+    jz .rex_put
+    or ecx, 0x40
+.rex_put:
+    test ecx, ecx
+    jz .no_rex
+    mov [rdi], cl
+    inc rdi
+.no_rex:
+%endif
+    test ebx, X0F
+    jz .op
+    mov byte [rdi], 0x0F
+    inc rdi
+.op:
+    mov [rdi], bl
+    inc rdi
+    ; modrm
+    and esi, 7
+    shl esi, 3
+    mov eax, [m_reg]
+    and eax, 7
+    mov ecx, [m_kind]
+    test ecx, ecx
+    jnz .mem
+    lea eax, [rax + rsi + 0xC0]
+    mov [rdi], al
+    inc rdi
+    jmp .done
+.mem:
+    cmp ecx, 2
+    jb .abs
+    je .index
+    ; basis + [index] + angka
+    mov edx, [m_disp]
+    mov r8d, 0
+    test edx, edx
+    jnz .size
+    cmp eax, 5
+    jne .sized
+.size:
+    mov r8d, 0x40
+    movsx_b r9d, edx
+    cmp r9d, edx
+    je .sized
+    mov r8d, 0x80
+.sized:
+    or esi, r8d
+    cmp ecx, 4
+    je .sib
+    cmp eax, 4
+    je .sib_sp
+    or eax, esi
+    mov [rdi], al
+    inc rdi
+    jmp .disp
+.sib_sp:
+    or esi, 4
+    mov eax, esi
+    mov [rdi], al
+    mov byte [rdi + 1], 0x24
+    add rdi, 2
+    jmp .disp
+.sib:
+    mov r9d, eax
+    or esi, 4
+    mov eax, esi
+    mov [rdi], al
+    mov eax, [m_idx]
+    and eax, 7
+    shl eax, 3
+    or eax, r9d
+    mov ecx, [m_sc]
+    shl ecx, 6
+    or eax, ecx
+    mov [rdi + 1], al
+    add rdi, 2
+.disp:
+    test r8d, r8d
+    jz .done
+    cmp r8d, 0x40
+    jne .disp32
+    mov [rdi], dl
+    inc rdi
+    jmp .done
+.disp32:
+    mov [rdi], edx
+    add rdi, 4
+    jmp .done
+.index:
+    or esi, 4
+    mov eax, esi
+    mov [rdi], al
+    mov eax, [m_idx]
+    and eax, 7
+    shl eax, 3
+    or eax, 5
+    mov ecx, [m_sc]
+    shl ecx, 6
+    or eax, ecx
+    mov [rdi + 1], al
+    mov eax, [m_disp]
+    mov [rdi + 2], eax
+    add rdi, 6
+    jmp .done
+.abs:
+    or esi, 5
+    mov eax, esi
+    mov [rdi], al
+    inc rdi
+    mov eax, [m_disp]
+%ifdef CPU_X64
+    mov rcx, rdi
+    sub rcx, [g_image]
+    add ecx, IMG_VA + 4
+    add ecx, [e_ilen]
+    sub eax, ecx
+%endif
+    mov [rdi], eax
+    add rdi, 4
+.done:
+    mov dword [e_ilen], 0
+    mov [o_ptr], rdi
+    ENDF
+
+; ---- ngisi r/m
+
+rm_reg:                 ; ecx = register
+    mov dword [m_kind], 0
+    mov [m_reg], ecx
+    ret
+rm_abs:                 ; ecx = alamat
+    mov dword [m_kind], 1
+    mov [m_disp], ecx
+    ret
+; ecx = register index, edx = log2 skala, r8d = angka
+rm_idx:
+    mov dword [m_kind], 2
+    mov [m_idx], ecx
+    mov [m_sc], edx
+    mov [m_disp], r8d
+    ret
+; ecx = basis, edx = angka
+rm_base:
+    mov dword [m_kind], 3
+    mov [m_reg], ecx
+    mov [m_disp], edx
+    ret
+; ecx = basis, edx = index, r8d = log2 skala
+rm_bi:
+    mov dword [m_kind], 4
+    mov [m_reg], ecx
+    mov [m_idx], edx
+    mov [m_sc], r8d
+    mov dword [m_disp], 0
+    ret
+; ecx = node (bukan konstanta)
+rm_node:
+    add rcx, [ir]
+    mov eax, [rcx + N_LOC]
+    cmp eax, LOC_STACK
+    jae .mem
+    mov dword [m_kind], 0
+    mov [m_reg], eax
+    ret
+.mem:
+    jne .home
+    mov edx, [rcx + N_W]
+    mov ecx, 4
+    jmp rm_base
+.home:
+    mov ecx, [rcx + N_C]
+    call var_va
+    mov ecx, eax
+    jmp rm_abs
+
+; ecx = variabel -> eax = alamatnya di program hasil
+var_va:
+    mov eax, ecx
+    shl rax, 5
+    add rax, [g_vars]
+    mov eax, [rax + VR_OFF]
+    add eax, [data_va]
+    ret
+
+; ---- instruksi dasar
+
+; ecx = register, edx = angka
+mov_ri:
+    test edx, edx
+    jnz .imm
+    cmp dword [e_keep], 0
+    jne .imm
+    push rcx
+    call rm_reg
+    pop rdx
+    mov ecx, 0x31
+    jmp ins
+.imm:
+    push rdx
+%ifdef CPU_X64
+    cmp ecx, 8
+    jb .low
+    push rcx
+    mov eax, 0x41
+    call o1
+    pop rcx
+.low:
+%endif
+    and ecx, 7
+    lea eax, [rcx + 0xB8]
+    call o1
+    pop rax
+    jmp o4
+
+; ecx = register tujuan, edx = register asal
+mov_rr:
+    cmp ecx, edx
+    je .r
+    push rdx
+    call rm_reg
+    pop rdx
+    mov ecx, 0x89
+    jmp ins
+.r:
+    ret
+
+; ecx = register, edx = node
+mov_rn:
+    mov eax, edx
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .node
+    mov edx, [rax + N_LO]
+    jmp mov_ri
+.node:
+    cmp [rax + N_LOC], ecx
+    je .r
+    push rcx
+    mov ecx, edx
+    call rm_node
+    pop rdx
+    mov ecx, 0x8B
+    jmp ins
+.r:
+    ret
+
+; r/m = angka edx (mov dword)
+mov_mi:
+    push rdx
+    mov dword [e_ilen], 4
+    xor edx, edx
+    mov ecx, 0xC7
+    call ins
+    pop rax
+    jmp o4
+
+; operasi alu: ecx = nomor (0 add 1 or 4 and 5 sub 6 xor 7 cmp), r/m dari m_*, edx = angka
+alu_mi:
+    push rbx
+    push rsi
+    mov ebx, ecx
+    mov esi, edx
+    movsx_b eax, edx
+    cmp eax, edx
+    je .short
+    cmp edx, 128
+    jne .long
+    ; tambah 128 = kurang -128, lebih pendek
+    mov eax, 5
+    cmp ebx, 0
+    je .flip
+    xor eax, eax
+    cmp ebx, 5
+    jne .long
+.flip:
+    mov ebx, eax
+    mov esi, -128
+.short:
+    mov dword [e_ilen], 1
+    mov edx, ebx
+    mov ecx, 0x83
+    call ins
+    mov eax, esi
+    pop rsi
+    pop rbx
+    jmp o1
+.long:
+    mov eax, [m_kind]
+    or eax, [m_reg]
+    jnz .gen
+    lea eax, [rbx * 8 + 5]
+    call o1
+    jmp .imm
+.gen:
+    mov dword [e_ilen], 4
+    mov edx, ebx
+    mov ecx, 0x81
+    call ins
+.imm:
+    mov eax, esi
+    pop rsi
+    pop rbx
+    jmp o4
+
+; ecx = nomor alu, edx = register, r8d = node: register op= node
+alu_rn:
+    push rbx
+    push rsi
+    mov ebx, ecx
+    mov esi, edx
+    mov eax, r8d
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .node
+    push rax
+    mov ecx, esi
+    call rm_reg
+    pop rax
+    mov edx, [rax + N_LO]
+    ; tambah / kurang satu
+    test ebx, ebx
+    jnz .imm
+    cmp edx, 1
+    je .inc
+    cmp edx, -1
+    je .dec
+.imm:
+    mov ecx, ebx
+    pop rsi
+    pop rbx
+    jmp alu_mi
+.inc:
+    xor edx, edx
+    jmp .id
+.dec:
+    mov edx, 1
+.id:
+%ifdef CPU_X86
+    lea eax, [rdx * 8 + 0x40]
+    add eax, esi
+    pop rsi
+    pop rbx
+    jmp o1
+%else
+    mov ecx, 0xFF
+    pop rsi
+    pop rbx
+    jmp ins
+%endif
+.node:
+    mov ecx, r8d
+    call rm_node
+    mov edx, esi
+    lea ecx, [rbx * 8 + 3]
+    pop rsi
+    pop rbx
+    jmp ins
+
+; ecx = register, edx = jenis geser (4 shl 5 shr 7 sar), r8d = banyaknya
+sh_ri:
+    push rdx
+    push r8
+    call rm_reg
+    pop r8
+    pop rdx
+    cmp r8d, 1
+    jne .n
+    mov ecx, 0xD1
+    jmp ins
+.n:
+    push r8
+    mov ecx, 0xC1
+    call ins
+    pop rax
+    jmp o1
+
+; not / neg / mul / imul / div / idiv ke r/m: edx = nomornya (2 not 3 neg 4 mul 5 imul 6 div 7 idiv)
+un_m:
+    mov ecx, 0xF7
+    jmp ins
+
+; ecx = register: neg
+neg_r:
+    call rm_reg
+    mov edx, 3
+    jmp un_m
+
+; panggil fungsi runtime. rcx = labelnya di cetakan
+c_call:
+    mov eax, 0xE8
+c_rel:
+    push rcx
+    call o1
+    pop rcx
+    lea rax, [tp_start]
+    sub rcx, rax
+    mov rax, [o_ptr]
+    sub rax, [g_image]
+    add eax, 4
+    sub ecx, eax
+    mov eax, ecx
+    jmp o4
+
+%macro RT 1
+    lea rcx, [%1]
+    call c_call
+%endmacro
+
+; ---- lompatan
+
+c_jmp:                  ; ecx = label
+    push rcx
+    call jump_dist
+    pop rcx
+    sub eax, 2
+    cmp eax, 127
+    jg .long
+    cmp eax, -128
+    jl .long
+    push rcx
+    mov eax, 0xEB
+    call o1
+    pop rcx
+    xor edx, edx
+    call add_fix
+    xor eax, eax
+    jmp o1
+.long:
+    push rcx
+    mov eax, 0xE9
+    call o1
+    pop rcx
+    mov edx, 1
+    call add_fix
+    xor eax, eax
+    jmp o4
+
+; ecx = label, eax = kondisi
+c_jcc:
+    push rbx
+    push rcx
+    lea rdx, [cc_tab]
+    movzx ebx, byte [rdx + rax]
+    call jump_dist
+    pop rcx
+    sub eax, 2
+    cmp eax, 127
+    jg .long
+    cmp eax, -128
+    jl .long
+    push rcx
+    lea eax, [rbx + 0x70]
+    call o1
+    pop rcx
+    pop rbx
+    xor edx, edx
+    call add_fix
+    xor eax, eax
+    jmp o1
+.long:
+    push rcx
+    mov eax, 0x0F
+    call o1
+    lea eax, [rbx + 0x80]
+    call o1
+    pop rcx
+    pop rbx
+    mov edx, 1
+    call add_fix
+    xor eax, eax
+    jmp o4
+
+; ecx = posisi jaraknya, edx = jenis (0 = 1 byte, 1 = 4 byte), eax = tujuan
+c_patch:
+    mov r8, [o_base]
+    add r8, rcx
+    sub eax, ecx
+    test edx, edx
+    jnz .long
+    dec eax
+    mov [r8], al
+    ret
+.long:
+    sub eax, 4
+    mov [r8], eax
+    ret
+
+; ujung unit. ecx = 1: sebelum pesan error, 0: sesudahnya
+c_end_unit:
+    test ecx, ecx
+    jz .after
+    cmp dword [stub_n], 0
+    je .r
+    call new_label
+    mov [end_lab], eax
+    mov ecx, eax
+    jmp c_jmp
+.after:
+    mov ecx, [end_lab]
+    jmp put_label
+.r:
+    ret
+
+; ecx = jenis error, edx = baris
+c_fail:
+    push rcx
+    mov ecx, 2
+    mov dword [e_keep], 1
+    call mov_ri
+    mov dword [e_keep], 0
+    pop rax
+    lea rcx, [p_div_zero]
+    test eax, eax
+    jz .go
+    lea rcx, [p_index]
+.go:
+    mov eax, 0xE9
+    jmp c_rel
+
+; kepala loop (node ecx) diratain 16 byte kalo ga ada loop lagi di dalamnya
+c_align:
+    mov eax, ecx
+    add rax, [ir]
+    mov edx, [rax + N_B]
+.scan:
+    mov eax, [rax + N_NEXT]
+    cmp eax, edx
+    je .inner
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_LOOP
+    jne .scan
+    ret
+.inner:
+    add dword [o_slack], 15
+    cmp dword [o_pass], 0
+    je .r
+    mov rax, [o_ptr]
+    sub rax, [g_image]
+    neg eax
+    and eax, 15
+.pad:
+    test eax, eax
+    jz .r
+    push rbx
+    mov ebx, eax
+    cmp ebx, 9
+    jbe .one
+    mov ebx, 9
+.one:
+    sub eax, ebx
+    push rax
+    lea rcx, [nops]
+    lea eax, [rbx - 1]
+    imul eax, eax, 9
+    add rcx, rax
+    mov rdx, [o_ptr]
+.b:
+    mov al, [rcx]
+    mov [rdx], al
+    inc rcx
+    inc rdx
+    dec ebx
+    jnz .b
+    mov [o_ptr], rdx
+    pop rax
+    pop rbx
+    jmp .pad
+.r:
+    ret
+RODATA
+nops:
+    db 0x90, 0, 0, 0, 0, 0, 0, 0, 0
+    db 0x66, 0x90, 0, 0, 0, 0, 0, 0, 0
+    db 0x0F, 0x1F, 0x00, 0, 0, 0, 0, 0, 0
+    db 0x0F, 0x1F, 0x40, 0x00, 0, 0, 0, 0, 0
+    db 0x0F, 0x1F, 0x44, 0x00, 0x00, 0, 0, 0, 0
+    db 0x66, 0x0F, 0x1F, 0x44, 0x00, 0x00, 0, 0, 0
+    db 0x0F, 0x1F, 0x80, 0x00, 0x00, 0x00, 0x00, 0, 0
+    db 0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0
+    db 0x66, 0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00
+CODE_AFTER_RODATA
+
+; ---- salinan phi
+
+; phi ecx = node edx
+c_move:
+    push rbx
+    push rsi
+    mov ebx, ecx
+    add rbx, [ir]
+    mov esi, edx
+    mov ecx, [rbx + N_LOC]
+    cmp ecx, LOC_STACK
+    jae .to_mem
+    pop rsi
+    pop rbx
+    jmp mov_rn
+.to_mem:
+    mov eax, esi
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .via
+    mov esi, [rax + N_LO]
+    mov ecx, ebx
+    sub rbx, [ir]
+    mov ecx, ebx
+    call rm_node
+    mov edx, esi
+    pop rsi
+    pop rbx
+    jmp mov_mi
+.via:
+    mov edx, [rax + N_LOC]
+    cmp edx, LOC_STACK
+    jb .store
+    mov ecx, SCRATCH
+    mov edx, esi
+    call mov_rn
+    mov edx, SCRATCH
+.store:
+    push rdx
+    sub rbx, [ir]
+    mov ecx, ebx
+    call rm_node
+    pop rdx
+    pop rsi
+    pop rbx
+    mov ecx, 0x89
+    jmp ins
+
+; tuker isi tempat node ecx sama node edx
+FUNC c_swap
+    mov ebx, ecx
+    mov esi, edx
+    add rbx, [ir]
+    add rsi, [ir]
+    mov r12d, [rbx + N_LOC]
+    mov r13d, [rsi + N_LOC]
+    cmp r12d, LOC_STACK
+    jae .a_mem
+    cmp r13d, LOC_STACK
+    jae .b_mem
+    ; dua-duanya register
+    mov ecx, r12d
+    call rm_reg
+    mov edx, r13d
+    mov ecx, 0x87
+    call ins
+    jmp .r
+.a_mem:
+    cmp r13d, LOC_STACK
+    jae .both
+    xchg rbx, rsi
+    xchg r12d, r13d
+.b_mem:
+    ; rbx di register, rsi di memori
+    sub rsi, [ir]
+    mov ecx, SCRATCH
+    mov edx, esi
+    call mov_rn
+    mov ecx, esi
+    call rm_node
+    mov edx, r12d
+    mov ecx, 0x89
+    call ins
+    mov ecx, r12d
+    mov edx, SCRATCH
+    call mov_rr
+    jmp .r
+.both:
+    sub rsi, [ir]
+    sub rbx, [ir]
+    mov ecx, ebx
+    call rm_node
+    xor edx, edx
+    mov ecx, 0x6E | X0F | X66
+    call ins
+    mov ecx, SCRATCH
+    mov edx, esi
+    call mov_rn
+    mov ecx, ebx
+    call rm_node
+    mov edx, SCRATCH
+    mov ecx, 0x89
+    call ins
+    mov ecx, esi
+    call rm_node
+    xor edx, edx
+    mov ecx, 0x7E | X0F | X66
+    call ins
+.r:
+    ENDF
+
+; ---- kondisi
+
+; ecx = node kondisi -> eax = kondisi yang bener kalo nilainya bukan nol
+FUNC c_cond
+    mov esi, ecx
+    mov ebx, ecx
+    add rbx, [ir]
+    movzx eax, byte [rbx + N_OP]
+    test byte [rbx + N_FL], FL_FUSE
+    jz .value
+    cmp eax, O_AND
+    je .and
+    movzx r12d, word [rbx + N_AUX]
+    mov edi, [rbx + N_A]
+    mov r13d, [rbx + N_B]
+    mov eax, edi
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_AND
+    jne .cmp
+    test byte [rax + N_FL], FL_FUSE
+    jz .cmp
+    mov rbx, rax
+    call .test
+    jmp .done
+.and:
+    mov r12d, C_NE
+    call .test
+    jmp .done
+.value:
+    mov r12d, C_NE
+    mov edi, esi
+.zero:
+    ; dibanding nol
+    mov eax, edi
+    add rax, [ir]
+    mov edx, [rax + N_LOC]
+    cmp edx, LOC_STACK
+    jae .zero_mem
+    push rdx
+    mov ecx, edx
+    call rm_reg
+    pop rdx
+    mov ecx, 0x85
+    call ins
+    jmp .done
+.zero_mem:
+    mov ecx, edi
+    call rm_node
+    xor edx, edx
+    mov ecx, 7
+    call alu_mi
+    jmp .done
+.cmp:
+    mov eax, r13d
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .cmp_var
+    mov edx, [rax + N_LO]
+    test edx, edx
+    jnz .cmp_imm
+    cmp r12d, C_GE
+    jbe .zero
+.cmp_imm:
+    push rdx
+    mov ecx, edi
+    call rm_node
+    pop rdx
+    mov ecx, 7
+    call alu_mi
+    jmp .done
+.cmp_var:
+    ; kiri di register: cmp r, r/m. kanan di register: cmp r/m, r
+    mov ecx, edi
+    add rcx, [ir]
+    cmp byte [rcx + N_OP], O_CONST
+    je .cmp_load
+    mov edx, [rcx + N_LOC]
+    cmp edx, LOC_STACK
+    jb .cmp_reg
+    mov edx, [rax + N_LOC]
+    cmp edx, LOC_STACK
+    jae .cmp_load
+    push rdx
+    mov ecx, edi
+    call rm_node
+    pop rdx
+    mov ecx, 0x39
+    call ins
+    jmp .done
+.cmp_load:
+    mov ecx, SCRATCH
+    mov edx, edi
+    call mov_rn
+    mov edx, SCRATCH
+.cmp_reg:
+    mov r8d, r13d
+    mov ecx, 7
+    call alu_rn
+.done:
+    mov eax, r12d
+    ENDF
+; test a, b dari node and rbx
+.test:
+    mov edi, [rbx + N_A]
+    mov r13d, [rbx + N_B]
+    mov eax, r13d
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .t_var
+    mov esi, [rax + N_LO]
+    mov ecx, edi
+    call rm_node
+    ; topeng kecil di register 8-bit: lebih pendek
+    cmp esi, 0x7F
+    ja .t_long
+    cmp dword [m_kind], 0
+    jne .t_byte
+    cmp dword [m_reg], BYTE_REGS
+    jae .t_long
+.t_byte:
+    mov dword [e_ilen], 1
+    xor edx, edx
+    mov ecx, 0xF6 | XBM
+    call ins
+    mov eax, esi
+    jmp o1
+.t_long:
+    mov dword [e_ilen], 4
+    xor edx, edx
+    mov ecx, 0xF7
+    call ins
+    mov eax, esi
+    jmp o4
+.t_var:
+    mov edx, [rax + N_LOC]
+    cmp edx, LOC_STACK
+    jb .t_go
+    mov ecx, SCRATCH
+    mov edx, r13d
+    call mov_rn
+    mov edx, SCRATCH
+.t_go:
+    push rdx
+    mov ecx, edi
+    call rm_node
+    pop rdx
+    mov ecx, 0x85
+    jmp ins
+
+; ---- info buat pembagi register
+
+; node rbx: register apa aja yang rusak, hasilnya di mana
+cpu_info:
+    mov dword [ci_first], 0
+    mov dword [ci_late], 0
+    mov dword [ci_flag], 0
+    mov dword [ci_out], -1
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_DIV
+    jb .r
+    cmp eax, O_MOD
+    jbe .div
+    cmp eax, O_SEL
+    je .sel
+    cmp eax, O_INPUT
+    je .input
+    cmp eax, O_STREQ
+    je .input
+    cmp eax, O_CHECK
+    je .check
+    cmp eax, O_STORE
+    je .store
+    cmp eax, O_STRSET
+    je .strset
+    cmp eax, O_STRCPY
+    je .strcpy
+    cmp eax, O_PTEXT
+    jb .r
+    mov dword [ci_late], R_CALL
+.r:
+    ret
+.input:
+    mov dword [ci_late], R_CALL
+    mov dword [ci_out], 0
+    ret
+.div:
+    mov dword [ci_first], R_A | R_D
+    call div_out
+    mov [ci_out], eax
+    ret
+.sel:
+    ; satu lengannya konstanta: konstantanya masuk register hasil duluan
+    mov eax, [rbx + N_B]
+    add rax, [ir]
+    mov ecx, [rbx + N_C]
+    add rcx, [ir]
+    movzx eax, byte [rax + N_OP]
+    movzx ecx, byte [rcx + N_OP]
+    cmp eax, ecx
+    je .r
+    cmp eax, O_CONST
+    je .early
+    cmp ecx, O_CONST
+    jne .r
+.early:
+    mov dword [ci_flag], CI_EARLY
+    ret
+.check:
+    mov eax, [rbx + N_A]
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    je .r
+    test byte [rbx + N_FL], FL_UNS
+    jnz .r
+    mov dword [ci_late], R_A
+    ret
+.store:
+%ifdef CPU_X86
+    mov ecx, [rbx + N_C]
+    call el_size
+    cmp eax, 1
+    jne .r
+    mov eax, [rbx + N_B]
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    je .r
+    mov dword [ci_first], R_A
+%endif
+    ret
+.strset:
+    mov dword [ci_late], R_A
+    ret
+.strcpy:
+    mov dword [ci_late], R_C | R_D
+    ret
+
+; register ecx boleh buat node rbx? eax = 1 kalo boleh
+reg_ok:
+%ifdef CPU_X86
+    cmp ecx, 4
+    jb .yes
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_CMP
+    je .no
+    cmp eax, O_SEL
+    jne .yes
+    mov eax, [rbx + N_B]
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .yes
+    mov eax, [rbx + N_C]
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .yes
+.no:
+    xor eax, eax
+    ret
+.yes:
+%endif
+    mov eax, 1
+    ret
+
+; hasil bagi node rbx keluar di mana -> eax
+div_out:
+    mov eax, [rbx + N_B]
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    je .const
+    mov eax, 0
+    cmp byte [rbx + N_OP], O_DIV
+    je .r
+    mov eax, 2
+.r:
+    ret
+.const:
+    xor eax, eax
+    cmp byte [rbx + N_OP], O_DIV
+    jne .r
+    test byte [rbx + N_FL], FL_UNS
+    jz .r
+    mov eax, 2
+    ret
+
+; ---- nilai
+
+; register hasil node rbx (r12d), SCRATCH kalo ditaruh di memori
+%macro DST 0
+    mov r12d, [rbx + N_LOC]
+    cmp r12d, LOC_STACK
+    jb %%ok
+    mov r12d, SCRATCH
+%%ok:
+%endmacro
+
+; node rsi (rbx) dihitung ke tempatnya
+FUNC c_value, 16
+    mov rbx, rsi
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_LOADV
+    je .loadv
+    DST
+    mov esi, [rbx + N_A]
+    mov edi, [rbx + N_B]
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_ADD
+    je .add
+    cmp eax, O_SUB
+    je .sub
+    cmp eax, O_MUL
+    je .mul
+    cmp eax, O_XOR
+    jbe .bits
+    cmp eax, O_NEG
+    je .neg
+    cmp eax, O_SAR
+    jbe .shift
+    cmp eax, O_MOD
+    jbe .div
+    cmp eax, O_CMP
+    je .cmp
+    cmp eax, O_SEL
+    je .sel
+    cmp eax, O_LOAD
+    je .load
+    cmp eax, O_INPUT
+    je .input
+    cmp eax, O_STREQ
+    je .streq
+    jmp .r
+
+.loadv:
+    ; tetep di rumahnya: ga ada yang perlu dikerjain
+    mov r12d, [rbx + N_LOC]
+    cmp r12d, LOC_HOME
+    je .r
+    DST
+    mov ecx, [rbx + N_C]
+    call var_va
+    mov ecx, eax
+    call rm_abs
+    mov edx, r12d
+    mov ecx, 0x8B
+    call ins
+    jmp .store
+
+; loc node nomor %1 -> %2 (konstanta: LOC_NONE)
+%macro LOC 2
+    mov %2, %1
+    call loc_of
+    mov %2, eax
+%endmacro
+
+.add:
+    mov ecx, esi
+    call loc_of
+    mov r13d, eax
+    mov ecx, edi
+    call loc_of
+    mov r14d, eax
+    ; a di register hasil: langsung
+    cmp r13d, r12d
+    je .add_go
+    cmp r14d, r12d
+    jne .add_3
+    xchg esi, edi
+    jmp .add_go
+.add_3:
+    ; tiga register: lea
+    cmp r13d, 16
+    jae .add_mov
+    mov eax, edi
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .add_rr
+    mov ecx, r13d
+    mov edx, [rax + N_LO]
+    call rm_base
+    jmp .lea
+.add_rr:
+    cmp r14d, 16
+    jae .add_mov
+    mov ecx, r13d
+    mov edx, r14d
+    xor r8d, r8d
+    ; ebp / r13 jangan jadi basis (nambah satu byte)
+    mov eax, ecx
+    and eax, 7
+    cmp eax, 5
+    jne .add_b
+    xchg ecx, edx
+.add_b:
+    call rm_bi
+.lea:
+    mov edx, r12d
+    mov ecx, 0x8D
+    call ins
+    jmp .store
+.add_mov:
+    mov ecx, r12d
+    mov edx, esi
+    call mov_rn
+.add_go:
+    xor ecx, ecx
+    mov edx, r12d
+    mov r8d, edi
+    call alu_rn
+    jmp .store
+
+.sub:
+    mov ecx, edi
+    call loc_of
+    cmp eax, r12d
+    jne .sub_1
+    ; b udah di register hasil: -(b) + a
+    mov ecx, r12d
+    call neg_r
+    mov edi, esi
+    jmp .add_go
+.sub_1:
+    mov ecx, r12d
+    mov edx, esi
+    call mov_rn
+    mov ecx, 5
+    mov edx, r12d
+    mov r8d, edi
+    call alu_rn
+    jmp .store
+
+.bits:
+    lea ecx, [rax - O_AND]
+    lea rdx, [bit_ops]
+    movzx r15d, byte [rdx + rcx]
+    mov ecx, edi
+    call loc_of
+    cmp eax, r12d
+    jne .bits_1
+    xchg esi, edi
+.bits_1:
+    ; & 255 / & 65535 dari register: movzx
+    cmp r15d, 4
+    jne .bits_2
+    mov eax, edi
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .bits_2
+    mov r14d, [rax + N_LO]
+    mov ecx, esi
+    call loc_of
+    cmp r14d, 0xFFFF
+    je .zx16
+    cmp r14d, 0xFF
+    jne .bits_2
+    cmp eax, LOC_STACK
+    jae .zx8
+    cmp eax, BYTE_REGS
+    jae .bits_2
+.zx8:
+    mov ecx, esi
+    call rm_node
+    mov edx, r12d
+    mov ecx, 0xB6 | X0F | XBM
+    call ins
+    jmp .store
+.zx16:
+    mov ecx, esi
+    call rm_node
+    mov edx, r12d
+    mov ecx, 0xB7 | X0F
+    call ins
+    jmp .store
+.bits_2:
+    mov ecx, r12d
+    mov edx, esi
+    call mov_rn
+    mov ecx, r15d
+    mov edx, r12d
+    mov r8d, edi
+    call alu_rn
+    jmp .store
+
+.mul:
+    mov eax, edi
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .mul_var
+    mov r14d, [rax + N_LO]
+    ; 3 5 9: lea r, [a + a*n]
+    mov ecx, esi
+    call loc_of
+    cmp eax, 16
+    jae .mul_imm
+    mov ecx, eax
+    mov edx, eax
+    mov r8d, 1
+    cmp r14d, 3
+    je .mul_lea
+    mov r8d, 2
+    cmp r14d, 5
+    je .mul_lea
+    mov r8d, 3
+    cmp r14d, 9
+    jne .mul_imm
+.mul_lea:
+    call rm_bi
+    jmp .lea
+.mul_imm:
+    mov ecx, esi
+    call rm_node
+    movsx_b eax, r14d
+    cmp eax, r14d
+    jne .mul_long
+    mov dword [e_ilen], 1
+    mov edx, r12d
+    mov ecx, 0x6B
+    call ins
+    mov eax, r14d
+    call o1
+    jmp .store
+.mul_long:
+    mov dword [e_ilen], 4
+    mov edx, r12d
+    mov ecx, 0x69
+    call ins
+    mov eax, r14d
+    call o4
+    jmp .store
+.mul_var:
+    mov ecx, edi
+    call loc_of
+    cmp eax, r12d
+    jne .mul_1
+    xchg esi, edi
+.mul_1:
+    mov ecx, r12d
+    mov edx, esi
+    call mov_rn
+    mov ecx, edi
+    call rm_node
+    mov edx, r12d
+    mov ecx, 0xAF | X0F
+    call ins
+    jmp .store
+
+.neg:
+    mov ecx, r12d
+    mov edx, esi
+    call mov_rn
+    mov ecx, r12d
+    call neg_r
+    jmp .store
+
+.shift:
+    lea rdx, [sh_ops]
+    movzx r15d, byte [rdx + rax - O_SHL]
+    mov r14d, [rbx + N_C]
+    cmp r15d, 4
+    jne .shift_mov
+    cmp r14d, 1
+    jne .shift_mov
+    ; x + x
+    mov ecx, esi
+    call loc_of
+    cmp eax, 16
+    jae .shift_mov
+    cmp eax, r12d
+    je .shift_dbl
+    mov ecx, eax
+    mov edx, eax
+    xor r8d, r8d
+    call rm_bi
+    jmp .lea
+.shift_dbl:
+    mov ecx, r12d
+    call rm_reg
+    mov edx, r12d
+    mov ecx, 0x01
+    call ins
+    jmp .store
+.shift_mov:
+    mov ecx, r12d
+    mov edx, esi
+    call mov_rn
+    mov ecx, r12d
+    mov edx, r15d
+    mov r8d, r14d
+    call sh_ri
+    jmp .store
+
+.cmp:
+    ; hasilnya jadi angka 0 / 1. kalo registernya bukan operandnya, dikosongin duluan
+    mov r13d, 0
+    cmp dword [rbx + N_LOC], LOC_STACK
+    jae .cmp_go
+    mov ecx, esi
+    call loc_of
+    cmp eax, r12d
+    je .cmp_go
+    mov ecx, edi
+    call loc_of
+    cmp eax, r12d
+    je .cmp_go
+    ; operand yang ikut digabung (and)
+    mov eax, esi
+    add rax, [ir]
+    test byte [rax + N_FL], FL_FUSE
+    jnz .cmp_go
+    mov ecx, r12d
+    xor edx, edx
+    call mov_ri
+    mov r13d, 1
+.cmp_go:
+    or byte [rbx + N_FL], FL_FUSE
+    mov rcx, rbx
+    sub rcx, [ir]
+    call c_cond
+    and byte [rbx + N_FL], ~FL_FUSE & 0xFF
+.setcc:
+    lea rdx, [cc_tab]
+    movzx r14d, byte [rdx + rax]
+    mov ecx, r12d
+    call rm_reg
+    xor edx, edx
+    lea ecx, [r14 + (0x90 | X0F | XBM)]
+    call ins
+    test r13d, r13d
+    jnz .setcc_done
+    mov ecx, r12d
+    call rm_reg
+    mov edx, r12d
+    mov ecx, 0xB6 | X0F | XBM
+    call ins
+.setcc_done:
+    cmp byte [rbx + N_OP], O_SEL
+    je .sel_scale
+    jmp .store
+
+.sel:
+    ; esi = kondisi, edi = kalo benar, r15d = kalo salah
+    mov r15d, [rbx + N_C]
+    mov eax, edi
+    add rax, [ir]
+    movzx r13d, byte [rax + N_OP]
+    mov eax, r15d
+    add rax, [ir]
+    movzx r14d, byte [rax + N_OP]
+    mov dword [L(0)], 0
+    cmp r13d, O_CONST
+    jne .sel_c
+    cmp r14d, O_CONST
+    je .sel_const
+    ; konstantanya dipindah ke lengan salah
+    xchg edi, r15d
+    mov dword [L(0)], 1
+    jmp .sel_early
+.sel_c:
+    cmp r14d, O_CONST
+    jne .sel_vars
+.sel_early:
+    ; r15d konstanta
+    mov eax, r15d
+    add rax, [ir]
+    mov r14d, [rax + N_LO]
+    test r14d, r14d
+    jnz .sel_e_cmp
+    cmp dword [rbx + N_LOC], LOC_STACK
+    jae .sel_e_cmp
+    mov ecx, r12d
+    xor edx, edx
+    call mov_ri
+    mov ecx, esi
+    call c_cond
+    jmp .sel_mov
+.sel_e_cmp:
+    mov ecx, esi
+    call c_cond
+    push rax
+    push rax
+    mov dword [e_keep], 1
+    mov ecx, r12d
+    mov edx, r14d
+    call mov_ri
+    mov dword [e_keep], 0
+    pop rax
+    pop rax
+.sel_mov:
+    xor eax, [L(0)]
+    lea rdx, [cc_tab]
+    movzx r14d, byte [rdx + rax]
+    mov ecx, edi
+    call rm_node
+    mov edx, r12d
+    lea ecx, [r14 + (0x40 | X0F)]
+    call ins
+    jmp .store
+.sel_vars:
+    mov ecx, esi
+    call c_cond
+    mov r13d, eax
+    mov ecx, edi
+    call loc_of
+    cmp eax, r12d
+    jne .sel_v1
+    ; lengan benar udah di register hasil
+    xchg edi, r15d
+    mov dword [L(0)], 1
+.sel_v1:
+    mov ecx, r12d
+    mov edx, r15d
+    call mov_rn
+    mov eax, r13d
+    jmp .sel_mov
+.sel_const:
+    ; dua-duanya konstanta: 0/1 dikali selisihnya
+    mov ecx, esi
+    call c_cond
+    xor r13d, r13d
+    jmp .setcc
+.sel_scale:
+    mov eax, edi
+    add rax, [ir]
+    mov r14d, [rax + N_LO]
+    mov eax, r15d
+    add rax, [ir]
+    mov r15d, [rax + N_LO]
+    sub r14d, r15d
+    cmp r14d, 1
+    je .sel_off
+    ; -(0/1) & selisih
+    mov ecx, r12d
+    call neg_r
+    cmp r14d, -1
+    je .sel_off
+    mov ecx, r12d
+    call rm_reg
+    mov edx, r14d
+    mov ecx, 4
+    call alu_mi
+.sel_off:
+    test r15d, r15d
+    jz .store
+    mov ecx, r12d
+    call rm_reg
+    mov edx, r15d
+    xor ecx, ecx
+    call alu_mi
+    jmp .store
+
+.load:
+    mov ecx, [rbx + N_C]
+    call el_size
+    mov r14d, eax
+    mov rcx, rbx
+    call rm_elem
+    mov edx, r12d
+    mov ecx, 0x8B
+    cmp r14d, 4
+    je .load_go
+    mov ecx, 0xB6 | X0F
+    cmp r14d, 1
+    je .load_go
+    mov ecx, 0xB7 | X0F
+.load_go:
+    call ins
+    jmp .store
+
+.input:
+    mov ecx, 2
+    mov edx, [rbx + N_D]
+    call mov_ri
+    RT p_input_int
+.from_eax:
+    mov ecx, r12d
+    xor edx, edx
+    call mov_rr
+    jmp .store
+
+.streq:
+    movzx eax, word [rbx + N_AUX]
+    test eax, eax
+    jnz .streq_one
+    call two_addr
+    RT p_str_eq
+    jmp .from_eax
+.streq_one:
+    mov ecx, esi
+    mov edx, [rbx + N_C]
+    mov r8d, 1
+    call str_addr
+    cmp word [rbx + N_AUX], 1
+    jne .streq_null
+    mov ecx, 2
+    mov edx, [rbx + N_D]
+    add edx, [pool_va]
+    call mov_ri
+    xor ecx, ecx
+    mov edx, [rbx + N_HI]
+    call mov_ri
+    RT p_str_lit
+    jmp .from_eax
+.streq_null:
+    xor ecx, ecx
+    xor edx, edx
+    call mov_ri
+    mov ecx, 1
+    xor edx, edx
+    call rm_base
+    mov dword [e_ilen], 1
+    mov edx, 7
+    mov ecx, 0x83 | XW
+    call ins
+    xor eax, eax
+    call o1
+    xor ecx, ecx
+    call rm_reg
+    xor edx, edx
+    mov ecx, 0x94 | X0F | XBM
+    call ins
+    jmp .from_eax
+
+.div:
+    call c_div
+    jmp .store
+
+.store:
+    ; hasil yang ga kebagian register ditaruh di stack
+    cmp dword [rbx + N_LOC], LOC_STACK
+    jb .r
+    mov rcx, rbx
+    sub rcx, [ir]
+    call rm_node
+    mov edx, r12d
+    mov ecx, 0x89
+    call ins
+.r:
+    ENDF
+RODATA
+bit_ops db 4, 1, 6
+sh_ops  db 4, 5, 7
+CODE_AFTER_RODATA
+
+; ecx = node -> eax = tempatnya (konstanta: LOC_NONE)
+loc_of:
+    add rcx, [ir]
+    mov eax, LOC_NONE
+    cmp byte [rcx + N_OP], O_CONST
+    je .r
+    mov eax, [rcx + N_LOC]
+.r:
+    ret
+
+; r/m = elemen array buat node rcx (a = index, c = variabel, d = tambahan). index di stack dimuat ke scratch
+rm_elem:
+    push rbx
+    push rsi
+    push rdi
+    mov rbx, rcx
+    mov ecx, [rbx + N_C]
+    call el_size
+    call bit_size
+    mov esi, eax
+    mov ecx, [rbx + N_C]
+    call var_va
+    mov edx, [rbx + N_D]
+    mov ecx, [rbx + N_A]
+    test ecx, ecx
+    jz .fixed
+    mov edi, ecx
+    add rdi, [ir]
+    cmp byte [rdi + N_OP], O_CONST
+    jne .var
+    add edx, [rdi + N_LO]
+.fixed:
+    dec edx
+    mov ecx, esi
+    shl edx, cl
+    lea ecx, [rax + rdx]
+    call rm_abs
+    jmp .r
+.var:
+    dec edx
+    mov ecx, esi
+    shl edx, cl
+    lea r8d, [rax + rdx]
+    mov ecx, [rdi + N_LOC]
+    cmp ecx, LOC_STACK
+    jb .go
+    push r8
+    mov edx, [rbx + N_A]
+    mov ecx, SCRATCH
+    call mov_rn
+    pop r8
+    mov ecx, SCRATCH
+.go:
+    mov edx, esi
+    call rm_idx
+.r:
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+
+; eax = 1 2 4 -> eax = log2
+bit_size:
+    shr eax, 1
+    ret
+
+; alamat teks ke register: ecx = node index (0 = variabel biasa), edx = variabel, r8d = register
+str_addr:
+    push rbx
+    push rsi
+    push rdi
+    mov ebx, ecx
+    mov esi, r8d
+    mov ecx, edx
+    call str_va
+    mov edi, eax
+    test ebx, ebx
+    jz .fixed
+    mov eax, ebx
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .var
+    mov eax, [rax + N_LO]
+    dec eax
+    shl eax, 4
+    add edi, eax
+.fixed:
+    mov ecx, esi
+    mov edx, edi
+    jmp .imm
+.var:
+    mov ecx, esi
+    mov edx, ebx
+    call mov_rn
+    mov ecx, esi
+    mov edx, 4
+    mov r8d, 4
+    call sh_ri
+    mov ecx, esi
+    call rm_reg
+    lea edx, [rdi - 16]
+    xor ecx, ecx
+    pop rdi
+    pop rsi
+    pop rbx
+    jmp alu_mi
+.imm:
+    pop rdi
+    pop rsi
+    pop rbx
+    jmp mov_ri
+
+; ecx = variabel teks (di atas jumlah variabel = tempat sementara) -> eax = alamatnya
+str_va:
+    mov eax, dword [g_nvars]
+    cmp ecx, eax
+    jb var_va
+    sub ecx, eax
+    mov eax, ecx
+    shl eax, 4
+    add eax, [tmp_va]
+    ret
+
+; node rbx: alamat teks (a, c) ke ecx, (b, d) ke edx
+two_addr:
+    push rsi
+    push rdi
+    mov esi, [rbx + N_A]
+    mov edi, [rbx + N_B]
+    mov ecx, edi
+    test ecx, ecx
+    jz .a_first
+    call loc_of
+    cmp eax, 1
+    jne .a_first
+    ; b ada di ecx
+    mov ecx, esi
+    test ecx, ecx
+    jz .b_first
+    call loc_of
+    cmp eax, 2
+    jne .b_first
+    ; ketuker: xchg ecx, edx terus geser masing-masing
+    mov ecx, 1
+    call rm_reg
+    mov edx, 2
+    mov ecx, 0x87
+    call ins
+    mov ecx, [rbx + N_C]
+    mov edx, 1
+    call .scale
+    mov ecx, [rbx + N_D]
+    mov edx, 2
+    call .scale
+    jmp .r
+.b_first:
+    call .b
+    call .a
+    jmp .r
+.a_first:
+    call .a
+    call .b
+.r:
+    pop rdi
+    pop rsi
+    ret
+.a:
+    mov ecx, esi
+    mov edx, [rbx + N_C]
+    mov r8d, 1
+    jmp str_addr
+.b:
+    mov ecx, edi
+    mov edx, [rbx + N_D]
+    mov r8d, 2
+    jmp str_addr
+; register edx = index -> alamat elemen variabel ecx
+.scale:
+    push rsi
+    push rdi
+    mov edi, edx
+    call str_va
+    mov esi, eax
+    mov ecx, edi
+    mov edx, 4
+    mov r8d, 4
+    call sh_ri
+    mov ecx, edi
+    call rm_reg
+    lea edx, [rsi - 16]
+    pop rdi
+    pop rsi
+    xor ecx, ecx
+    jmp alu_mi
+
+; ---- bagi
+
+; angka ajaib buat bagi edi (bertanda): eax = pengali, edx = geseran
+FUNC magic, 16
+    mov eax, edi
+    test eax, eax
+    jns .abs
+    neg eax
+.abs:
+    mov r12d, eax                   ; |d|
+    mov eax, edi
+    shr eax, 31
+    add eax, 0x80000000
+    mov ebx, eax                    ; t
+    xor edx, edx
+    div r12d
+    mov eax, ebx
+    dec eax
+    sub eax, edx
+    mov r13d, eax                   ; anc
+    mov esi, 31
+    mov eax, 0x80000000
+    xor edx, edx
+    div r13d
+    mov r14d, eax                   ; q1
+    mov r15d, edx                   ; r1
+    mov eax, 0x80000000
+    xor edx, edx
+    div r12d
+    mov ebx, eax                    ; q2
+    mov ecx, edx                    ; r2
+.l:
+    inc esi
+    shl r14d, 1
+    shl r15d, 1
+    cmp r15d, r13d
+    jb .1
+    inc r14d
+    sub r15d, r13d
+.1:
+    shl ebx, 1
+    shl ecx, 1
+    cmp ecx, r12d
+    jb .2
+    inc ebx
+    sub ecx, r12d
+.2:
+    mov eax, r12d
+    sub eax, ecx
+    cmp r14d, eax
+    jb .l
+    jne .out
+    test r15d, r15d
+    jz .l
+.out:
+    lea eax, [rbx + 1]
+    test edi, edi
+    jns .pos
+    neg eax
+.pos:
+    lea edx, [rsi - 32]
+    ENDF
+
+; bagi / sisa bagi node rbx, hasil ke register r12d (yang manggil yang nyimpen)
+FUNC c_div, 16
+    mov esi, [rbx + N_A]
+    mov r14d, [rbx + N_B]
+    mov eax, r14d
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    je .const
+    test byte [rbx + N_FL], FL_M1
+    jz .plain
+    ; -2147483648 / -1 bikin cpu ngambek
+    call new_label
+    mov [L(0)], eax
+    call new_label
+    mov [L(4)], eax
+    mov ecx, r14d
+    call rm_node
+    mov edx, -1
+    mov ecx, 7
+    call alu_mi
+    xor ecx, ecx
+    mov dword [e_keep], 1
+    mov edx, esi
+    call mov_rn
+    mov dword [e_keep], 0
+    mov ecx, [L(0)]
+    mov eax, C_EQ
+    call c_jcc
+    call .idiv
+    mov ecx, [L(4)]
+    call c_jmp
+    mov ecx, [L(0)]
+    call put_label
+    xor ecx, ecx
+    call neg_r
+    mov ecx, 2
+    xor edx, edx
+    call mov_ri
+    mov ecx, [L(4)]
+    call put_label
+    jmp .out
+.plain:
+    xor ecx, ecx
+    mov edx, esi
+    call mov_rn
+    call .idiv
+.out:
+    ; hasil bagi di eax, sisanya di edx
+    xor edx, edx
+    cmp byte [rbx + N_OP], O_DIV
+    je .put
+    mov edx, 2
+.put:
+    mov ecx, r12d
+    call mov_rr
+    jmp .r
+.idiv:
+    test byte [rbx + N_FL], FL_UNS
+    jz .signed
+    mov ecx, 2
+    xor edx, edx
+    call mov_ri
+    mov ecx, r14d
+    call rm_node
+    mov edx, 6
+    jmp un_m
+.signed:
+    mov eax, 0x99
+    call o1
+    mov ecx, r14d
+    call rm_node
+    mov edx, 7
+    jmp un_m
+
+.const:
+    mov edi, [rax + N_LO]
+    ; pangkat dua
+    test edi, edi
+    jle .magic
+    lea eax, [rdi - 1]
+    test eax, edi
+    jnz .magic
+    mov ecx, edi
+    call bit_no
+    mov r13d, eax
+    xor ecx, ecx
+    mov edx, esi
+    call mov_rn
+    mov eax, 0x99
+    call o1
+    cmp byte [rbx + N_OP], O_DIV
+    jne .mod2
+    mov ecx, 2
+    call rm_reg
+    lea edx, [rdi - 1]
+    mov ecx, 4
+    call alu_mi
+    call .add_eax_edx
+    xor ecx, ecx
+    mov edx, 7
+    mov r8d, r13d
+    call sh_ri
+    xor edx, edx
+    jmp .put
+.mod2:
+    mov ecx, 2
+    mov edx, 5
+    mov r8d, 32
+    sub r8d, r13d
+    call sh_ri
+    call .add_eax_edx
+    xor ecx, ecx
+    call rm_reg
+    lea edx, [rdi - 1]
+    mov ecx, 4
+    call alu_mi
+    xor ecx, ecx
+    call rm_reg
+    mov edx, 2
+    mov ecx, 0x29
+    call ins
+    xor edx, edx
+    jmp .put
+.add_eax_edx:
+    xor ecx, ecx
+    call rm_reg
+    mov edx, 2
+    mov ecx, 0x01
+    jmp ins
+
+.magic:
+    call magic
+    mov r13d, eax
+    mov r15d, edx
+    xor ecx, ecx
+    mov edx, r13d
+    call mov_ri
+    mov ecx, esi
+    call rm_node
+    test byte [rbx + N_FL], FL_UNS
+    jz .m_signed
+    mov edx, 4
+    call un_m
+    test r15d, r15d
+    jz .q_edx
+    mov ecx, 2
+    mov edx, 5
+    mov r8d, r15d
+    call sh_ri
+.q_edx:
+    mov edx, 2
+    cmp byte [rbx + N_OP], O_DIV
+    je .put
+    mov ecx, 2
+    call rm_reg
+    jmp .rem
+.m_signed:
+    mov edx, 5
+    call un_m
+    mov r8d, esi
+    xor ecx, ecx
+    mov eax, r13d
+    xor eax, edi
+    jns .m_shift
+    test edi, edi
+    jns .m_fix
+    mov ecx, 5
+.m_fix:
+    mov edx, 2
+    call alu_rn
+.m_shift:
+    ; eax = bit tanda hasilnya
+    xor ecx, ecx
+    mov edx, 2
+    call mov_rr
+    test r15d, r15d
+    jz .m_sign
+    mov ecx, 2
+    mov edx, 7
+    mov r8d, r15d
+    call sh_ri
+.m_sign:
+    xor ecx, ecx
+    mov edx, 5
+    mov r8d, 31
+    call sh_ri
+    call .add_eax_edx
+    xor edx, edx
+    cmp byte [rbx + N_OP], O_DIV
+    je .put
+    xor ecx, ecx
+    call rm_reg
+.rem:
+    ; hasil baginya di r/m. a - q * d
+    movsx_b eax, edi
+    cmp eax, edi
+    jne .rem_long
+    mov dword [e_ilen], 1
+    xor edx, edx
+    mov ecx, 0x6B
+    call ins
+    mov eax, edi
+    call o1
+    jmp .rem_sub
+.rem_long:
+    mov dword [e_ilen], 4
+    xor edx, edx
+    mov ecx, 0x69
+    call ins
+    mov eax, edi
+    call o4
+.rem_sub:
+    test r12d, r12d
+    jnz .rem_mov
+    xor ecx, ecx
+    call neg_r
+    xor ecx, ecx
+    xor edx, edx
+    mov r8d, esi
+    call alu_rn
+    jmp .r
+.rem_mov:
+    mov ecx, r12d
+    mov edx, esi
+    call mov_rn
+    mov ecx, r12d
+    call rm_reg
+    xor edx, edx
+    mov ecx, 0x29
+    call ins
+.r:
+    ENDF
+
+; ---- efek
+
+FUNC c_effect, 16
+    movzx eax, byte [rbx + N_OP]
+    mov esi, [rbx + N_A]
+    mov edi, [rbx + N_B]
+    cmp eax, O_STOREV
+    je .storev
+    cmp eax, O_STORE
+    je .store
+    cmp eax, O_CHECK
+    je .check
+    cmp eax, O_DIVCHK
+    je .divchk
+    cmp eax, O_PTEXT
+    je .ptext
+    cmp eax, O_PINT
+    je .pint
+    cmp eax, O_PBOOL
+    je .pbool
+    cmp eax, O_PSTR
+    je .pstr
+    cmp eax, O_STRSET
+    je .strset
+    cmp eax, O_STRCPY
+    je .strcpy
+    cmp eax, O_INSTR
+    je .instr
+    cmp eax, O_FILL
+    je .fill
+    jmp .r
+
+.storev:
+    mov ecx, esi
+    call loc_of
+    mov r12d, eax
+    cmp eax, LOC_NONE
+    je .sv_const
+    cmp eax, LOC_STACK
+    jb .sv_go
+    mov ecx, SCRATCH
+    mov edx, esi
+    call mov_rn
+    mov r12d, SCRATCH
+.sv_go:
+    call .home
+    mov edx, r12d
+    mov ecx, 0x89
+    call ins
+    jmp .r
+.sv_const:
+    call .home
+    jmp .imm
+.home:
+    mov ecx, [rbx + N_C]
+    call var_va
+    mov ecx, eax
+    jmp rm_abs
+; r/m = konstanta node esi
+.imm:
+    mov eax, esi
+    add rax, [ir]
+    mov edx, [rax + N_LO]
+    call mov_mi
+    jmp .r
+
+.store:
+    mov ecx, [rbx + N_C]
+    call el_size
+    mov r14d, eax
+    mov ecx, edi
+    call loc_of
+    mov r12d, eax
+    cmp eax, LOC_NONE
+    jne .st_var
+    mov rcx, rbx
+    call rm_elem
+    mov esi, edi
+    cmp r14d, 4
+    je .imm
+    mov eax, edi
+    add rax, [ir]
+    mov esi, [rax + N_LO]
+    cmp r14d, 1
+    jne .st_w
+    mov dword [e_ilen], 1
+    xor edx, edx
+    mov ecx, 0xC6
+    call ins
+    mov eax, esi
+    call o1
+    jmp .r
+.st_w:
+    mov dword [e_ilen], 2
+    xor edx, edx
+    mov ecx, 0xC7 | X66
+    call ins
+    mov eax, esi
+    call o1
+    mov eax, esi
+    shr eax, 8
+    call o1
+    jmp .r
+.st_var:
+    ; nilainya harus di register (yang punya bentuk 8-bit kalo elemennya 1 byte)
+    cmp r12d, LOC_STACK
+    jae .st_load
+    cmp r14d, 1
+    jne .st_ready
+    cmp r12d, BYTE_REGS
+    jb .st_ready
+.st_load:
+    ; index juga butuh scratch? pinjem ecx, isinya dititip di xmm0
+    mov ecx, esi
+    test esi, esi
+    jz .st_scratch
+    call loc_of
+    cmp eax, LOC_STACK
+    jb .st_scratch
+    mov ecx, 1
+    call rm_reg
+    xor edx, edx
+    mov ecx, 0x6E | X0F | X66
+    call ins
+    mov ecx, 1
+    mov edx, edi
+    call mov_rn
+    mov rcx, rbx
+    call rm_elem
+    mov edx, 1
+    call .st_ins
+    mov ecx, 1
+    call rm_reg
+    xor edx, edx
+    mov ecx, 0x7E | X0F | X66
+    call ins
+    jmp .r
+.st_scratch:
+    mov ecx, SCRATCH
+    mov edx, edi
+    call mov_rn
+    mov r12d, SCRATCH
+.st_ready:
+    mov rcx, rbx
+    call rm_elem
+    mov edx, r12d
+    call .st_ins
+    jmp .r
+.st_ins:
+    mov ecx, 0x89
+    cmp r14d, 4
+    je ins
+    mov ecx, 0x88 | XBR
+    cmp r14d, 1
+    je ins
+    mov ecx, 0x89 | X66
+    jmp ins
+
+.check:
+    mov ecx, 1
+    mov edx, [rbx + N_D]
+    call stub_label
+    mov r13d, eax
+    mov r14d, [rbx + N_C]
+    mov ecx, esi
+    call loc_of
+    mov r12d, eax
+    cmp eax, LOC_NONE
+    jne .ck_var
+    mov eax, esi
+    add rax, [ir]
+    mov eax, [rax + N_LO]
+    dec eax
+    cmp eax, r14d
+    jb .r
+    mov ecx, r13d
+    call c_jmp
+    jmp .r
+.ck_var:
+    test byte [rbx + N_FL], FL_UNS
+    jz .ck_two
+    mov ecx, esi
+    call rm_node
+    mov edx, r14d
+    mov ecx, 7
+    call alu_mi
+    mov eax, C_UGT
+    jmp .ck_jump
+.ck_two:
+    cmp r12d, LOC_STACK
+    jb .ck_lea
+    mov ecx, SCRATCH
+    mov edx, esi
+    call mov_rn
+    mov r12d, SCRATCH
+.ck_lea:
+    test r12d, r12d
+    jnz .ck_lea3
+    xor ecx, ecx
+    call rm_reg
+    mov edx, -1
+    xor ecx, ecx
+    call alu_mi
+    jmp .ck_cmp
+.ck_lea3:
+    mov ecx, r12d
+    mov edx, -1
+    call rm_base
+    xor edx, edx
+    mov ecx, 0x8D
+    call ins
+.ck_cmp:
+    xor ecx, ecx
+    call rm_reg
+    mov edx, r14d
+    mov ecx, 7
+    call alu_mi
+    mov eax, C_UGE
+.ck_jump:
+    mov ecx, r13d
+    call c_jcc
+    jmp .r
+
+.divchk:
+    xor ecx, ecx
+    mov edx, [rbx + N_D]
+    call stub_label
+    mov r13d, eax
+    mov ecx, esi
+    call loc_of
+    cmp eax, LOC_NONE
+    jne .dc_var
+    mov ecx, r13d
+    call c_jmp
+    jmp .r
+.dc_var:
+    mov ecx, esi
+    call rm_node
+    cmp dword [m_kind], 0
+    jne .dc_mem
+    mov edx, [m_reg]
+    mov ecx, 0x85
+    call ins
+    jmp .dc_jump
+.dc_mem:
+    xor edx, edx
+    mov ecx, 7
+    call alu_mi
+.dc_jump:
+    mov ecx, r13d
+    mov eax, C_EQ
+    call c_jcc
+    jmp .r
+
+.ptext:
+    mov edx, [rbx + N_C]
+    add edx, [pool_va]
+    mov ecx, 1
+    call mov_ri
+    mov ecx, 2
+    mov edx, [rbx + N_D]
+    call mov_ri
+    RT p_text
+    jmp .r
+.pint:
+    xor ecx, ecx
+    mov edx, esi
+    call mov_rn
+    mov edx, [rbx + N_C]
+    add edx, [pool_va]
+    mov ecx, 1
+    call mov_ri
+    mov ecx, 2
+    mov edx, [rbx + N_D]
+    call mov_ri
+    RT p_int
+    jmp .r
+.pbool:
+    xor ecx, ecx
+    mov edx, esi
+    call mov_rn
+    RT p_bool
+    jmp .r
+.pstr:
+    mov ecx, esi
+    mov edx, [rbx + N_C]
+    mov r8d, 1
+    call str_addr
+    RT p_str
+    jmp .r
+.instr:
+    mov ecx, esi
+    mov edx, [rbx + N_C]
+    mov r8d, 1
+    call str_addr
+    mov ecx, 2
+    mov edx, [rbx + N_D]
+    call mov_ri
+    RT p_input_str
+    jmp .r
+
+.strset:
+    ; alamat tujuan tetap: langsung, selain itu lewat eax
+    xor r13d, r13d
+    mov ecx, [rbx + N_C]
+    call str_va
+    mov r12d, eax
+    test esi, esi
+    jz .ss_go
+    mov eax, esi
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .ss_var
+    mov eax, [rax + N_LO]
+    dec eax
+    shl eax, 4
+    add r12d, eax
+    jmp .ss_go
+.ss_var:
+    xor ecx, ecx
+    mov edx, esi
+    call mov_rn
+    xor ecx, ecx
+    mov edx, 4
+    mov r8d, 4
+    call sh_ri
+    sub r12d, 16
+    mov r13d, 1
+.ss_go:
+    call .ss_rm
+    mov dword [e_ilen], 4
+    xor edx, edx
+    mov ecx, 0xC7 | XW
+    call ins
+    xor eax, eax
+    cmp word [rbx + N_AUX], 1
+    je .ss_ptr
+    mov eax, [rbx + N_D]
+    add eax, [pool_va]
+.ss_ptr:
+    call o4
+    add r12d, 8
+    call .ss_rm
+    mov edx, [rbx + N_W]
+    cmp word [rbx + N_AUX], 1
+    jne .ss_len
+    xor edx, edx
+.ss_len:
+    call mov_mi
+    jmp .r
+.ss_rm:
+    mov ecx, r12d
+    test r13d, r13d
+    jz rm_abs
+    xor ecx, ecx
+    mov edx, r12d
+    jmp rm_base
+
+.strcpy:
+    ; dua-duanya alamat tetap ga butuh register, tapi biar gampang lewat ecx edx
+    call two_addr
+    mov ecx, 2
+    xor edx, edx
+    call rm_base
+    xor edx, edx
+    mov ecx, 0x10 | X0F
+    call ins
+    mov ecx, 1
+    xor edx, edx
+    call rm_base
+    xor edx, edx
+    mov ecx, 0x11 | X0F
+    call ins
+    jmp .r
+
+.fill:
+    mov ecx, [rbx + N_C]
+    shl rcx, 5
+    add rcx, [g_vars]
+    mov r14d, [rcx + VR_ALEN]
+    movzx r15d, word [rbx + N_AUX]
+    test r15d, r15d
+    jz .f_int
+    shl r14d, 4
+    cmp r15d, 2
+    jb .f_str
+    je .f_lit
+    xor ecx, ecx
+    xor edx, edx
+    call mov_ri
+    jmp .f_call
+.f_str:
+    mov ecx, edi
+    mov edx, [rbx + N_D]
+    xor r8d, r8d
+    call str_addr
+    jmp .f_call16
+.f_lit:
+    ; polanya disusun di tempat pola runtime
+    mov ecx, STATE_VA + 64
+    call rm_abs
+    mov edx, [rbx + N_D]
+    add edx, [pool_va]
+    call mov_mi
+    mov ecx, STATE_VA + 68
+    call rm_abs
+    xor edx, edx
+    call mov_mi
+    mov ecx, STATE_VA + 72
+    call rm_abs
+    mov edx, [rbx + N_W]
+    call mov_mi
+    xor ecx, ecx
+    mov edx, STATE_VA + 64
+    call mov_ri
+.f_call16:
+    call .f_args
+    RT p_fill16
+    jmp .r
+.f_int:
+    mov ecx, [rbx + N_C]
+    call el_size
+    mov r12d, eax
+    mov r13d, 1
+    cmp r12d, 4
+    je .f_val
+    mov r13d, 0x01010101
+    cmp r12d, 1
+    je .f_val
+    mov r13d, 0x00010001
+.f_val:
+    imul r14d, r12d
+    mov eax, esi
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .f_var
+    mov edx, [rax + N_LO]
+    imul edx, r13d
+    xor ecx, ecx
+    call mov_ri
+    jmp .f_call
+.f_var:
+    xor ecx, ecx
+    mov edx, esi
+    call mov_rn
+    cmp r13d, 1
+    je .f_call
+    xor ecx, ecx
+    call rm_reg
+    mov dword [e_ilen], 4
+    xor edx, edx
+    mov ecx, 0x69
+    call ins
+    mov eax, r13d
+    call o4
+.f_call:
+    call .f_args
+    RT p_fill
+    jmp .r
+.f_args:
+    mov ecx, [rbx + N_C]
+    call var_va
+    mov ecx, 1
+    mov edx, eax
+    call mov_ri
+    mov ecx, 2
+    mov edx, r14d
+    jmp mov_ri
+.r:
+    ENDF
+
+; pembuka program: siapin stack sama output. ecx = byte stack
+c_start:
+    ; panjangnya harus selalu sama, soalnya ditulis ulang di akhir
+    mov edx, ecx
+    xor ecx, ecx
+    mov dword [e_keep], 1
+    call mov_ri
+    mov dword [e_keep], 0
+    lea rcx, [p_init]
+    jmp c_call
+; penutup
+c_stop:
+    lea rcx, [p_exit]
+    mov eax, 0xE9
+    jmp c_rel

@@ -1,0 +1,982 @@
+; rapihin IR terakhir, terus bagi-bagi register.
+; tiap node punya 4 titik waktu: +0 baca operand, +1 rusak register, +2 tulis hasil.
+; register = deretan bit waktu kepake. nilai yang paling sering dipake per panjang hidupnya milih duluan.
+
+%define SG_START 0
+%define SG_END   4
+%define SG_PREV  8
+%define SG_ELSE  12     ; cabang else tempat potongan ini mulai (0 = potongan utama)
+%define SG_SIZE  16
+
+%define NBUCKET 1024
+
+; yang diisi emitter tiap cpu lewat cpu_info
+%define CI_EARLY 1      ; hasilnya ditulis sebelum semua operand kebaca
+
+BSS
+wk_base  resq 1         ; antrian kerja (di arena)
+wk_top   resq 1
+ra_bits  resq 1
+ra_words resd 1         ; dword per register
+ra_npos  resd 1
+ra_spill resd 1         ; ada nilai yang ga kebagian register
+ra_tight resd 1         ; 1 = register bantu disisihin
+ra_frame resd 1         ; byte stack yang kepake unit ini
+frame_max resd 1
+seg_top  resd 1
+seg_end  resd 1
+ci_late  resd 1         ; register yang rusak di tengah instruksi
+ci_first resd 1         ; register yang rusak sebelum operand kebaca
+ci_flag  resd 1
+ci_out   resd 1         ; register hasil bawaan instruksinya (-1 = bebas)
+bucket   resd NBUCKET
+CODE
+
+; tandain semua yang kepake mulai dari node efek. N_USE = berapa kali dipake
+FUNC mark_live
+    mov ecx, [ir_top]
+    shr ecx, 2
+    add ecx, 64
+    call ir_bytes
+    mov [wk_base], rax
+    mov [wk_top], rax
+    mov esi, H_FIRST
+.scan:
+    add rsi, [ir]
+    mov esi, [rsi + N_NEXT]
+    cmp esi, H_LAST
+    je .done
+    push rsi
+    add rsi, [ir]
+    movzx eax, byte [rsi + N_OP]
+    cmp eax, O_INPUT
+    je .root
+    cmp eax, O_IF
+    jb .next
+.root:
+    or byte [rsi + N_FL], FL_LIVE
+    call .operands
+.drain:
+    mov rdi, [wk_top]
+    cmp rdi, [wk_base]
+    je .next
+    sub rdi, 4
+    mov [wk_top], rdi
+    mov esi, [rdi]
+    add rsi, [ir]
+    call .operands
+    jmp .drain
+.next:
+    pop rsi
+    jmp .scan
+.done:
+    ENDF
+
+; operand node rsi
+.operands:
+    movzx eax, byte [rsi + N_OP]
+    cmp eax, O_DIV
+    je .o_div
+    cmp eax, O_MOD
+    je .o_div
+    cmp eax, O_CHECK
+    jne .o_go
+    ; index yang pasti >= 1 cukup dibandingin sekali
+    mov eax, [rsi + N_A]
+    add rax, [ir]
+    cmp dword [rax + N_LO], 1
+    jl .o_go
+    or byte [rsi + N_FL], FL_UNS
+    jmp .o_go
+.o_div:
+    mov eax, [rsi + N_A]
+    add rax, [ir]
+    mov ecx, [rsi + N_B]
+    add rcx, [ir]
+    mov edx, [rax + N_LO]
+    test edx, edx
+    js .o_neg
+    cmp dword [rcx + N_LO], 0
+    jl .o_go
+    or byte [rsi + N_FL], FL_UNS
+    jmp .o_go
+.o_neg:
+    cmp edx, INT_MIN
+    jne .o_go
+    cmp dword [rcx + N_LO], -1
+    jg .o_go
+    cmp dword [rcx + N_HI], -1
+    jl .o_go
+    or byte [rsi + N_FL], FL_M1
+.o_go:
+    movzx eax, byte [rsi + N_OP]
+    call op_uses
+    mov ebx, eax
+    test ebx, 1
+    jz .o_b
+    mov eax, [rsi + N_A]
+    call .use
+    mov [rsi + N_A], eax
+.o_b:
+    test ebx, 2
+    jz .o_c
+    mov eax, [rsi + N_B]
+    call .use
+    mov [rsi + N_B], eax
+.o_c:
+    test ebx, 4
+    jz .o_phi
+    mov eax, [rsi + N_C]
+    call .use
+    mov [rsi + N_C], eax
+.o_phi:
+    cmp byte [rsi + N_OP], O_PHI
+    jne .o_r
+    mov esi, [rsi + N_A]
+.o_arg:
+    test esi, esi
+    jz .o_r
+    add rsi, [ir]
+    or byte [rsi + N_FL], FL_LIVE
+    mov eax, [rsi + N_A]
+    call .use
+    mov [rsi + N_A], eax
+    mov esi, [rsi + N_C]
+    jmp .o_arg
+.o_r:
+    ret
+
+; eax = node yang dipake -> eax = node aslinya
+.use:
+    test eax, eax
+    jz .u_r
+    call strip
+    inc dword [rcx + N_USE]
+    test byte [rcx + N_FL], FL_LIVE
+    jnz .u_r
+    or byte [rcx + N_FL], FL_LIVE
+    mov rdi, [wk_top]
+    mov [rdi], eax
+    add qword [wk_top], 4
+.u_r:
+    ret
+
+; eax = op -> eax = bit operand yang isinya node (1 = a, 2 = b, 4 = c)
+op_uses:
+    lea rcx, [use_tab]
+    movzx eax, byte [rcx + rax]
+    ret
+RODATA
+use_tab:
+    db 0, 0, 0                      ; - const loadv
+    db 3, 3, 3, 3, 3, 3             ; add sub mul and or xor
+    db 1, 1, 1, 1                   ; neg shl shr sar
+    db 3, 3, 3, 7                   ; div mod cmp sel
+    db 1, 1, 0, 1, 1, 0, 0          ; load pi phi mulh umulh
+    db 0, 3, 0, 0, 0, 0, 0, 0       ; input streq
+    db 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 ; arg if else endif loop endloop exit block endblk br
+    db 1, 3, 1, 1                   ; storev store check divchk
+    db 0, 1, 1, 1, 1, 3, 1, 3       ; ptext pint pbool pstr strset strcpy instr fill
+    times 64 - ($ - use_tab) db 0
+CODE_AFTER_RODATA
+
+; buang yang ga kepake dari daftar, gabung perbandingan ke pemakainya, kasih nomor posisi
+FUNC ra_clean
+    mov esi, H_FIRST
+.l:
+    mov ebx, esi
+    add rbx, [ir]
+    mov esi, [rbx + N_NEXT]
+    cmp esi, H_LAST
+    je .fuse
+    mov ebx, esi
+    add rbx, [ir]
+    test byte [rbx + N_FL], FL_LIVE
+    jz .drop
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_CONST
+    je .drop
+    cmp eax, O_PI
+    je .drop
+    mov dword [rbx + N_MAP], 0
+    jmp .l
+.drop:
+    mov eax, [rbx + N_PREV]
+    mov ecx, [rbx + N_NEXT]
+    mov edx, eax
+    add rdx, [ir]
+    mov [rdx + N_NEXT], ecx
+    add rcx, [ir]
+    mov [rcx + N_PREV], eax
+    mov esi, eax
+    jmp .l
+.fuse:
+    ; perbandingan yang semua pemakainya if / sel dihitung di tempat
+    mov esi, H_FIRST
+.c1:
+    call .step
+    jz .c2_start
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_IF
+    je .c_use
+    cmp eax, O_SEL
+    jne .c1
+.c_use:
+    mov ecx, [rbx + N_A]
+    add rcx, [ir]
+    movzx eax, byte [rcx + N_OP]
+    cmp eax, O_CMP
+    je .c_count
+    cmp eax, O_AND
+    jne .c1
+.c_count:
+    inc dword [rcx + N_MAP]
+    mov eax, [rcx + N_MAP]
+    cmp eax, [rcx + N_USE]
+    jne .c1
+    or byte [rcx + N_FL], FL_FUSE
+    jmp .c1
+.c2_start:
+    ; (x & y) dibanding 0: jadi satu instruksi test
+    mov esi, H_FIRST
+.c2:
+    call .step
+    jz .number
+    test byte [rbx + N_FL], FL_FUSE
+    jz .c2
+    cmp byte [rbx + N_OP], O_CMP
+    jne .c2
+    cmp word [rbx + N_AUX], C_NE
+    ja .c2
+    mov ecx, [rbx + N_B]
+    add rcx, [ir]
+    cmp byte [rcx + N_OP], O_CONST
+    jne .c2
+    cmp dword [rcx + N_LO], 0
+    jne .c2
+    mov ecx, [rbx + N_A]
+    add rcx, [ir]
+    cmp byte [rcx + N_OP], O_AND
+    jne .c2
+    cmp dword [rcx + N_USE], 1
+    jne .c2
+    or byte [rcx + N_FL], FL_FUSE
+    jmp .c2
+.number:
+    mov esi, H_FIRST
+    mov edi, 1
+.n:
+    call .step
+    jz .done
+    mov [rbx + N_POS], edi
+    mov dword [rbx + N_MAP], 0
+    inc edi
+    cmp byte [rbx + N_OP], O_STREQ
+    jne .n
+    ; panjang teksnya pindah, N_W dipake buat bobot
+    mov eax, [rbx + N_W]
+    mov [rbx + N_HI], eax
+    jmp .n
+.done:
+    mov ebx, H_LAST
+    add rbx, [ir]
+    mov [rbx + N_POS], edi
+    inc edi
+    mov [ra_npos], edi
+    ENDF
+; maju ke node berikutnya: esi = nomor, rbx = alamat. z kalo udah abis
+.step:
+    add rsi, [ir]
+    mov esi, [rsi + N_NEXT]
+    mov ebx, esi
+    add rbx, [ir]
+    cmp esi, H_LAST
+    ret
+
+; node eax dipake di posisi node rsi. panjangin hidupnya
+; (dipanggil urut dari depan, jadi potongannya selalu nambah di belakang)
+FUNC ra_use, 80
+    mov ebx, eax
+    add rbx, [ir]
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_CONST
+    je .r
+    test byte [rbx + N_FL], FL_FUSE
+    jnz .fused
+    mov r12d, [rbx + N_RG]          ; region tempat dia dibikin
+    mov edi, [rsi + N_RG]           ; region pemakainya
+    mov r13d, [rsi + N_POS]
+    shl r13d, 2                     ; titik pemakaian
+    mov ecx, edi
+    call ra_weigh
+    ; loop yang ga berisi definisinya: harus hidup sampai loopnya abis
+    mov edx, edi
+.loops:
+    cmp edx, r12d
+    je .loops_done
+    test edx, edx
+    jz .loops_done
+    add rdx, [ir]
+    mov eax, [rdx + RG_LOOP]
+    mov edx, [rdx + RG_PAR]
+    test eax, eax
+    jz .loops
+    ; marker loop -> marker exitnya
+    add rax, [ir]
+    mov eax, [rax + N_B]
+    add rax, [ir]
+    mov r13d, [rax + N_POS]
+    shl r13d, 2
+    dec r13d
+    mov edi, edx
+    jmp .loops
+.loops_done:
+    ; edi = region pemakaian yang udah dikeluarin dari loop.
+    ; kumpulin cabang else di jalan ke definisi
+    xor r14d, r14d
+    mov ecx, edi
+.elses:
+    cmp ecx, r12d
+    je .elses_done
+    test ecx, ecx
+    jz .elses_done
+    mov eax, ecx
+    add rax, [ir]
+    cmp dword [rax + RG_ELSE], 0
+    je .up
+    cmp r14d, 16
+    jae .up
+    lea rdx, [L(0)]
+    mov [rdx + r14 * 4], ecx
+    inc r14d
+.up:
+    mov ecx, [rax + RG_PAR]
+    jmp .elses
+.elses_done:
+    ; potongan yang mulai di cabang else yang udah lewat digabung balik
+.fold:
+    mov edi, [rbx + N_SEG]
+    add rdi, [ir]
+    mov eax, [rdi + SG_ELSE]
+    test eax, eax
+    jz .open
+    xor ecx, ecx
+    lea rdx, [L(0)]
+.f_find:
+    cmp ecx, r14d
+    jae .f_merge
+    cmp [rdx + rcx * 4], eax
+    je .open
+    inc ecx
+    jmp .f_find
+.f_merge:
+    mov ecx, [rdi + SG_PREV]
+    mov eax, [rdi + SG_END]
+    mov [rbx + N_SEG], ecx
+    add rcx, [ir]
+    mov [rcx + SG_END], eax
+    jmp .fold
+    ; dari else paling luar ke dalam: yang belum pernah dimasukin bikin potongan baru
+.open:
+    test r14d, r14d
+    jz .extend
+    dec r14d
+    lea rdx, [L(0)]
+    mov r15d, [rdx + r14 * 4]
+    mov ecx, r15d
+    add rcx, [ir]
+    mov edx, [rcx + RG_ELSE]
+    add rdx, [ir]
+    mov edx, [rdx + N_POS]
+    lea r12d, [rdx * 4 + 3]         ; mulai lagi sesudah else
+    mov edx, [rcx + RG_IF]
+    add rdx, [ir]
+    mov edx, [rdx + N_POS]
+    lea eax, [rdx * 4 + 2]          ; hidup sampai if-nya
+    mov edi, [rbx + N_SEG]
+    add rdi, [ir]
+    cmp [rdi + SG_END], r12d
+    jae .open
+    cmp [rdi + SG_END], eax
+    jae .o_new
+    mov [rdi + SG_END], eax
+.o_new:
+    mov edx, r12d
+    call ra_seg
+    mov [rax + SG_ELSE], r15d
+    jmp .open
+.extend:
+    mov edi, [rbx + N_SEG]
+    add rdi, [ir]
+    cmp [rdi + SG_END], r13d
+    jae .r
+    mov [rdi + SG_END], r13d
+    jmp .r
+.fused:
+    ; operandnya yang kepake di sini
+    movzx eax, byte [rbx + N_OP]
+    call op_uses
+    mov edi, eax
+    test edi, 1
+    jz .fb
+    mov eax, [rbx + N_A]
+    test eax, eax
+    jz .fb
+    call ra_use
+.fb:
+    test edi, 2
+    jz .r
+    mov eax, [rbx + N_B]
+    test eax, eax
+    jz .r
+    call ra_use
+.r:
+    ENDF
+
+; potongan hidup baru buat node rbx, mulai di titik edx -> rax
+ra_seg:
+    push rsi
+    push rdi
+    mov edi, edx
+    mov esi, [seg_top]
+    cmp esi, [seg_end]
+    jb .have
+    mov ecx, 1024
+    call ir_bytes
+    mov rsi, rax
+    sub rsi, [ir]
+    lea eax, [esi + 1024]
+    mov [seg_end], eax
+.have:
+    lea eax, [esi + SG_SIZE]
+    mov [seg_top], eax
+    mov eax, esi
+    add rax, [ir]
+    mov [rax + SG_START], edi
+    mov [rax + SG_END], edi
+    mov dword [rax + SG_ELSE], 0
+    mov ecx, [rbx + N_SEG]
+    mov [rax + SG_PREV], ecx
+    mov [rbx + N_SEG], esi
+    pop rdi
+    pop rsi
+    ret
+
+; satu pemakaian node rbx di region ecx
+ra_weigh:
+    add rcx, [ir]
+    mov ecx, [rcx + RG_DEP]
+    cmp ecx, 8
+    jbe .ok
+    mov ecx, 8
+.ok:
+    lea ecx, [rcx + rcx * 2]
+    mov eax, 1
+    shl eax, cl
+    add eax, [rbx + N_W]
+    jnc .set
+    mov eax, -1
+.set:
+    mov [rbx + N_W], eax
+    ret
+
+; ecx = angka > 0 -> eax = log2 dengan 3 bit pecahan
+ilog:
+    xor eax, eax
+    mov edx, ecx
+.l:
+    cmp edx, 16
+    jb .r
+    shr edx, 1
+    add eax, 8
+    jmp .l
+.r:
+    cmp edx, 8
+    jae .hi
+    ; di bawah 8: geser naik dulu
+.up:
+    test edx, edx
+    jz .r2
+    cmp edx, 8
+    jae .hi2
+    shl edx, 1
+    sub eax, 8
+    jmp .up
+.hi2:
+.hi:
+    lea eax, [eax + edx + 16]
+.r2:
+    ret
+
+; bagi register buat seluruh unit
+FUNC ra_run, 32
+    call mark_live
+    call ra_clean
+    mov dword [ra_tight], 0
+.again:
+    mov dword [seg_top], 0
+    mov dword [seg_end], 0
+    mov dword [ra_spill], 0
+    mov dword [ra_frame], 0
+    mov ecx, [ra_npos]
+    lea ecx, [ecx * 4 + 31]
+    shr ecx, 5
+    mov [ra_words], ecx
+    imul ecx, ecx, 4 * NREGS
+    call ir_bytes
+    mov [ra_bits], rax
+    ; reset isian register
+    mov esi, H_FIRST
+.reset:
+    add rsi, [ir]
+    mov esi, [rsi + N_NEXT]
+    cmp esi, H_LAST
+    je .walk
+    mov eax, esi
+    add rax, [ir]
+    mov dword [rax + N_LOC], LOC_NONE
+    mov dword [rax + N_SEG], 0
+    mov dword [rax + N_MAP], 0
+    cmp byte [rax + N_OP], O_ARG
+    jae .keep_w
+    mov dword [rax + N_W], 0
+.keep_w:
+    jmp .reset
+
+    ; hidupnya tiap nilai
+.walk:
+    mov esi, H_FIRST
+.w:
+    add rsi, [ir]
+    mov esi, [rsi + N_NEXT]
+    cmp esi, H_LAST
+    je .weights
+    mov [L(0)], esi
+    mov ebx, esi
+    add rbx, [ir]
+    mov rsi, rbx
+    test byte [rbx + N_FL], FL_FUSE
+    jnz .w_next
+    movzx r12d, byte [rbx + N_OP]
+    cmp r12d, O_ARG
+    jne .w_not_arg
+    ; dibaca pas lompatannya
+.w_mark:
+    mov esi, [rsi + N_NEXT]
+    add rsi, [ir]
+    cmp byte [rsi + N_OP], O_ARG
+    je .w_mark
+    mov eax, [rbx + N_A]
+    mov ecx, eax
+    add rcx, [ir]
+    mov edx, [rbx + N_B]
+    mov [rcx + N_MAP], edx
+    call ra_use
+    jmp .w_next
+.w_not_arg:
+    mov eax, r12d
+    call op_uses
+    mov r13d, eax
+    test r13d, 1
+    jz .w_b
+    mov eax, [rbx + N_A]
+    test eax, eax
+    jz .w_b
+    mov ecx, eax
+    add rcx, [ir]
+    cmp dword [rcx + N_MAP], 0
+    jne .w_a
+    mov edx, [L(0)]
+    mov [rcx + N_MAP], edx
+.w_a:
+    call ra_use
+.w_b:
+    test r13d, 2
+    jz .w_c
+    mov eax, [rbx + N_B]
+    test eax, eax
+    jz .w_c
+    call ra_use
+.w_c:
+    test r13d, 4
+    jz .w_def
+    mov eax, [rbx + N_C]
+    test eax, eax
+    jz .w_def
+    call ra_use
+.w_def:
+    mov rsi, rbx
+    call cpu_info
+    ; register yang rusak
+    mov eax, [ci_first]
+    mov ecx, [rbx + N_POS]
+    shl ecx, 2
+    call ra_clobber
+    mov eax, [ci_first]
+    or eax, [ci_late]
+    mov ecx, [rbx + N_POS]
+    lea ecx, [rcx * 4 + 1]
+    call ra_clobber
+    cmp r12d, O_ARG
+    jae .w_next
+    ; nilai baru
+    mov ecx, [rbx + N_POS]
+    cmp r12d, O_PHI
+    jne .w_pos
+    mov ecx, [rbx + N_B]
+    add rcx, [ir]
+    mov ecx, [rcx + N_POS]
+.w_pos:
+    lea edx, [rcx * 4 + 2]
+    test dword [ci_flag], CI_EARLY
+    jz .w_seg
+    sub edx, 2
+.w_seg:
+    call ra_seg
+    mov ecx, [rbx + N_RG]
+    call ra_weigh
+    ; hasil yang keluar di register tertentu
+    mov eax, [ci_out]
+    cmp eax, -1
+    je .w_next
+    cmp dword [rbx + N_MAP], 0
+    jne .w_next
+    inc eax
+    mov [rbx + N_MAP], eax
+.w_next:
+    mov esi, [L(0)]
+    jmp .w
+
+    ; urutin: pemakaian per panjang hidup, paling padat duluan
+.weights:
+    lea rax, [bucket]
+    mov ecx, NBUCKET
+.bz:
+    mov dword [rax], 0
+    add rax, 4
+    dec ecx
+    jnz .bz
+    mov esi, H_LAST
+.b:
+    add rsi, [ir]
+    mov esi, [rsi + N_PREV]
+    cmp esi, H_FIRST
+    je .assign
+    mov ebx, esi
+    add rbx, [ir]
+    test byte [rbx + N_FL], FL_FUSE
+    jnz .b
+    cmp byte [rbx + N_OP], O_ARG
+    jae .b
+    xor r8d, r8d
+    mov edi, [rbx + N_SEG]
+.len:
+    test edi, edi
+    jz .len_done
+    add rdi, [ir]
+    add r8d, [rdi + SG_END]
+    sub r8d, [rdi + SG_START]
+    inc r8d
+    mov edi, [rdi + SG_PREV]
+    jmp .len
+.len_done:
+    mov ecx, r8d
+    call ilog
+    mov edi, eax
+    mov ecx, [rbx + N_W]
+    call ilog
+    sub eax, edi
+    add eax, NBUCKET / 2
+    lea rcx, [bucket]
+    mov edx, [rcx + rax * 4]
+    mov [rbx + N_LOC], edx
+    mov [rcx + rax * 4], esi
+    jmp .b
+
+.assign:
+    mov r12d, NBUCKET
+.bk:
+    dec r12d
+    js .finish
+    lea rcx, [bucket]
+    mov esi, [rcx + r12 * 4]
+.bk_l:
+    test esi, esi
+    jz .bk
+    mov ebx, esi
+    add rbx, [ir]
+    mov esi, [rbx + N_LOC]
+    mov dword [rbx + N_LOC], LOC_NONE
+    call ra_pick
+    jmp .bk_l
+.finish:
+    cmp dword [ra_spill], 0
+    je .ok
+    cmp dword [ra_tight], 0
+    jne .ok
+    mov dword [ra_tight], 1
+    jmp .again
+.ok:
+    mov eax, [ra_frame]
+    cmp eax, [frame_max]
+    jbe .ret
+    mov [frame_max], eax
+.ret:
+    ENDF
+
+; register di topeng eax ga bisa dipake di titik ecx
+ra_clobber:
+    test eax, eax
+    jz .r
+    push rbx
+    push rsi
+    mov esi, eax
+    mov r8d, ecx
+    shr r8d, 5
+    and ecx, 31
+    mov ebx, 1
+    shl ebx, cl
+    mov rdx, [ra_bits]
+    lea rdx, [rdx + r8 * 4]
+    mov r8d, [ra_words]
+.l:
+    test esi, 1
+    jz .n
+    or [rdx], ebx
+.n:
+    lea rdx, [rdx + r8 * 4]
+    shr esi, 1
+    test esi, esi
+    jnz .l
+    pop rsi
+    pop rbx
+.r:
+    ret
+
+; topeng dword pertama / terakhir potongan rdi: r8d = dword awal, r9d = dword akhir, eax / edx = topengnya
+%macro SEG_MASKS 0
+    mov ecx, [rdi + SG_START]
+    mov r8d, ecx
+    shr r8d, 5
+    and ecx, 31
+    mov eax, -1
+    shl eax, cl
+    mov ecx, [rdi + SG_END]
+    mov r9d, ecx
+    shr r9d, 5
+    and ecx, 31
+    xor ecx, 31
+    mov edx, -1
+    shr edx, cl
+%endmacro
+
+; ecx = register: muat buat node rbx? eax = 1 kalo muat
+FUNC ra_fits
+    mov eax, [ra_words]
+    imul eax, ecx
+    shl rax, 2
+    add rax, [ra_bits]
+    mov rsi, rax
+    mov edi, [rbx + N_SEG]
+.seg:
+    test edi, edi
+    jz .yes
+    add rdi, [ir]
+    SEG_MASKS
+    cmp r8d, r9d
+    jne .multi
+    and eax, edx
+    test [rsi + r8 * 4], eax
+    jnz .no
+    jmp .next
+.multi:
+    test [rsi + r8 * 4], eax
+    jnz .no
+    test [rsi + r9 * 4], edx
+    jnz .no
+    lea rcx, [rsi + r9 * 4]
+    lea rdx, [rsi + r8 * 4 + 4]
+.mid:
+    cmp rdx, rcx
+    jae .next
+    cmp dword [rdx], 0
+    jne .no
+    add rdx, 4
+    jmp .mid
+.next:
+    mov edi, [rdi + SG_PREV]
+    jmp .seg
+.yes:
+    mov eax, 1
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+
+; ecx = register: pake buat node rbx
+FUNC ra_take
+    mov [rbx + N_LOC], ecx
+    mov eax, [ra_words]
+    imul eax, ecx
+    shl rax, 2
+    add rax, [ra_bits]
+    mov rsi, rax
+    mov edi, [rbx + N_SEG]
+.seg:
+    test edi, edi
+    jz .r
+    add rdi, [ir]
+    SEG_MASKS
+    cmp r8d, r9d
+    jne .multi
+    and eax, edx
+    or [rsi + r8 * 4], eax
+    jmp .next
+.multi:
+    or [rsi + r8 * 4], eax
+    or [rsi + r9 * 4], edx
+    lea rcx, [rsi + r9 * 4]
+    lea rdx, [rsi + r8 * 4 + 4]
+.mid:
+    cmp rdx, rcx
+    jae .next
+    mov dword [rdx], -1
+    add rdx, 4
+    jmp .mid
+.next:
+    mov edi, [rdi + SG_PREV]
+    jmp .seg
+.r:
+    ENDF
+
+; pilih register buat node rbx
+FUNC ra_pick
+    ; ikut tujuan salinannya
+    mov eax, [rbx + N_MAP]
+    test eax, eax
+    jz .phi
+    cmp eax, 32
+    ja .partner
+    lea ecx, [rax - 1]
+    call .try
+    test eax, eax
+    jnz .r
+    jmp .phi
+.partner:
+    add rax, [ir]
+    mov ecx, [rax + N_LOC]
+    call .try
+    test eax, eax
+    jnz .r
+.phi:
+    cmp byte [rbx + N_OP], O_PHI
+    jne .operand
+    mov esi, [rbx + N_A]
+.p_l:
+    test esi, esi
+    jz .any
+    add rsi, [ir]
+    mov eax, [rsi + N_A]
+    add rax, [ir]
+    mov ecx, [rax + N_LOC]
+    call .try
+    test eax, eax
+    jnz .r
+    mov esi, [rsi + N_C]
+    jmp .p_l
+.operand:
+    movzx eax, byte [rbx + N_OP]
+    call op_uses
+    test eax, 1
+    jz .any
+    mov eax, [rbx + N_A]
+    add rax, [ir]
+    mov ecx, [rax + N_LOC]
+    call .try
+    test eax, eax
+    jnz .r
+    cmp byte [rbx + N_OP], O_XOR
+    ja .any
+    mov eax, [rbx + N_B]
+    add rax, [ir]
+    mov ecx, [rax + N_LOC]
+    call .try
+    test eax, eax
+    jnz .r
+.any:
+    lea rsi, [reg_order]
+    test byte [rbx + N_FL], FL_VEC
+    jz .list
+    lea rsi, [vec_order]
+.list:
+    movzx ecx, byte [rsi]
+    cmp ecx, 0xFF
+    je .spill
+    inc rsi
+    call .try
+    test eax, eax
+    jnz .r
+    jmp .list
+.spill:
+    cmp byte [rbx + N_OP], O_LOADV
+    jne .stack
+    test byte [rbx + N_FL], FL_NEAR
+    jnz .stack
+    mov dword [rbx + N_LOC], LOC_HOME
+    jmp .spilled
+.stack:
+    mov dword [rbx + N_LOC], LOC_STACK
+    mov ecx, 4
+    test byte [rbx + N_FL], FL_VEC
+    jz .size
+    mov ecx, 16
+    mov eax, [ra_frame]
+    add eax, 15
+    and eax, -16
+    mov [ra_frame], eax
+.size:
+    mov eax, [ra_frame]
+    mov [rbx + N_W], eax
+    add [ra_frame], ecx
+.spilled:
+    mov dword [ra_spill], 1
+.r:
+    ENDF
+; coba register ecx. eax = 1 kalo dapet
+.try:
+    cmp ecx, NREGS
+    jae .t_r
+    cmp dword [ra_tight], 0
+    je .t_class
+    cmp ecx, SCRATCH
+    je .t_r
+.t_class:
+    ; kelas register harus sama
+    xor eax, eax
+    cmp ecx, VEC0
+    jb .t_c
+    inc eax
+.t_c:
+    test byte [rbx + N_FL], FL_VEC
+    jz .t_int
+    xor eax, 1
+.t_int:
+    test eax, eax
+    jnz .t_r
+    push rcx
+    call reg_ok
+    pop rcx
+    test eax, eax
+    jz .t_r
+    push rcx
+    call ra_fits
+    pop rcx
+    test eax, eax
+    jz .t_r
+    call ra_take
+    mov eax, 1
+    ret
+.t_r:
+    xor eax, eax
+    ret

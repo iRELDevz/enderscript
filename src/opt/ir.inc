@@ -1,0 +1,186 @@
+; bentuk antara (IR) yang dipake semua cpu: ssa terstruktur, satu node 64 byte.
+; nomor node = jarak byte dari awal arena, 0 = ga ada.
+
+%define N_OP    0
+%define N_FL    1
+%define N_AUX   2
+%define N_A     4
+%define N_B     8
+%define N_C     12
+%define N_D     16
+%define N_LO    20
+%define N_HI    24
+%define N_RG    28
+%define N_NEXT  32
+%define N_PREV  36
+%define N_MAP   40
+%define N_USE   44
+%define N_POS   48
+%define N_SEG   52
+%define N_LOC   56
+%define N_W     60
+%define N_SIZE  64
+
+; region: node juga, tapi ga masuk daftar. nentuin apa yang kelihatan dari mana
+%define RG_OPEN N_FL
+%define RG_PAR  N_A
+%define RG_LOOP N_B     ; marker loopnya kalo region ini badan loop
+%define RG_LVL  N_C
+%define RG_DEP  N_D     ; berapa loop di luarnya (termasuk diri sendiri)
+%define RG_ELSE N_LO    ; marker else kalo region ini cabang else
+%define RG_IF   N_HI    ; marker if-nya
+
+; nilai
+%define O_CONST   1
+%define O_LOADV   2     ; c = variabel
+%define O_ADD     3
+%define O_SUB     4
+%define O_MUL     5
+%define O_AND     6
+%define O_OR      7
+%define O_XOR     8
+%define O_NEG     9
+%define O_SHL     10    ; c = geseran
+%define O_SHR     11
+%define O_SAR     12
+%define O_DIV     13
+%define O_MOD     14
+%define O_CMP     15    ; aux = kondisi, hasil 0/1
+%define O_SEL     16    ; a = kondisi, b = kalo benar, c = kalo salah
+%define O_LOAD    17    ; a = index, b = versi isi array, c = variabel, d = tambahan index
+%define O_PI      18    ; a dengan jangkauan [c, d], ga ada kodenya
+%define O_PHI     19    ; a = arg pertama, b = marker pemiliknya
+%define O_MULH    20    ; 32 bit atas a * c (bertanda), c = angka
+%define O_UMULH   21    ; sama, tanpa tanda
+%define O_PUREEND 21
+%define O_INPUT   24    ; d = baris
+%define O_STREQ   25    ; a,c = kiri, b,d = kanan (aux 1: kanan teks konstan d,w ; aux 2: kanan null)
+; efek
+%define O_ARG     32    ; a = nilai, b = phi, c = arg berikutnya dari phi yang sama
+%define O_IF      33    ; a = kondisi, b = else
+%define O_ELSE    34    ; b = endif
+%define O_ENDIF   35
+%define O_LOOP    36    ; a = nilai counter terakhir, b = exit, c = phi counter, d = langkah
+%define O_ENDLOOP 37    ; b = loop
+%define O_EXIT    38    ; b = loop
+%define O_BLOCK   39    ; b = endblk
+%define O_ENDBLK  40    ; b = block
+%define O_BR      41    ; b = loop / block yang dikeluarin
+%define O_STOREV  42    ; a = nilai, c = variabel
+%define O_STORE   43    ; a = index, b = nilai, c = variabel, d = tambahan index
+%define O_CHECK   44    ; a = index, c = jumlah elemen, d = baris
+%define O_DIVCHK  45    ; a = pembagi, d = baris
+%define O_PTEXT   46    ; c = posisi pool, d = panjang
+%define O_PINT    47    ; a = nilai, c,d = teks sambungan (d = 0 kalo ga ada)
+%define O_PBOOL   48
+%define O_PSTR    49    ; a = index, c = alamat dasar
+%define O_STRSET  50    ; a,c = tujuan, d = posisi pool, w = panjang, aux 1 = null
+%define O_STRCPY  51    ; a,c = tujuan, b,d = asal
+%define O_INSTR   52    ; a,c = tujuan, d = baris
+%define O_FILL    53    ; c = variabel, a = nilai (int/bool), aux 1 = teks: b,d = asal
+%define O_END     63
+
+; kondisi. xor 1 = kebalikannya
+%define C_EQ  0
+%define C_NE  1
+%define C_LT  2
+%define C_GE  3
+%define C_LE  4
+%define C_GT  5
+%define C_ULT 6
+%define C_UGE 7
+%define C_ULE 8
+%define C_UGT 9
+
+%define INT_MIN 0x80000000
+%define INT_MAX 0x7FFFFFFF
+
+; register bantu emitter, awal register simd, banyaknya semua register
+%ifdef CPU_ARM64
+%define SCRATCH 16
+%define VEC0 32
+%else
+%define SCRATCH 0
+%define VEC0 16
+%endif
+%define NREGS (VEC0 * 2)
+
+%define D_eax eax
+%define D_ecx ecx
+%define D_edx edx
+%define D_ebx ebx
+%define D_esi esi
+%define D_edi edi
+%define D_rax eax
+%define D_rcx ecx
+%define D_rdx edx
+%define D_rbx ebx
+%define D_rsi esi
+%define D_rdi edi
+%define D_r8  r8d
+%define D_r9  r9d
+%define D_r10 r10d
+%define D_r11 r11d
+%define D_r12 r12d
+%define D_r13 r13d
+%define D_r14 r14d
+%define D_r15 r15d
+
+; register 64-bit %1 = alamat node nomor %2 (di arena baru / arena lama)
+%macro ND 2
+    %ifnidn D_%1, %2
+    mov D_%1, %2
+    %endif
+    add %1, [ir]
+%endmacro
+%macro OD 2
+    %ifnidn D_%1, %2
+    mov D_%1, %2
+    %endif
+    add %1, [irx]
+%endmacro
+
+; bikin nilai: MK op, a, b, c [, aux]. hasilnya eax
+%macro MK 4-5 0
+    %ifnidn %4, r9d
+    mov r9d, %4
+    %endif
+    %ifnidn %3, r8d
+    mov r8d, %3
+    %endif
+    %ifnidn %2, edx
+    mov edx, %2
+    %endif
+    mov ecx, %1 | (%5 << 8)
+    call mk
+%endmacro
+
+; bendera node (N_FL) sesudah dirapihin
+%define FL_LIVE 1
+%define FL_FUSE 2       ; nilainya dihitung di tempat pemakainya, ga punya register
+%define FL_UNS  4       ; bagi: dua-duanya pasti >= 0
+%define FL_M1   8       ; bagi: bisa ketemu -2147483648 / -1
+%define FL_VEC  16      ; 4 x 32 bit di register simd
+%define FL_NEAR 32      ; loadv: ga boleh dibaca langsung dari rumahnya
+
+; kosongin 8 byte di alamat %1 (di x86 mov qword cuma nulis 4)
+%macro ZERO8 1
+%ifdef CPU_X86
+    mov dword [%1], 0
+    mov dword [%1 + 4], 0
+%else
+    mov qword [%1], 0
+%endif
+%endmacro
+
+; %1 = isi byte bawah %2 (bertanda)
+%macro movsx_b 2
+    mov %1, %2
+    shl %1, 24
+    sar %1, 24
+%endmacro
+
+; tempat nilai (N_LOC): di bawah VEC0 register biasa, sisanya register simd
+%define LOC_NONE  0xFF
+%define LOC_STACK 0x100  ; di stack, N_W = jaraknya
+%define LOC_HOME  0x200  ; masih di variabelnya sendiri (O_LOADV)

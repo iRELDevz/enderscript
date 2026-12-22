@@ -55,7 +55,7 @@
 %define XWR_2 r8
 %define XWR_3 r9
 %macro WIN 1-*
-    %define %%f iat_%1
+    %define %%f %[IATP]%1
     %assign %%i 0
     %rep %0 - 1
         %rotate 1
