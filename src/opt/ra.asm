@@ -88,8 +88,17 @@ FUNC mark_live
     mov eax, [rsi + N_A]
     add rax, [ir]
     cmp dword [rax + N_LO], 1
-    jl .o_go
+    jl .o_zero
     or byte [rsi + N_FL], FL_UNS
+    jmp .o_go
+.o_zero:
+    ; yang bisa salah cuma nol
+    cmp dword [rax + N_LO], 0
+    jne .o_go
+    mov ecx, [rsi + N_C]
+    cmp [rax + N_HI], ecx
+    jg .o_go
+    or byte [rsi + N_FL], FL_M1
     jmp .o_go
 .o_div:
     mov eax, [rsi + N_A]

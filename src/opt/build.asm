@@ -680,6 +680,11 @@ FUNC b_expr, 16
     mov ecx, [rbx + V_DATA]
     mov edx, [rbx + V_DATA + 4]
     call b_index
+    cmp dword [sweep], 0
+    je .e_go
+    mov ecx, [rbx + V_DATA]
+    call av_read
+.e_go:
     MK O_LOAD, eax, 0, [rbx + V_DATA]
     jmp .r
 .op:
@@ -1298,11 +1303,18 @@ FUNC b_ifstmt, 32
 FUNC b_range, 32
     mov ebx, ecx
     mov r15d, edx
+    mov eax, [b_top]
+    mov [L(0)], eax                 ; 1 = statement paling luar
+    mov dword [b_top], 0
 .next:
     cmp ebx, r15d
     jae .ret
     cmp dword [dead], 0
     jne .ret
+    cmp dword [L(0)], 0
+    je .inner
+    mov [b_stmt], ebx
+.inner:
     STMT r12, ebx
     mov eax, [r12 + S_TOK]
     shl rax, 4
@@ -1382,10 +1394,23 @@ FUNC b_range, 32
     call b_expr
     mov r8d, eax
     mov [bl_stmt], ebx
+    ND rax, eax
+    mov ecx, -1
+    cmp byte [rax + N_OP], O_CONST
+    jne .count
+    mov ecx, [rax + N_LO]
+.count:
+    mov [L(4)], ecx
     lea ecx, [ebx + 1]
     mov ebx, [r12 + S_PIECES]
     mov edx, ebx
     call b_loop
+    mov eax, [L(0)]
+    and eax, [sweep]
+    jz .next
+    mov ecx, [b_stmt]
+    mov edx, [L(4)]
+    call arr_full
     jmp .next
 
 .group:
