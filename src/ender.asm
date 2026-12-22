@@ -64,6 +64,9 @@ CODE
 %include "opt/loop.asm"
 %include "opt/array.asm"
 %include "opt/ra.asm"
+%ifdef CPU_X64
+%include "opt/recip.asm"
+%endif
 %include "emit/common.asm"
 %ifdef CPU_ARM64
 %include "emit/arm64.asm"

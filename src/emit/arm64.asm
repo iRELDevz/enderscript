@@ -8,6 +8,7 @@ vec_order:
     db 32, 33, 34, 35, 36, 37, 38, 39, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 0xFF
 ; kondisi kita -> kondisi arm
 cc_tab db 0, 1, 11, 10, 13, 12, 3, 2, 9, 8
+       db 4, 5                          ; C_NEG, C_NEG ^ 1: tandanya doang
 CODE_AFTER_RODATA
 
 %define V31 31               ; register simd bantu
@@ -734,6 +735,37 @@ FUNC c_cond
     mov ecx, r13d
     call is_const
     jne .cmp_var
+    ; dibanding nol, dan yang barusan ditulis itu tambah / kurangnya: dia aja yang ngeset flag
+    test eax, eax
+    jnz .cmp_num
+    cmp r12d, C_GE
+    ja .cmp_num
+    mov rcx, [o_ptr]
+    mov rdx, rcx
+    sub rdx, [o_base]
+    cmp edx, [fl_lab]
+    je .cmp_num
+    mov edx, [rcx - 4]
+    mov r8d, edx
+    and r8d, 31
+    cmp r8d, edi
+    jne .cmp_num
+    mov r8d, edx
+    and r8d, 0xBF200000
+    cmp r8d, 0x0B000000             ; add / sub register
+    je .cmp_set
+    mov r8d, edx
+    and r8d, 0xBF800000
+    cmp r8d, 0x11000000             ; add / sub angka
+    jne .cmp_num
+.cmp_set:
+    or edx, 0x20000000
+    mov [rcx - 4], edx
+    cmp r12d, C_NE
+    jbe .done
+    xor r12d, C_LT ^ C_NEG
+    jmp .done
+.cmp_num:
     mov edx, eax
     mov ecx, edi
     call cmp_ri
