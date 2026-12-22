@@ -308,6 +308,42 @@ if (Test-Selected 'file_name') {
     }
 }
 
+# teks di luar ascii di konsol windows yang codepage-nya bukan utf-8. output yang di-redirect ga lewat jalur ini,
+# jadi programnya dijalanin di konsol baru (ga keliatan) terus isi layarnya dibaca balik
+if ($env:OS -eq 'Windows_NT' -and (Test-Selected 'console_text')) {
+    $dir = Join-Path $PSScriptRoot 'out'
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+    $text = 'caf' + [char]0xE9 + ' ' + (-join [char[]](0x43F, 0x440, 0x438, 0x432, 0x435, 0x442)) + ' ' + [char]0x3A9
+    [IO.File]::WriteAllText((Join-Path $dir 'console_text.es'), "print>>""$text""`n")
+    $screen = Join-Path $dir 'console_text.txt'
+    if (Test-Path -LiteralPath $screen) { Remove-Item -LiteralPath $screen }
+    $inner = {
+        param($Compiler, $Screen)
+        chcp.com 437 > $null
+        Clear-Host
+        & $Compiler 'console_text.es'
+        $ui = $Host.UI.RawUI
+        $area = New-Object System.Management.Automation.Host.Rectangle 0, 0, 39, 2
+        $rows = $ui.GetBufferContents($area)
+        $lines = foreach ($y in 0..2) { (-join (0..39 | ForEach-Object { $rows[$y, $_].Character })).Trim() }
+        [IO.File]::WriteAllText($Screen, ($lines -join "`n").Trim())
+    }
+    $command = "& {$inner} '" + $compiler.Replace("'", "''") + "' '" + $screen.Replace("'", "''") + "'"
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = (Get-Process -Id $PID).Path
+    $psi.Arguments = '-NoProfile -NonInteractive -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    $psi.WorkingDirectory = $dir
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    if (-not $proc.WaitForExit(60000)) { $proc.Kill() }
+    $actual = Read-Expect $screen
+    Write-Result 'run\console_text' ($actual -ceq $text) @(
+        ('expected on screen: ' + $text),
+        ('actual: ' + $actual)
+    )
+}
+
 Write-Output ($script:passed.ToString() + ' passed, ' + $script:failed.ToString() + ' failed')
 if ($script:failed -gt 0) { exit 1 }
 exit 0
