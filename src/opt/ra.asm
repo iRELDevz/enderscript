@@ -184,18 +184,28 @@ use_tab:
 CODE_AFTER_RODATA
 
 ; x / k sama x % k dengan k yang sama: baginya sekali aja, sisanya x - hasil * k.
-; (x / j) % k juga nyambung sama x / (j * k).
+; (x / j) % k juga nyambung sama x / (j * k). pembaginya boleh variabel, asal nodenya sama
 ; daftarnya dibaca urut, jadi yang ketemu duluan pasti udah kehitung kalo regionnya masih seinduk
 SD_MAX equ 64
 BSS
 sd_tab resd SD_MAX * 4          ; node bagi / sisa bagi, node hasil baginya (0 = belum ada), x sama k-nya
 CODE
-; x / k atau x % k di rcx (k konstan) -> eax = x aslinya, edx = k. (y / j) % k dianggap y sama j * k
+; x / k atau x % k di rcx -> eax = x aslinya, edx = k. (y / j) % k dianggap y sama j * k.
+; k-nya bukan konstanta: edx = nodenya, x-nya ditandain + 1
 sd_key:
     push rbx
     push rsi
     mov rbx, rcx
-    ND rcx, [rbx + N_B]
+    mov eax, [rbx + N_B]
+    call strip
+    cmp byte [rcx + N_OP], O_CONST
+    je .const
+    mov esi, eax
+    mov eax, [rbx + N_A]
+    call strip
+    inc eax
+    jmp .r
+.const:
     mov esi, [rcx + N_LO]
     mov eax, [rbx + N_A]
     call strip
@@ -220,6 +230,30 @@ sd_key:
     pop rbx
     ret
 
+; x % k (node rbx) paling banyak cuma ngurangin k sekali? z kalo iya. k-nya di ecx
+mod_once:
+    ND rax, [rbx + N_B]
+    cmp byte [rax + N_OP], O_CONST
+    jne .r
+    mov ecx, [rax + N_LO]
+    cmp ecx, 0
+    jle .no
+    ND rax, [rbx + N_A]
+    cmp dword [rax + N_LO], 0
+    jl .r
+    mov eax, [rax + N_HI]
+    sub eax, ecx
+    cmp eax, ecx
+    jge .no
+    cmp eax, eax
+.r:
+    ret
+.no:
+    test ecx, ecx
+    jnz .r
+    inc ecx
+    ret
+
 FUNC share_div, 8
     mov esi, H_FIRST
     xor edi, edi                    ; banyaknya yang udah lewat
@@ -238,10 +272,11 @@ FUNC share_div, 8
 .div:
     test byte [rbx + N_FL], FL_VEC
     jnz .l
-    mov eax, [rbx + N_B]
-    add rax, [ir]
-    cmp byte [rax + N_OP], O_CONST
-    jne .l
+    cmp eax, O_MOD
+    jne .shared
+    call mod_once
+    jz .once
+.shared:
     mov rcx, rbx
     call sd_key
     mov r12d, edx
@@ -277,6 +312,24 @@ FUNC share_div, 8
     add r14, 16
     dec r15d
     jmp .find
+.once:
+    ; x < k ? x : x - k
+    mov [ins_at], esi
+    neg ecx
+    call mk_const
+    mov ecx, O_ADD
+    call .copy
+    mov r12d, edx
+    mov ecx, O_CMP
+    mov eax, [rbx + N_B]
+    call .copy
+    mov word [rax + N_AUX], C_LT
+    mov byte [rbx + N_OP], O_SEL
+    mov eax, [rbx + N_A]
+    mov [rbx + N_B], eax
+    mov [rbx + N_A], edx
+    mov [rbx + N_C], r12d
+    jmp .l
 .add:
     mov eax, edi
     and eax, SD_MAX - 1
@@ -324,6 +377,22 @@ FUNC share_div, 8
 .r:
     ENDF
 
+; node op ecx sebelum node rbx, isinya x-nya rbx sama eax -> rax / edx
+.copy:
+    push rax
+    push rax
+    call nd_raw
+    pop rcx
+    pop rcx
+    mov [rax + N_B], ecx
+    mov ecx, [rbx + N_A]
+    mov [rax + N_A], ecx
+    mov ecx, [rbx + N_RG]
+    mov [rax + N_RG], ecx
+    mov dword [rax + N_LO], INT_MIN
+    mov dword [rax + N_HI], INT_MAX
+    jmp nd_link
+
 ; bikin node bagi sebelum node sisa bagi rcx -> eax
 .new_div:
     push rbx
@@ -348,6 +417,8 @@ FUNC share_div, 8
     mov rcx, rbx
     call sd_key
     ND rcx, [rbx + N_B]
+    cmp byte [rcx + N_OP], O_CONST
+    jne .direct
     cmp edx, [rcx + N_LO]
     je .direct
     mov eax, [rbx + N_A]
@@ -365,7 +436,7 @@ FUNC share_div, 8
     pop rbx
     ret
 
-; node sisa bagi rcx (nomor r9d) jadi x + hasil * -k. r8d = node hasil baginya
+; node sisa bagi rcx (nomor r9d) jadi x + hasil * -k, atau x - hasil * k. r8d = node hasil baginya
 .to_sub:
     push rbx
     push rsi
@@ -373,10 +444,15 @@ FUNC share_div, 8
     mov esi, r8d
     mov [ins_at], r9d
     mov eax, [rbx + N_B]
-    add rax, [ir]
-    mov ecx, [rax + N_LO]
+    mov byte [rbx + N_OP], O_SUB
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_CONST
+    jne .times
+    mov byte [rbx + N_OP], O_ADD
+    mov ecx, [rcx + N_LO]
     neg ecx
     call mk_const
+.times:
     push rax
     push rax
     mov ecx, O_MUL
@@ -391,7 +467,6 @@ FUNC share_div, 8
     mov dword [rax + N_HI], INT_MAX
     mov esi, edx
     call nd_link
-    mov byte [rbx + N_OP], O_ADD
     mov [rbx + N_B], esi
     pop rsi
     pop rbx

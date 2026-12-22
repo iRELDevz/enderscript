@@ -1,5 +1,6 @@
 ; isi array: seluruh program dibangun dulu tanpa ditulis, buat nyari nilai apa aja yang pernah
-; disimpan ke tiap array. tebakan awalnya cuma 0, dilebarin sampai semua simpanan muat.
+; disimpan ke tiap array. tebakan awalnya cuma 0, dilebarin sampai semua simpanan muat. ngelebarinnya
+; loncat-loncat biar cepet, jadi terakhir dihitung sekali lagi: yang bener-bener disimpan doang yang dicatat.
 ; array yang isinya kecil disimpan 1 atau 2 byte per elemen, jadi lebih muat di cache.
 
 %define NARROW_MIN 256  ; array sekecil ini ga usah dipersempit
@@ -8,6 +9,8 @@ BSS
 sweep    resd 1         ; 1 = lagi ngitung doang, ga ada kode yang ditulis
 av_chg   resd 1
 av_pass  resd 1
+av_exact resd 1         ; 1 = lagi ngitung yang terakhir
+av_note  resq 1         ; dicatatnya di sini
 CODE
 
 FUNC arr_scan
@@ -31,6 +34,9 @@ FUNC arr_scan
     test edi, edi
     jz .r
     mov dword [sweep], 1
+    mov dword [av_exact], 0
+    mov rax, [av_range]
+    mov [av_note], rax
     xor ebx, ebx
 .pass:
     mov dword [av_chg], 0
@@ -38,9 +44,9 @@ FUNC arr_scan
     call run_units
     call .zero
     cmp dword [av_chg], 0
-    je .stable
+    je .exact
     inc ebx
-    cmp ebx, 16
+    cmp ebx, 24
     jb .pass
     ; ga kelar-kelar: dianggap bisa apa aja
     xor esi, esi
@@ -57,6 +63,37 @@ FUNC arr_scan
 .f_n:
     inc esi
     jmp .f
+.exact:
+    cmp ebx, 2
+    jb .stable
+    ; isinya pasti di dalam yang barusan, jadi yang disimpan juga pasti di dalam hitungan ini
+    mov dword [av_exact], 1
+    mov ecx, dword [g_nvars]
+    shl ecx, 3
+    call mem_alloc
+    mov [av_note], rax
+    call run_units
+    call .zero
+    mov rcx, [av_range]
+    mov rdx, [av_note]
+    xor esi, esi
+.e:
+    cmp esi, dword [g_nvars]
+    jae .stable
+    push rcx
+    push rdx
+    mov ecx, esi
+    call .int_arr
+    pop rdx
+    pop rcx
+    jne .e_n
+    mov eax, [rdx + rsi * 8]
+    mov [rcx + rsi * 8], eax
+    mov eax, [rdx + rsi * 8 + 4]
+    mov [rcx + rsi * 8 + 4], eax
+.e_n:
+    inc esi
+    jmp .e
 .stable:
     mov dword [sweep], 0
     ; ukuran elemennya
@@ -147,9 +184,11 @@ FUNC arr_note
     cmp word [rdx + VR_TYPE], TY_INT
     jne .l
     ND rdi, edi
-    mov rdx, [av_range]
+    mov rdx, [av_note]
     lea rdx, [rdx + rcx * 8]
     mov eax, [rdi + N_LO]
+    cmp dword [av_exact], 0
+    jne .exact
     cmp eax, [rdx]
     jge .hi
     mov dword [av_chg], 1
@@ -158,6 +197,9 @@ FUNC arr_note
     cmp eax, ecx
     jge .lo_set
     mov ecx, -32768
+    cmp eax, ecx
+    jge .lo_set
+    mov ecx, -0x3FFFFFFF
     cmp eax, ecx
     jge .lo_set
     mov ecx, INT_MIN
@@ -190,11 +232,27 @@ FUNC arr_note
     mov ecx, 32767
     cmp eax, ecx
     jle .hi_up
+    mov ecx, 0xFFFFF
+    cmp eax, ecx
+    jle .hi_up
+    mov ecx, 0x3FFFFFFF             ; dua yang segini dijumlahin masih muat
+    cmp eax, ecx
+    jle .hi_up
     mov ecx, INT_MAX
 .hi_up:
     mov eax, ecx
 .hi_set:
     mov dword [av_chg], 1
+    mov [rdx + 4], eax
+    jmp .l
+.exact:
+    cmp eax, [rdx]
+    jge .ex_hi
+    mov [rdx], eax
+.ex_hi:
+    mov eax, [rdi + N_HI]
+    cmp eax, [rdx + 4]
+    jle .l
     mov [rdx + 4], eax
     jmp .l
 .r:
