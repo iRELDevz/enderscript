@@ -1128,8 +1128,6 @@ FUNC loop_core, 144
 .exit:
     cmp dword [sweep], 0
     jne .leave
-    cmp dword [L(96)], 0
-    jne .leave
     mov eax, [ln_on]
     or eax, [ln_dirty]
     test eax, eax
@@ -1137,7 +1135,11 @@ FUNC loop_core, 144
     mov eax, [rbx + CF_MARK]
     mov [vx_mark], eax
     mov [vx_end], edi
+    cmp dword [L(96)], 0
+    jne .down
     call carry
+.down:
+    call down
 .leave:
     mov rcx, rbx
     call rf_restore
@@ -2083,6 +2085,241 @@ FUNC sel_load, 24
     jle .in_r
     mov [rcx + N_HI], r15d
 .in_r:
+    ret
+
+; index yang jalan mundur (n - counter) dikasih penghitung sendiri yang turun: satu instruksi per putaran, bukan dua
+; per pemakaian. yang beda angkanya doang (n - counter + 1) ikut nebeng. loop region sekarang, vx_mark..vx_end
+FUNC down, 32
+    ND rax, [vx_mark]
+    mov r12d, [rax + N_C]
+    test r12d, r12d
+    jz .r
+    mov eax, [rax + N_D]
+    mov [L(16)], eax                ; langkahnya
+    test eax, eax
+    jle .r
+    ND rcx, r12d
+    cmp byte [rcx + N_OP], O_PHI
+    jne .r
+    ND rcx, [rcx + N_A]
+    mov eax, [rcx + N_A]
+    mov [L(20)], eax                ; awalnya
+    mov eax, [rcx + N_C]
+    test eax, eax
+    jz .r
+    ; turunnya bareng sama naiknya counter, jangan sesudah lompatan keluarnya
+    ND rcx, eax
+    mov eax, [rcx + N_A]
+    call strip
+    mov [L(24)], eax
+    cmp byte [rcx + N_OP], O_ADD
+    jne .r
+    mov eax, [rcx + N_RG]
+    cmp eax, [rg_cur]
+    jne .r
+%ifdef CPU_X86
+    mov dword [L(0)], 1             ; registernya dikit
+%else
+    mov dword [L(0)], 3
+%endif
+    mov esi, [vx_mark]
+.l:
+    call vstep
+    je .r
+    call .split
+    test ecx, ecx
+    jz .l
+    ; harus kepake buat alamat
+    mov [L(4)], eax
+    mov [L(8)], edx
+    mov [L(12)], esi
+    call .address
+    mov esi, [L(12)]
+    ND rbx, esi
+    test eax, eax
+    jz .l
+    ; isinya di putaran pertama
+    mov ecx, [L(8)]
+    call mk_const
+    mov r13d, eax
+    MK O_SUB, r13d, [L(20)], 0
+    mov r13d, [L(4)]
+    test r13d, r13d
+    jz .init
+    MK O_ADD, r13d, eax, 0
+.init:
+    mov r13d, eax
+    push qword [ins_at]
+    push qword [ins_at]
+    ND rax, [vx_mark]
+    mov eax, [rax + N_NEXT]
+    mov [ins_at], eax
+    mov ecx, r13d
+    call phi_head
+    mov r13d, eax
+    mov ecx, [rbx + N_LO]
+    mov [rdx + N_LO], ecx
+    mov ecx, [rbx + N_HI]
+    mov [rdx + N_HI], ecx
+    mov eax, [L(24) + 16]
+    mov [ins_at], eax
+    mov ecx, [L(16) + 16]
+    neg ecx
+    call mk_const
+    mov r14d, eax
+    mov ecx, O_ADD
+    call nd_new
+    mov [rax + N_A], r13d
+    mov [rax + N_B], r14d
+    mov r14d, edx
+    pop rcx
+    pop rcx
+    mov [ins_at], ecx
+    mov ecx, r14d
+    mov edx, r13d
+    mov r8d, [vx_end]
+    call arg_new
+    ; semua yang beda angkanya doang
+    mov esi, [vx_mark]
+.same:
+    call vstep
+    je .mem
+    call .split
+    test ecx, ecx
+    jz .same
+    cmp eax, [L(4)]
+    jne .same
+    mov r14d, edx
+    sub r14d, [L(8)]
+    mov [rbx + N_A], r13d
+    xor eax, eax
+    mov [rbx + N_B], eax
+    mov [rbx + N_C], eax
+    mov [rbx + N_D], eax
+    mov [rbx + N_AUX], ax
+    mov byte [rbx + N_OP], O_PI
+    test r14d, r14d
+    jz .same
+    mov ecx, r14d
+    call mk_const
+    mov [rbx + N_B], eax
+    mov byte [rbx + N_OP], O_ADD
+    jmp .same
+.mem:
+    ; angkanya dilebur ke alamat
+    mov esi, [vx_mark]
+.m:
+    call vstep
+    je .next
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_LOAD
+    je .m_go
+    cmp eax, O_STORE
+    jne .m
+.m_go:
+    mov eax, [rbx + N_A]
+    test eax, eax
+    jz .m
+    call strip
+    cmp byte [rcx + N_OP], O_ADD
+    jne .m
+    mov r14, rcx
+    ND rdx, [r14 + N_B]
+    cmp byte [rdx + N_OP], O_CONST
+    jne .m
+    mov r15d, [rdx + N_LO]
+    mov eax, [r14 + N_A]
+    call strip
+    cmp eax, r13d
+    jne .m
+    mov [rbx + N_A], r13d
+    add [rbx + N_D], r15d
+    jmp .m
+.next:
+    mov esi, [L(12)]
+    dec dword [L(0)]
+    jnz .l
+.r:
+    ENDF
+; node rbx = dasar eax + angka edx - counter r12d? ecx = 1 kalo iya. dasar 0 = angka doang
+.split:
+    cmp byte [rbx + N_OP], O_SUB
+    jne .no
+    test byte [rbx + N_FL], FL_VEC
+    jnz .no
+    xor r8d, r8d
+    mov eax, [rbx + N_B]
+    call strip
+    cmp eax, r12d
+    je .base
+    cmp byte [rcx + N_OP], O_ADD
+    jne .no
+    ND rdx, [rcx + N_B]
+    cmp byte [rdx + N_OP], O_CONST
+    jne .no
+    sub r8d, [rdx + N_LO]
+    mov eax, [rcx + N_A]
+    call strip
+    cmp eax, r12d
+    jne .no
+.base:
+    mov eax, [rbx + N_A]
+    call strip
+    cmp byte [rcx + N_OP], O_ADD
+    jne .b_1
+    ND rdx, [rcx + N_B]
+    cmp byte [rdx + N_OP], O_CONST
+    jne .b_1
+    add r8d, [rdx + N_LO]
+    mov eax, [rcx + N_A]
+    call strip
+.b_1:
+    cmp byte [rcx + N_OP], O_CONST
+    jne .b_2
+    add r8d, [rcx + N_LO]
+    xor eax, eax
+    jmp .yes
+.b_2:
+    ; dasarnya dari luar loop
+    push rbx
+    push rbx
+    mov rbx, rcx
+    mov r9d, eax
+    call carry_in
+    pop rbx
+    pop rbx
+    jnz .no
+    mov eax, r9d
+.yes:
+    mov edx, r8d
+    mov ecx, 1
+    ret
+.no:
+    xor ecx, ecx
+    ret
+; ada yang make node esi buat alamat? eax = 1 kalo iya
+.address:
+    mov r13d, esi
+    mov esi, [vx_mark]
+.a:
+    call vstep
+    je .a_no
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_LOAD
+    je .a_go
+    cmp eax, O_STORE
+    jne .a
+.a_go:
+    mov eax, [rbx + N_A]
+    test eax, eax
+    jz .a
+    call strip
+    cmp eax, r13d
+    jne .a
+    mov eax, 1
+    ret
+.a_no:
+    xor eax, eax
     ret
 
 ; node eax (udah dikupas) naik berapa tiap putaran -> edx. ecx = 0 kalo ga tetap
