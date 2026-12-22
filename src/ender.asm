@@ -2,7 +2,7 @@
 ;   nasm -f bin -D CPU_X64|CPU_X86|CPU_ARM64 -D OS_WINDOWS|OS_LINUX -o ender ender.asm
 ; hasilnya langsung exe / elf, ga perlu linker.
 
-%define VERSION "1.2.1"
+%define VERSION "1.2.2"
 
 %ifdef CPU_X86
 bits 32
