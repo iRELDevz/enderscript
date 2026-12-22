@@ -15,6 +15,9 @@ jmp_tab  resq 1         ; posisi tiap lompatan di putaran 1
 jmp_n    resd 1
 stub_tab resq 1         ; pesan error: label, jenis | baris
 stub_n   resd 1
+xst_tab  resq 1         ; jalur keluar loop: label, node salinan pertama, label tujuan
+xst_n    resd 1
+stub_any resd 1
 mv_tab   resq 1         ; salinan bersamaan: tujuan, asal
 mv_n     resd 1
 e_line   resd 1
@@ -168,6 +171,11 @@ FUNC emit_unit, 16
     mov [stub_tab], rax
     mov ecx, [L(0)]
     lea ecx, [rcx * 8 + 64]
+    shl ecx, 1
+    call ir_bytes
+    mov [xst_tab], rax
+    mov ecx, [L(0)]
+    lea ecx, [rcx * 8 + 64]
     call ir_bytes
     mov [mv_tab], rax
     mov rax, [o_ptr]
@@ -179,6 +187,7 @@ FUNC emit_unit, 16
     mov dword [fix_n], 0
     mov dword [jmp_n], 0
     mov dword [stub_n], 0
+    mov dword [xst_n], 0
     mov esi, H_FIRST
 .node:
     add rsi, [ir]
@@ -193,8 +202,30 @@ FUNC emit_unit, 16
     mov esi, eax
     jmp .node
 .stubs:
+    mov eax, [stub_n]
+    add eax, [xst_n]
+    mov [stub_any], eax
     mov ecx, 1
     call c_end_unit
+    ; jalur keluar loop yang jarang kena
+    xor ebx, ebx
+.xs:
+    cmp ebx, [xst_n]
+    jae .xs_done
+    mov eax, ebx
+    shl rax, 4
+    add rax, [xst_tab]
+    mov rsi, rax
+    inc ebx
+    mov ecx, [rsi]
+    call put_label
+    mov ecx, [rsi + 4]
+    call gather
+    call do_moves
+    mov ecx, [rsi + 8]
+    call c_jmp
+    jmp .xs
+.xs_done:
     ; pesan error di belakang unit
     xor ebx, ebx
 .st:
@@ -212,7 +243,7 @@ FUNC emit_unit, 16
     inc ebx
     jmp .st
 .st_done:
-    cmp dword [stub_n], 0
+    cmp dword [stub_any], 0
     je .no_stub
     mov ecx, 0
     call c_end_unit
@@ -606,6 +637,28 @@ FUNC emit_node, 32
     mov eax, r14d
     jmp .ret
 .exit_moves:
+    ; di dalem loop: salinannya ditaruh jauh, badan loopnya jadi lurus
+    mov ecx, [rbx + N_RG]
+    add rcx, [ir]
+    cmp dword [rcx + RG_DEP], 0
+    je .exit_near
+    mov edi, eax
+    call new_label
+    mov ecx, eax
+    mov eax, [xst_n]
+    inc dword [xst_n]
+    shl rax, 4
+    add rax, [xst_tab]
+    mov [rax], ecx
+    mov edx, [rbx + N_NEXT]
+    mov [rax + 4], edx
+    mov edx, [L(0)]
+    mov [rax + 8], edx
+    mov eax, edi
+    call c_jcc
+    mov eax, r14d
+    jmp .ret
+.exit_near:
     xor eax, 1
     mov edi, eax
     call new_label

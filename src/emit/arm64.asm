@@ -547,7 +547,7 @@ c_patch:
 c_end_unit:
     test ecx, ecx
     jz .after
-    cmp dword [stub_n], 0
+    cmp dword [stub_any], 0
     je .r
     call new_label
     mov [end_lab], eax
@@ -832,6 +832,21 @@ FUNC c_value, 16
     jmp .store
 .rrr_add:
     mov r14d, 0x0B000000
+    mov eax, esi
+    add rax, [ir]
+    test byte [rax + N_FL], FL_FUSE
+    jz .shifted
+    xchg esi, edi
+.shifted:
+    mov eax, edi
+    add rax, [ir]
+    test byte [rax + N_FL], FL_FUSE
+    jz .rrr
+    ; geseran nempel di operand kedua
+    mov ecx, [rax + N_C]
+    shl ecx, 10
+    or r14d, ecx
+    mov edi, [rax + N_A]
 .rrr:
     ; r14d = opcode, a di esi, b di edi
     mov ecx, esi
@@ -845,7 +860,7 @@ FUNC c_value, 16
     jmp .store
 .sub:
     mov r14d, 0x4B000000
-    jmp .rrr
+    jmp .shifted
 .neg:
     mov ecx, esi
     mov edx, SCRATCH

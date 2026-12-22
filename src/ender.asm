@@ -51,6 +51,8 @@ CODE
 %include "front/sema.asm"
 %include "rt/program.asm"
 %include "opt/ir.asm"
+%include "opt/range.asm"
+%include "opt/ifconv.asm"
 %include "opt/build.asm"
 %include "opt/ra.asm"
 %include "emit/common.asm"

@@ -237,6 +237,64 @@ FUNC ra_clean
     or byte [rcx + N_FL], FL_FUSE
     jmp .c1
 .c2_start:
+    ; tambah yang bisa nyatu jadi satu instruksi
+    mov esi, H_FIRST
+.c3:
+    call .step
+    jz .c3_done
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_ADD
+    je .c3_add
+%ifdef CPU_ARM64
+    cmp eax, O_SUB
+    jne .c3
+    mov ecx, [rbx + N_B]
+    call .shift1
+%endif
+    jmp .c3
+.c3_add:
+    mov ecx, [rbx + N_B]
+    add rcx, [ir]
+    cmp byte [rcx + N_OP], O_CONST
+%ifdef CPU_ARM64
+    je .c3
+%else
+    jne .c3_var
+    ; x + angka: x-nya boleh y + z, y * 2^k, atau y * 3 5 9
+    mov ecx, [rbx + N_A]
+    call .single
+    jne .c3
+    cmp byte [rcx + N_OP], O_ADD
+    je .c3_fuse
+    cmp byte [rcx + N_OP], O_MUL
+    je .c3_mul
+    mov ecx, [rbx + N_A]
+    call .shift1
+    jmp .c3
+.c3_mul:
+    mov eax, [rcx + N_B]
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .c3
+    mov eax, [rax + N_LO]
+    cmp eax, 3
+    je .c3_fuse
+    cmp eax, 5
+    je .c3_fuse
+    cmp eax, 9
+    jne .c3
+.c3_fuse:
+    or byte [rcx + N_FL], FL_FUSE | FL_NEAR
+    jmp .c3
+.c3_var:
+%endif
+    mov ecx, [rbx + N_B]
+    call .shift1
+    je .c3
+    mov ecx, [rbx + N_A]
+    call .shift1
+    jmp .c3
+.c3_done:
     ; (x & y) dibanding 0: jadi satu instruksi test
     mov esi, H_FIRST
 .c2:
@@ -284,6 +342,31 @@ FUNC ra_clean
     inc edi
     mov [ra_npos], edi
     ENDF
+; node ecx cuma dipake sekali, di region yang sama kayak rbx, dan belum digabung? z kalo iya. rcx = alamatnya
+.single:
+    add rcx, [ir]
+    cmp dword [rcx + N_USE], 1
+    jne .sg_r
+    mov eax, [rcx + N_RG]
+    cmp eax, [rbx + N_RG]
+    jne .sg_r
+    test byte [rcx + N_FL], FL_FUSE
+.sg_r:
+    ret
+; node ecx geseran kiri yang bisa nempel di penjumlahan rbx? z kalo iya (sekalian ditandain)
+.shift1:
+    call .single
+    jne .sh_r
+    cmp byte [rcx + N_OP], O_SHL
+    jne .sh_r
+%ifndef CPU_ARM64
+    cmp dword [rcx + N_C], 3
+    ja .sh_r
+%endif
+    or byte [rcx + N_FL], FL_FUSE | FL_NEAR
+    cmp eax, eax
+.sh_r:
+    ret
 ; maju ke node berikutnya: esi = nomor, rbx = alamat. z kalo udah abis
 .step:
     add rsi, [ir]
@@ -537,6 +620,19 @@ FUNC ra_run, 32
     mov dword [rax + N_LOC], LOC_NONE
     mov dword [rax + N_SEG], 0
     mov dword [rax + N_MAP], 0
+    mov dword [rax + N_USE], 0
+    and byte [rax + N_FL], ~(FL_BYTE | FL_GROUP) & 0xFF
+%ifndef CPU_ARM64
+    ; ada yang di stack: lea ga bisa baca memori, gabungannya dilepas
+    cmp dword [ra_tight], 0
+    je .keep_f
+    cmp byte [rax + N_OP], O_LOADV
+    je .keep_f
+    test byte [rax + N_FL], FL_NEAR
+    jz .keep_f
+    and byte [rax + N_FL], ~(FL_NEAR | FL_FUSE) & 0xFF
+.keep_f:
+%endif
     cmp byte [rax + N_OP], O_ARG
     jae .keep_w
     mov dword [rax + N_W], 0
@@ -635,6 +731,14 @@ FUNC ra_run, 32
     call ra_seg
     mov ecx, [rbx + N_RG]
     call ra_weigh
+%ifdef CPU_X86
+    mov ecx, 5
+    call reg_ok
+    test eax, eax
+    jnz .w_any
+    or byte [rbx + N_FL], FL_BYTE
+.w_any:
+%endif
     ; hasil yang keluar di register tertentu
     mov eax, [ci_out]
     cmp eax, -1
@@ -649,6 +753,7 @@ FUNC ra_run, 32
 
     ; urutin: pemakaian per panjang hidup, paling padat duluan
 .weights:
+    call ra_join
     lea rax, [bucket]
     mov ecx, NBUCKET
 .bz:
@@ -668,6 +773,8 @@ FUNC ra_run, 32
     jnz .b
     cmp byte [rbx + N_OP], O_ARG
     jae .b
+    cmp dword [rbx + N_USE], 0
+    jne .b
     xor r8d, r8d
     mov edi, [rbx + N_SEG]
 .len:
@@ -717,6 +824,29 @@ FUNC ra_run, 32
     mov dword [ra_tight], 1
     jmp .again
 .ok:
+    ; anggota grup ikut tempat induknya
+    mov esi, H_FIRST
+.grp:
+    add rsi, [ir]
+    mov esi, [rsi + N_NEXT]
+    cmp esi, H_LAST
+    je .grp_done
+    mov ebx, esi
+    add rbx, [ir]
+    cmp byte [rbx + N_OP], O_ARG
+    jae .grp
+    cmp dword [rbx + N_USE], 0
+    je .grp
+    mov eax, esi
+    call ra_root
+    mov ecx, [rax + N_LOC]
+    mov [rbx + N_LOC], ecx
+    cmp ecx, LOC_STACK
+    jne .grp
+    mov ecx, [rax + N_W]
+    mov [rbx + N_W], ecx
+    jmp .grp
+.grp_done:
     mov eax, [ra_frame]
     cmp eax, [frame_max]
     jbe .ret
@@ -850,6 +980,163 @@ FUNC ra_take
 .r:
     ENDF
 
+; eax = node -> rax = alamat induk grupnya
+ra_root:
+    mov ecx, eax
+    mov eax, eax
+    add rax, [ir]
+    mov ecx, [rax + N_USE]
+    test ecx, ecx
+    jz .r
+    mov eax, ecx
+    jmp ra_root
+.r:
+    ret
+
+; phi sama nilai yang disalin ke dia dijadiin satu grup kalo hidupnya ga tabrakan,
+; jadi salinannya ilang. loop paling dalam duluan
+FUNC ra_join
+    mov r12d, 8
+.depth:
+    mov esi, H_FIRST
+.l:
+    add rsi, [ir]
+    mov esi, [rsi + N_NEXT]
+    cmp esi, H_LAST
+    je .shallower
+    mov ebx, esi
+    add rbx, [ir]
+    cmp byte [rbx + N_OP], O_PHI
+    jne .l
+    mov ecx, [rbx + N_RG]
+    add rcx, [ir]
+    mov eax, [rcx + RG_DEP]
+    cmp eax, 8
+    jbe .dep
+    mov eax, 8
+.dep:
+    cmp eax, r12d
+    jne .l
+    ; nilai dari ujung loop duluan, nilai awal belakangan
+    mov edi, [rbx + N_A]
+    test edi, edi
+    jz .l
+    add rdi, [ir]
+    mov r13, rdi
+.args:
+    mov edi, [rdi + N_C]
+    test edi, edi
+    jz .first
+    add rdi, [ir]
+    mov edx, [rdi + N_A]
+    mov ecx, esi
+    call ra_union
+    jmp .args
+.first:
+    mov edx, [r13 + N_A]
+    mov ecx, esi
+    call ra_union
+    jmp .l
+.shallower:
+    dec r12d
+    jns .depth
+    ENDF
+
+; gabung grup node ecx sama grup node edx kalo bisa
+FUNC ra_union, 16
+    mov eax, edx
+    add rax, [ir]
+    movzx eax, byte [rax + N_OP]
+    cmp eax, O_CONST
+    je .r
+    mov eax, edx
+    add rax, [ir]
+    test byte [rax + N_FL], FL_FUSE
+    jnz .r
+    mov r12d, edx
+    mov eax, ecx
+    call ra_root
+    mov rbx, rax
+    mov eax, r12d
+    call ra_root
+    cmp rax, rbx
+    je .r
+    mov rsi, rax
+    ; golongan register harus sama
+    movzx eax, byte [rsi + N_FL]
+    xor al, [rbx + N_FL]
+    and eax, FL_VEC
+    test eax, eax
+    jnz .r
+    ; tabrakan?
+    mov r14d, 2000
+    mov edi, [rbx + N_SEG]
+.s1:
+    test edi, edi
+    jz .free
+    add rdi, [ir]
+    mov ecx, [rdi + SG_START]
+    mov edx, [rdi + SG_END]
+    mov r13d, [rsi + N_SEG]
+.s2:
+    test r13d, r13d
+    jz .s1_n
+    mov eax, r13d
+    add rax, [ir]
+    mov r13d, [rax + SG_PREV]
+    dec r14d
+    js .r
+    cmp edx, [rax + SG_START]
+    jb .s2
+    cmp ecx, [rax + SG_END]
+    ja .s2
+    jmp .r
+.s1_n:
+    mov edi, [rdi + SG_PREV]
+    jmp .s1
+.free:
+    ; rsi masuk ke grup rbx
+    mov rax, rbx
+    sub rax, [ir]
+    mov [rsi + N_USE], eax
+    lea rdi, [rsi + N_SEG]
+.tail:
+    mov eax, [rdi]
+    test eax, eax
+    jz .tail_ok
+    add rax, [ir]
+    lea rdi, [rax + SG_PREV]
+    jmp .tail
+.tail_ok:
+    mov eax, [rbx + N_SEG]
+    mov [rdi], eax
+    mov eax, [rsi + N_SEG]
+    mov [rbx + N_SEG], eax
+    mov eax, [rsi + N_W]
+    add [rbx + N_W], eax
+    jnc .w_ok
+    mov dword [rbx + N_W], -1
+.w_ok:
+    movzx eax, byte [rsi + N_FL]
+    and eax, FL_BYTE
+    or eax, FL_GROUP
+    or [rbx + N_FL], al
+    ; register bawaan instruksi lebih penting daripada tujuan salinan
+    mov eax, [rsi + N_MAP]
+    test eax, eax
+    jz .r
+    cmp eax, 32
+    ja .r
+    mov ecx, [rbx + N_MAP]
+    cmp ecx, 32
+    ja .hint
+    test ecx, ecx
+    jnz .r
+.hint:
+    mov [rbx + N_MAP], eax
+.r:
+    ENDF
+
 ; pilih register buat node rbx
 FUNC ra_pick
     ; ikut tujuan salinannya
@@ -864,7 +1151,7 @@ FUNC ra_pick
     jnz .r
     jmp .phi
 .partner:
-    add rax, [ir]
+    call ra_root
     mov ecx, [rax + N_LOC]
     call .try
     test eax, eax
@@ -878,7 +1165,7 @@ FUNC ra_pick
     jz .any
     add rsi, [ir]
     mov eax, [rsi + N_A]
-    add rax, [ir]
+    call ra_root
     mov ecx, [rax + N_LOC]
     call .try
     test eax, eax
@@ -891,7 +1178,9 @@ FUNC ra_pick
     test eax, 1
     jz .any
     mov eax, [rbx + N_A]
-    add rax, [ir]
+    test eax, eax
+    jz .any
+    call ra_root
     mov ecx, [rax + N_LOC]
     call .try
     test eax, eax
@@ -899,7 +1188,7 @@ FUNC ra_pick
     cmp byte [rbx + N_OP], O_XOR
     ja .any
     mov eax, [rbx + N_B]
-    add rax, [ir]
+    call ra_root
     mov ecx, [rax + N_LOC]
     call .try
     test eax, eax
@@ -921,7 +1210,7 @@ FUNC ra_pick
 .spill:
     cmp byte [rbx + N_OP], O_LOADV
     jne .stack
-    test byte [rbx + N_FL], FL_NEAR
+    test byte [rbx + N_FL], FL_NEAR | FL_GROUP
     jnz .stack
     mov dword [rbx + N_LOC], LOC_HOME
     jmp .spilled
@@ -964,6 +1253,13 @@ FUNC ra_pick
 .t_int:
     test eax, eax
     jnz .t_r
+%ifdef CPU_X86
+    test byte [rbx + N_FL], FL_BYTE
+    jz .t_byte
+    cmp ecx, 4
+    jae .t_r
+.t_byte:
+%endif
     push rcx
     call reg_ok
     pop rcx
