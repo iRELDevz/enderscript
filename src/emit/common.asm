@@ -24,6 +24,7 @@ xst_n    resd 1
 stub_any resd 1
 mv_tab   resq 1         ; salinan bersamaan: tujuan, asal
 mv_n     resd 1
+tl_fall  resd 1         ; ujung loop yang barusan ditulis masih nyambung ke kode sesudahnya
 e_line   resd 1
 CODE
 
@@ -472,6 +473,118 @@ FUNC do_moves
 
 ; ---- alur
 
+; sesudah node ecx (endif) tinggal ujung loop yang pendek? kalo iya ujungnya ditulis langsung di sini, jadi
+; cabang yang ini ga usah lompat dulu, sama tebakan lompatannya kepisah per cabang. eax = 1 kalo jadi
+FUNC tail_copy, 8
+    mov [L(0)], ecx
+    xor r12d, r12d
+    mov esi, ecx
+.look:
+    ND rbx, esi
+    mov esi, [rbx + N_NEXT]
+.look_at:
+    ND rbx, esi
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_PHI
+    je .look
+    cmp eax, O_PI
+    je .look
+    cmp eax, O_CONST
+    je .look
+    cmp eax, O_ENDIF
+    je .look
+    cmp eax, O_ELSE
+    je .skip
+    cmp eax, O_ARG
+    je .count
+    cmp eax, O_IF
+    je .if
+    cmp eax, O_ENDLOOP
+    je .end
+    cmp eax, O_SAR
+    jbe .plain
+    cmp eax, O_CMP
+    jne .no
+.plain:
+    test byte [rbx + N_FL], FL_VEC
+    jnz .no
+    test byte [rbx + N_FL], FL_FUSE
+    jnz .look
+.count:
+    inc r12d
+    cmp r12d, 5
+    jbe .look
+.no:
+    xor eax, eax
+    jmp .r
+.skip:
+    mov esi, [rbx + N_B]
+    jmp .look
+.end:
+    cmp word [rbx + N_AUX], 0
+    jne .no
+    jmp .go
+    ; "if c: [salinan] keluar", [salinan], endloop
+.if:
+    mov edi, [rbx + N_B]
+    mov ecx, [rbx + N_NEXT]
+    call .args
+    cmp eax, O_BR
+    jne .no
+    mov r14d, [rcx + N_B]
+    cmp [rcx + N_NEXT], edi
+    jne .no
+    ND rcx, edi
+    ND rcx, [rcx + N_NEXT]
+    cmp byte [rcx + N_OP], O_ENDIF
+    jne .no
+    mov ecx, [rcx + N_NEXT]
+    call .args
+    cmp eax, O_ENDLOOP
+    jne .no
+    cmp [rcx + N_B], r14d
+    jne .no
+.go:
+    mov edi, esi                    ; if / endloop-nya
+    mov esi, [L(0)]
+.w:
+    ND rbx, esi
+    mov esi, [rbx + N_NEXT]
+    ND rbx, esi
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_ENDIF
+    je .w
+    cmp eax, O_ELSE
+    jne .w_go
+    mov esi, [rbx + N_B]
+    jmp .w
+.w_go:
+    mov dword [tl_fall], 0
+    mov ecx, esi
+    call emit_node
+    cmp esi, edi
+    mov esi, eax
+    jne .w
+    cmp dword [tl_fall], 0
+    je .yes
+    ND rcx, r14d
+    mov ecx, [rcx + N_W]
+    call c_jmp
+.yes:
+    mov eax, 1
+.r:
+    ENDF
+; lewatin salinan mulai node ecx -> rcx = node sesudahnya, eax = op-nya
+.args:
+    ND rcx, ecx
+    movzx eax, byte [rcx + N_OP]
+    cmp eax, O_ARG
+    jne .a_r
+    mov ecx, [rcx + N_NEXT]
+    jmp .args
+.a_r:
+    ret
+
 ; node ecx ditulis -> eax = node terakhir yang udah ditulis (lanjutannya sesudah itu)
 FUNC emit_node, 32
     mov esi, ecx
@@ -746,6 +859,7 @@ FUNC emit_node, 32
     mov ecx, [L(20)]
     call put_label
 .tail_exit:
+    mov dword [tl_fall], 1
     mov ecx, [rbx + N_NEXT]
     call gather
     call do_moves
@@ -859,6 +973,10 @@ FUNC emit_node, 32
     add rax, [ir]
     cmp byte [rax + N_OP], O_BR
     je .else_label
+    mov ecx, [rbx + N_B]
+    call tail_copy
+    test eax, eax
+    jnz .else_label
     mov ecx, [rbx + N_B]
     add rcx, [ir]
     mov ecx, [rcx + N_W]
