@@ -6,6 +6,9 @@
 ;   urut   = lajur ke-n isinya lajur pertama + n (counter, index), yang dihitung cuma lajur pertama
 ;   mundur = sama, tapi lajur pertama - n
 ;   beda   = tiap lajur sendiri-sendiri, pindah ke register simd
+;
+; deret x = x * a + c (rng, atau sekedar naik tetap) juga bisa: f diulang berapa kali pun bentuknya tetep
+; x * a + c. jadi lajurnya diisi x, f(x), f(f(x)), .. terus tiap putaran loncat sekaligus selebar lajurnya
 
 %define VC_CLASS 7
 %define VC_SAME  1
@@ -25,6 +28,9 @@
 %define VF_MIN   4096           ; sel yang sebenernya min
 %define VF_MMR   8192           ; max / min yang dikumpulin per lajur
 %define VF_DOT   0x4000         ; kali yang langsung dijumlahin
+%define VF_AFF   0x8000         ; phi x = x * a + c. a di VE_VAL, c di VE_REF
+%define VF_AFTER 0x10000        ; phi itu isinya udah x yang baru, bukan yang lama
+%define VF_CHAIN 0x20000        ; bagian dari hitungan x * a + c-nya
 
 %define VE_FL   0
 %define VE_USE  4
@@ -56,6 +62,10 @@ vx_none  resd 4
 vx_past  resd 1                 ; yang lagi dibandingin letaknya sesudah simpanannya
 vec_off  resd 1                 ; registernya ga cukup: 1 = konstantanya ga dibawa ke luar loop,
                                 ; 2 sama 3 = salinannya dikurangin, 4 = yang irit, 5 = ga boleh pakai simd
+af_phi   resd 1                 ; phi yang lagi dicek deretnya
+af_fuel  resd 1
+af_ok    resd 1
+af_mark  resd 1                 ; bendera buat node yang dilewatin
 vm_u     resd 1                 ; badan loopnya ada berapa salinan
 vm_n     resd 1
 vm_all   resq 1                 ; per salinan: node asli -> salinannya (0 = sama aja)
@@ -423,6 +433,78 @@ FUNC dep_ok, 16
     test eax, eax
     ret
 
+; node ecx = [af_phi] * eax + edx? af_ok jadi 0 kalo bukan
+FUNC affine
+    dec dword [af_fuel]
+    js .no
+    mov eax, ecx
+    call strip
+    mov rbx, rcx
+    cmp eax, [af_phi]
+    je .self
+    movzx esi, byte [rbx + N_OP]
+    cmp esi, O_CONST
+    je .const
+    call vent
+    mov ecx, [af_mark]
+    or [rax], ecx
+    cmp esi, O_ADD
+    je .two
+    cmp esi, O_SUB
+    je .two
+    mov r12d, -1
+    cmp esi, O_NEG
+    je .scale
+    cmp esi, O_SHL
+    je .shl
+    cmp esi, O_MUL
+    jne .no
+    ND rcx, [rbx + N_B]
+    cmp byte [rcx + N_OP], O_CONST
+    jne .no
+    mov r12d, [rcx + N_LO]
+    jmp .scale
+.no:
+    mov dword [af_ok], 0
+    xor eax, eax
+    xor edx, edx
+    jmp .r
+.self:
+    mov eax, 1
+    xor edx, edx
+    jmp .r
+.const:
+    xor eax, eax
+    mov edx, [rbx + N_LO]
+    jmp .r
+.shl:
+    mov ecx, [rbx + N_C]
+    mov eax, 1
+    shl eax, cl
+    mov r12d, eax
+.scale:
+    mov ecx, [rbx + N_A]
+    call affine
+    imul eax, r12d
+    imul edx, r12d
+    jmp .r
+.two:
+    mov ecx, [rbx + N_A]
+    call affine
+    mov r12d, eax
+    mov r13d, edx
+    mov ecx, [rbx + N_B]
+    call affine
+    cmp esi, O_ADD
+    je .sum
+    neg eax
+    neg edx
+.sum:
+    add eax, r12d
+    add edx, r13d
+.r:
+    ENDF
+
 ; loop di vx_* bisa dijadiin simd? eax = byte per lajur yang dibutuhin (1, 2, 4), 0 = ga bisa
 FUNC vec_analyze, 32
     mov dword [vx_nout], 0
@@ -581,6 +663,39 @@ FUNC vec_analyze, 32
     or dword [rdi], VC_SAME
     jmp .p3_l
 .p3_red:
+    mov [af_phi], esi
+    mov dword [af_fuel], 24
+    mov dword [af_ok], 1
+    mov dword [af_mark], 0
+    mov ecx, r12d
+    call affine
+    cmp dword [af_ok], 0
+    je .p3_sum
+    mov r14d, eax
+    mov r15d, edx
+    cmp eax, 1
+    jne .p3_aff
+    ; naik tetap dan cuma dipake sesudah loop: penjumlahan biasa
+    cmp dword [rdi + VE_USE], 1
+    jne .p3_aff
+    test dword [rdi], VF_EXIT
+    jnz .p3_aff
+    mov eax, r12d
+    call vent
+    cmp dword [rax + VE_USE], 1
+    jne .p3_aff
+    test dword [rax], VF_EXIT2
+    jz .p3_sum
+.p3_aff:
+    or dword [rdi], VC_VEC | VF_AFF
+    mov [rdi + VE_VAL], r14d
+    mov [rdi + VE_REF], r15d
+    mov dword [af_mark], VF_CHAIN
+    mov dword [af_fuel], 24
+    mov ecx, r12d
+    call affine
+    jmp .p3_l
+.p3_sum:
     cmp byte [r13 + N_OP], O_SEL
     je .mm
     ; phi cuma dipake di rantai penjumlahannya, rantainya cuma dipake buat putaran berikutnya
@@ -856,7 +971,10 @@ FUNC vec_analyze, 32
     jz .no
     cmp ecx, VC_VEC
     jne .p5
+    test edi, VF_CHAIN | VF_AFF
+    jnz .p5_u                       ; deretnya doang ga usah
     mov dword [L(8)], 1
+.p5_u:
     test edi, VF_RED
     jnz .p5_red
     test edi, VF_DOT
@@ -878,6 +996,8 @@ FUNC vec_analyze, 32
     je .p5_a
     cmp r12d, O_SAR
     jbe .p5_shift
+    cmp r12d, O_MOD
+    jbe .p5_div
     cmp r12d, O_SEL
     jne .no
     mov eax, [rbx + N_C]
@@ -895,6 +1015,31 @@ FUNC vec_analyze, 32
     mov eax, [rbx + N_A]
     call .fit
     jmp .p5
+.p5_div:
+    ; bagi / sisa bagi angka tetap: dikali kebalikannya
+    ND rcx, [rbx + N_B]
+    cmp byte [rcx + N_OP], O_CONST
+    jne .no
+    mov edi, [rcx + N_LO]
+    cmp edi, 2
+    jl .no
+    ; polanya pendek: mending loopnya dijembrengin, baginya ilang semua
+    mov ecx, [rbx + N_A]
+    call cong
+    cmp edx, 0
+    jle .p5_dv
+    mov ecx, edi
+    call gcd
+    mov ecx, eax
+    mov eax, edi
+    xor edx, edx
+    div ecx
+    cmp eax, 60
+    jbe .no
+.p5_dv:
+    mov ecx, 2
+    call .need
+    jmp .p5_ab
 .p5_shift:
     mov ecx, 2
     call .need
@@ -910,6 +1055,15 @@ FUNC vec_analyze, 32
     call .need
     jmp .p5_a
 .p5_phi:
+    test edi, VF_AFF
+    jz .p5_ph
+    mov eax, esi
+    call vent
+    cmp dword [rax + VE_VAL], 1
+    je .p5_ph
+    mov ecx, 2
+    call .need
+.p5_ph:
     mov edi, [rbx + N_A]
 .p5_arg:
     test edi, edi
@@ -1730,6 +1884,20 @@ FUNC vec_apply, 16
     mov [vx_vf], eax
 
     mov esi, [vx_mark]
+.after:
+    call vstep
+    je .conv
+    cmp byte [rbx + N_OP], O_PHI
+    jne .after
+    mov eax, esi
+    call vent
+    test dword [rax], VF_AFF
+    jz .after
+    mov ecx, esi
+    call vaff_after
+    jmp .after
+.conv:
+    mov esi, [vx_mark]
 .l:
     call vstep
     je .phis
@@ -1754,6 +1922,8 @@ FUNC vec_apply, 16
     mov r13d, [rdi]
     test r13d, VF_LIVE
     jz .l
+    test r13d, VF_ALIAS
+    jnz .l
     mov eax, r13d
     and eax, VC_CLASS
     cmp eax, VC_VEC
@@ -1777,6 +1947,11 @@ FUNC vec_apply, 16
     je .l
     cmp r12d, O_NEG
     je .neg
+    cmp r12d, O_DIV
+    je .div
+    cmp r12d, O_MOD
+    je .div
+    cmp r12d, O_NEG
     ja .one
     cmp r12d, O_AND
     jb .two
@@ -1823,6 +1998,13 @@ FUNC vec_apply, 16
     mov eax, [rbx + N_A]
     call as_vec
     mov [rbx + N_A], eax
+    jmp .l
+.div:
+    mov ecx, esi
+    call vdiv
+    mov [rdi + VE_REF], eax
+    or r13d, VF_ALIAS
+    mov [rdi], r13d
     jmp .l
 .neg:
     ; -(0 / 1) itu ya topengnya sendiri
@@ -2128,6 +2310,12 @@ FUNC vec_apply, 16
     mov [rcx + N_A], edx
     jmp .ph
 .ph_vec:
+    test ecx, VF_AFF
+    jz .ph_v
+    mov ecx, esi
+    call vaff_phi
+    jmp .ph
+.ph_v:
     mov edi, [rbx + N_A]
 .ph_arg:
     test edi, edi
@@ -2167,7 +2355,635 @@ FUNC vec_apply, 16
     test dword [rax], VF_RED
     ret
 
+; ---- deret x = x * a + c
+
+; phi ecx: kalo x yang lama cuma dipake lewat x * angka, phi-nya diisi x yang baru aja. x lama = (x - c) / a,
+; jadi x * k + d = xbaru * (k / a) + (d - c * k / a), dan x barunya ga usah dihitung lagi
+FUNC vaff_after, 24
+    mov r12d, ecx                   ; phi
+    mov eax, ecx
+    call vent
+    mov rdi, rax
+    mov eax, [rdi + VE_VAL]
+    cmp eax, 1
+    je .r
+    test eax, 1
+    jz .r                           ; genap ga punya kebalikan
+    test dword [rdi], VF_EXIT
+    jnz .r
+    mov ecx, eax
+    call inverse
+    mov r15d, eax                   ; 1 / a
+    mov eax, [rdi + VE_REF]
+    mov [L(0)], eax                 ; c
+    mov dword [L(4)], 0             ; muter pertama cuma ngecek
+.pass:
+    mov esi, [vx_mark]
+.l:
+    call vstep
+    je .pass_done
+    mov eax, esi
+    mov ecx, r12d
+    call .uses
+    jz .l
+    cmp byte [rbx + N_OP], O_MUL
+    je .is_mul
+    cmp dword [L(4)], 0
+    je .r
+    jmp .l                          ; x baru + angka, tadi udah dibenerin
+.is_mul:
+    mov eax, esi
+    call vent
+    test dword [rax], VF_DOT
+    jnz .r
+    mov r13, rax
+    ND rcx, [rbx + N_B]
+    cmp byte [rcx + N_OP], O_CONST
+    jne .r
+    mov eax, [rcx + N_LO]
+    imul eax, r15d
+    mov [L(8)], eax                 ; k / a
+    mov r14d, esi
+    cmp dword [L(0)], 0
+    je .mul_ok
+    ; hasil kalinya sendiri ga boleh dipake selain buat ditambah angka
+    test dword [r13], VF_EXIT
+    jnz .r
+    push rsi
+    push rbx
+    mov esi, [vx_mark]
+.u:
+    call vstep
+    je .u_done
+    mov eax, esi
+    mov ecx, r14d
+    call .uses
+    jz .u
+    cmp byte [rbx + N_OP], O_ADD
+    jne .u_bad
+    ND rcx, [rbx + N_B]
+    cmp byte [rcx + N_OP], O_CONST
+    jne .u_bad
+    cmp dword [L(4) + 16], 0
+    je .u
+    call .fix_add
+    jmp .u
+.u_bad:
+    pop rbx
+    pop rsi
+    jmp .r
+.u_done:
+    pop rbx
+    pop rsi
+.mul_ok:
+    cmp dword [L(4)], 0
+    je .l
+    mov ecx, [L(8)]
+    cmp ecx, 1
+    je .mul_x
+    call mk_const
+    mov [rbx + N_B], eax
+    mov dword [rbx + N_LO], INT_MIN
+    mov dword [rbx + N_HI], INT_MAX
+    jmp .l
+.mul_x:
+    or dword [r13], VF_ALIAS
+    mov [r13 + VE_REF], r12d
+    jmp .l
+.pass_done:
+    cmp dword [L(4)], 0
+    jne .done
+    inc dword [L(4)]
+    jmp .pass
+.done:
+    or dword [rdi], VF_AFTER
+    ; jangkauannya ikut
+    ND rbx, r12d
+    ND rcx, [rbx + N_A]
+    ND rcx, [rcx + N_C]
+    ND rcx, [rcx + N_A]
+    mov eax, [rcx + N_LO]
+    cmp eax, [rbx + N_LO]
+    jge .lo_ok
+    mov [rbx + N_LO], eax
+.lo_ok:
+    mov eax, [rcx + N_HI]
+    cmp eax, [rbx + N_HI]
+    jle .r
+    mov [rbx + N_HI], eax
+.r:
+    ENDF
+; hasil kali + angka di rbx (nomor esi): angkanya dibenerin
+.fix_add:
+    mov eax, [L(0) + 24]
+    imul eax, [L(8) + 24]
+    mov ecx, [rcx + N_LO]
+    sub ecx, eax
+    test ecx, ecx
+    jz .fa_same
+    call mk_const
+    mov [rbx + N_B], eax
+    cmp dword [L(8) + 24], 1
+    jne .fa_r
+    mov [rbx + N_A], r12d
+.fa_r:
+    ret
+.fa_same:
+    mov eax, esi
+    call vent
+    or dword [rax], VF_ALIAS
+    mov ecx, r12d
+    cmp dword [L(8) + 24], 1
+    je .fa_ref
+    mov ecx, r14d
+.fa_ref:
+    mov [rax + VE_REF], ecx
+    ret
+; node rbx (nomor eax) beneran make node ecx? nz kalo iya
+.uses:
+    push rsi
+    push rdi
+    mov esi, ecx
+    movzx edi, byte [rbx + N_OP]
+    cmp edi, O_PI
+    je .us_no
+    cmp edi, O_ARG
+    jae .us_go
+    call vent
+    test dword [rax], VF_LIVE
+    jz .us_no
+.us_go:
+    mov eax, edi
+    call op_uses
+    mov edi, eax
+    test edi, 1
+    jz .us_b
+    mov eax, [rbx + N_A]
+    call .us_is
+    je .us_yes
+.us_b:
+    test edi, 2
+    jz .us_c
+    mov eax, [rbx + N_B]
+    call .us_is
+    je .us_yes
+.us_c:
+    test edi, 4
+    jz .us_no
+    mov eax, [rbx + N_C]
+    call .us_is
+    je .us_yes
+.us_no:
+    xor eax, eax
+    jmp .us_r
+.us_yes:
+    mov eax, 1
+.us_r:
+    pop rdi
+    pop rsi
+    test eax, eax
+    ret
+.us_is:
+    test eax, eax
+    jz .us_none
+    call strip
+    cmp eax, esi
+    ret
+.us_none:
+    cmp eax, 1
+    ret
+
+; phi ecx jadi simd: isi awalnya per lajur, terus loncatannya
+FUNC vaff_phi, 16
+    mov esi, ecx
+    ND rbx, ecx
+    mov eax, ecx
+    call vent
+    mov rdi, rax
+    mov r12d, [rdi + VE_VAL]
+    mov r13d, [rdi + VE_REF]
+    ND r14, [rbx + N_A]
+    mov eax, [r14 + N_A]
+    call as_vec
+    mov r15d, eax
+    test dword [rdi], VF_AFTER
+    jz .first
+    mov ecx, eax
+    call .step
+    mov r15d, eax
+.first:
+    ; lajur ke-n dapet f sebanyak n kali: bit per bit nomor lajurnya
+    xor ecx, ecx
+    call mk_const
+    mov edx, eax
+    mov ecx, 1
+    call vspread
+    mov [L(0)], edx                 ; 0 1 2 3 ..
+    mov dword [L(4)], 1
+.bit:
+    mov ecx, [L(4)]
+    cmp ecx, [vx_vf]
+    jae .bits_done
+    call mk_const
+    call as_vec
+    mov ecx, O_AND
+    mov edx, [L(0)]
+    call .out
+    mov [L(8)], edx
+    xor ecx, ecx
+    call mk_const
+    call as_vec
+    mov ecx, O_CMP
+    mov edx, [L(8)]
+    call .out
+    mov word [rax + N_AUX], C_EQ
+    mov [L(8)], edx
+    mov ecx, r15d
+    call .step
+    mov [L(12)], eax
+    mov ecx, O_SEL
+    mov edx, [L(8)]
+    mov eax, r15d
+    call .out
+    mov r15d, edx
+    mov ecx, [L(12)]
+    mov [rax + N_C], ecx
+    call .twice
+    mov eax, [L(4)]
+    add eax, eax
+    mov [L(4)], eax
+    jmp .bit
+.bits_done:
+    mov [r14 + N_A], r15d
+    mov [rdi + VE_VAL], r12d
+    mov [rdi + VE_REF], r13d
+    ; putaran berikutnya
+    mov r15d, esi
+    cmp r12d, 1
+    je .no_mul
+    mov ecx, r12d
+    call mk_const
+    call as_vec
+    mov ecx, O_MUL
+    call .in
+.no_mul:
+    test r13d, r13d
+    jz .no_add
+    mov ecx, r13d
+    call mk_const
+    call as_vec
+    mov ecx, O_ADD
+    call .in
+.no_add:
+    ND rax, [r14 + N_C]
+    mov [rax + N_A], r15d
+    ENDF
+; f = f(f(x))
+.twice:
+    mov eax, r12d
+    imul eax, r13d
+    add r13d, eax
+    mov eax, r12d
+    imul eax, eax
+    mov r12d, eax
+    ret
+; f(node simd ecx) di luar loop -> eax
+.step:
+    push rcx
+    mov ecx, r12d
+    call mk_const
+    call as_vec
+    pop rdx
+    mov ecx, O_MUL
+    call .out
+    push rdx
+    mov ecx, r13d
+    call mk_const
+    call as_vec
+    pop rdx
+    mov ecx, O_ADD
+    call .out
+    mov eax, edx
+    ret
+; node simd baru persis sebelum loopnya: op ecx, a edx, b eax -> edx = nomor, rax = alamat
+.out:
+    push rax
+    push rdx
+    call vbefore
+    pop rdx
+    call vnew
+    pop rcx
+    mov [rax + N_B], ecx
+    ret
+; di ujung badan loop, a = r15d, hasilnya balik ke r15d
+.in:
+    push rax
+    ND rax, [vx_cmp]
+    mov r9d, [rax + N_RG]
+    mov r8d, [vx_cmp]
+    mov edx, r15d
+    call vnew
+    mov r15d, edx
+    pop rcx
+    mov [rax + N_B], ecx
+    ret
+
+; badan loopnya bakal ada vm_u salinan: loncatan phi ecx jadi segitu kali lipat
+FUNC vaff_far
+    ND rbx, ecx
+    mov eax, ecx
+    call vent
+    mov rdi, rax
+    mov r12d, [rdi + VE_VAL]
+    mov r13d, [rdi + VE_REF]
+    mov r14d, r12d
+    mov r15d, r13d
+    mov esi, [vm_u]
+.l:
+    dec esi
+    jz .set
+    mov eax, r15d
+    imul eax, [rdi + VE_VAL]
+    add eax, [rdi + VE_REF]
+    mov r15d, eax
+    mov eax, r14d
+    imul eax, [rdi + VE_VAL]
+    mov r14d, eax
+    jmp .l
+.set:
+    ND rcx, [rbx + N_A]
+    ND rcx, [rcx + N_C]
+    ND rsi, [rcx + N_A]
+    cmp byte [rsi + N_OP], O_ADD
+    jne .mul
+    mov ecx, r15d
+    call mk_const
+    call as_vec
+    mov [rsi + N_B], eax
+    ND rsi, [rsi + N_A]
+.mul:
+    cmp byte [rsi + N_OP], O_MUL
+    jne .r
+    mov ecx, r14d
+    call mk_const
+    call as_vec
+    mov [rsi + N_B], eax
+.r:
+    ENDF
+
+; isi awal phi ecx buat salinan berikutnya, dari isi awal salinan sebelumnya (edx) -> eax
+FUNC vaff_next
+    mov esi, edx
+    mov eax, ecx
+    call vent
+    mov rdi, rax
+    mov ecx, [rdi + VE_VAL]
+    cmp ecx, 1
+    je .add
+    call mk_const
+    call as_vec
+    mov ebx, eax
+    mov ecx, O_MUL
+    call .out
+.add:
+    mov ecx, [rdi + VE_REF]
+    test ecx, ecx
+    jz .r
+    call mk_const
+    call as_vec
+    mov ebx, eax
+    mov ecx, O_ADD
+    call .out
+.r:
+    mov eax, esi
+    ENDF
+.out:
+    call vbefore
+    mov edx, esi
+    call vnew
+    mov [rax + N_B], ebx
+    mov esi, edx
+    ret
+
 ; ---- simd dobel: badannya disalin beberapa kali, penampungnya sendiri-sendiri, jadi ga saling nunggu
+
+; node ecx (x / k atau x % k, k angka >= 2) dibikin dari operasi simd biasa -> eax = hasilnya
+FUNC vdiv, 56
+    mov esi, ecx
+    ND rbx, ecx
+    ND rax, [rbx + N_B]
+    mov r12d, [rax + N_LO]          ; k
+    ; |x| paling gede
+    ND rax, [rbx + N_A]
+    mov ecx, [rax + N_LO]
+    mov [L(0)], ecx
+    mov r13d, [rax + N_HI]
+    cmp r13d, 0
+    jge .hi_ok
+    xor r13d, r13d
+.hi_ok:
+    test ecx, ecx
+    jns .abs_ok
+    neg ecx
+    cmp r13d, ecx
+    jae .abs_ok
+    mov r13d, ecx
+.abs_ok:
+    mov [L(4)], r13d
+    mov ecx, [vx_w]
+    shl ecx, 3
+    mov [L(8)], ecx                 ; bit per lajur
+    mov eax, [rbx + N_A]
+    call as_vec
+    mov r14d, eax                   ; x
+    mov [L(12)], eax                ; |x|
+    mov dword [L(16)], 0            ; 0 / -1, tanda x
+    lea eax, [r12d - 1]
+    test eax, r12d
+    jz .pow2
+    cmp dword [L(0)], 0
+    jge .plus
+    mov ecx, O_SAR
+    mov edx, r14d
+    mov eax, [L(8)]
+    dec eax
+    call .sh
+    mov [L(16)], edx
+    mov ecx, O_XOR
+    mov eax, edx
+    mov edx, r14d
+    call .op
+    mov ecx, O_SUB
+    mov eax, [L(16)]
+    call .op
+    mov [L(12)], edx
+.plus:
+    ; pengalinya 2^(n + s) / k dibuletin ke atas, 2^s <= k < 2^(s + 1): pas buat semua x < 2^(n - 1)
+    mov ecx, r12d
+    call bit_no
+    mov r15d, eax                   ; s
+    mov dword [L(20)], 0
+    cmp dword [vx_w], 2
+    je .n16
+    ; lajur 32 bit yang isinya muat 16 bit: cukup kali 16 bit
+    cmp dword [L(4)], 65535
+    ja .n32
+    cmp r12d, 65535
+    ja .n32
+    call .recip16
+    ; lebihnya (k - sisa) * |x| harus masih di bawah 2^(16 + s)
+    mov ecx, r12d
+    sub ecx, edx
+    imul ecx, [L(4)]
+    cmp ecx, r8d
+    jae .n32
+    mov dword [L(20)], 1
+    jmp .mul
+.n16:
+    call .recip16
+    jmp .mul
+.n32:
+    mov dword [L(20)], 0
+    ; 2^(32 + s) / k, bit per bit: div 64 bit ga ada di arm
+    mov ecx, r15d
+    mov edx, 1
+    shl edx, cl
+    xor eax, eax
+    mov ecx, 32
+.n32_l:
+    add eax, eax
+    add edx, edx
+    cmp edx, r12d
+    jb .n32_0
+    sub edx, r12d
+    inc eax
+.n32_0:
+    dec ecx
+    jnz .n32_l
+.mul:
+    lea ecx, [eax + 1]
+    call mk_const
+    call as_vec
+    mov ecx, O_MULH
+    mov edx, [L(12)]
+    call .op
+    mov ecx, [L(20)]
+    mov [rax + N_AUX], cx
+    call .quot
+    test r15d, r15d
+    jz .q
+    mov ecx, O_SHR
+    mov eax, r15d
+    call .sh
+    call .quot
+.q:
+    cmp byte [rbx + N_OP], O_DIV
+    je .sign
+    ; sisanya |x| - hasil * k
+    mov r15d, edx
+    mov ecx, r12d
+    call mk_const
+    call as_vec
+    mov ecx, O_MUL
+    mov edx, r15d
+    call .op
+    mov eax, edx
+    mov ecx, O_SUB
+    mov edx, [L(12)]
+    call .op
+.sign:
+    cmp dword [L(16)], 0
+    je .r
+    mov ecx, O_XOR
+    mov eax, [L(16)]
+    call .op
+    mov ecx, O_SUB
+    mov eax, [L(16)]
+    call .op
+    jmp .r
+.pow2:
+    mov ecx, r12d
+    call bit_no
+    mov r15d, eax
+    mov edx, r14d
+    cmp dword [L(0)], 0
+    jge .p_go
+    ; yang negatif ditambah k - 1 dulu
+    mov ecx, O_SAR
+    mov eax, [L(8)]
+    dec eax
+    call .sh
+    mov ecx, O_SHR
+    mov eax, [L(8)]
+    sub eax, r15d
+    call .sh
+    mov eax, edx
+    mov ecx, O_ADD
+    mov edx, r14d
+    call .op
+.p_go:
+    cmp byte [rbx + N_OP], O_DIV
+    jne .p_mod
+    mov ecx, O_SAR
+    mov eax, r15d
+    call .sh
+    jmp .r
+.p_mod:
+    mov r15d, edx
+    mov ecx, r12d
+    neg ecx
+    call mk_const
+    call as_vec
+    mov ecx, O_AND
+    mov edx, r15d
+    call .op
+    mov eax, edx
+    mov ecx, O_SUB
+    mov edx, r14d
+    call .op
+.r:
+    mov eax, edx
+    ENDF
+; node baru persis sebelum node aslinya: op ecx, a edx, b eax -> edx = nomor, rax = alamat
+.op:
+    push rax
+    mov r8d, esi
+    mov r9d, [rbx + N_RG]
+    call vnew
+    pop rcx
+    mov [rax + N_B], ecx
+    ret
+; sama, geser sebanyak eax
+.sh:
+    push rax
+    mov r8d, esi
+    mov r9d, [rbx + N_RG]
+    call vnew
+    pop rcx
+    mov [rax + N_C], ecx
+    ret
+; node rax isinya 0..|x| / k (mul-nya jadi tau muat 16 bit apa ga)
+.quot:
+    push rax
+    push rdx
+    mov eax, [L(4) + 24]
+    xor edx, edx
+    div r12d
+    mov ecx, eax
+    pop rdx
+    pop rax
+    mov dword [rax + N_LO], 0
+    mov [rax + N_HI], ecx
+    ret
+; 2^(16 + r15d) / r12d -> eax, sisa edx. r8d = 2^(16 + r15d)
+.recip16:
+    lea ecx, [r15d + 16]
+    mov eax, 1
+    shl eax, cl
+    mov r8d, eax
+    xor edx, edx
+    div r12d
+    ret
 
 ; loop vx_* yang udah dianalisis: enaknya berapa salinan? ecx = lajur, edx = putaran paling banyak -> eax
 FUNC vec_many, 16
@@ -2209,7 +3025,7 @@ FUNC vec_many, 16
     jne .l
     cmp edi, O_PI
     je .l
-    test eax, VF_RED | VF_MMR
+    test eax, VF_RED | VF_MMR | VF_AFF
     jz .no_red
     cmp r14d, 4
     jae .no_red
@@ -2363,6 +3179,21 @@ FUNC vec_wide, 32
     ND rax, [vx_cmp]
     mov eax, [rax + N_PREV]
     mov [L(4)], eax                 ; node terakhir yang disalin
+    mov edi, [L(0)]
+.far:
+    ND rsi, edi
+    cmp byte [rsi + N_OP], O_PHI
+    jne .far_done
+    mov eax, edi
+    call vent
+    test dword [rax], VF_AFF
+    jz .far_n
+    mov ecx, edi
+    call vaff_far
+.far_n:
+    mov edi, [rsi + N_NEXT]
+    jmp .far
+.far_done:
     mov r15d, 1
 .copy:
     ; phi: isinya nilai dari salinan sebelumnya. penampung punya phi sendiri
@@ -2373,7 +3204,7 @@ FUNC vec_wide, 32
     jne .phis_done
     mov eax, edi
     call vent
-    test dword [rax], VF_RED | VF_MMR
+    test dword [rax], VF_RED | VF_MMR | VF_AFF
     jnz .phi_red
     call vlatch
     cmp r15d, 1
@@ -2404,7 +3235,30 @@ FUNC vec_wide, 32
     mov r8d, [vx_mark]
     mov [rax + N_B], r8d
     ND rcx, [rsi + N_A]
-    mov ecx, [rcx + N_A]
+    mov r13d, [rcx + N_A]
+    mov eax, edi
+    call vent
+    test dword [rax], VF_AFF
+    jz .phi_own
+    ; deret: lanjut dari isi awal salinan sebelumnya
+    mov edx, r13d
+    cmp r15d, 1
+    je .phi_aff
+    lea ecx, [r15d - 1]
+    call vmap_use
+    mov eax, edi
+    call vmap
+    ND rcx, eax
+    ND rcx, [rcx + N_A]
+    mov edx, [rcx + N_A]
+.phi_aff:
+    mov ecx, edi
+    call vaff_next
+    mov r13d, eax
+.phi_own:
+    mov ecx, r13d
+    mov edx, ebx
+    mov r8d, [vx_mark]
     call arg_new
 .phi_set:
     mov ecx, r15d
@@ -2430,7 +3284,7 @@ FUNC vec_wide, 32
     jne .red_done
     mov eax, edi
     call vent
-    test dword [rax], VF_RED | VF_MMR
+    test dword [rax], VF_RED | VF_MMR | VF_AFF
     jz .red_n
     mov eax, edi
     call vmap
@@ -2456,7 +3310,7 @@ FUNC vec_wide, 32
     jne .last_done
     mov eax, edi
     call vent
-    test dword [rax], VF_RED | VF_MMR
+    test dword [rax], VF_RED | VF_MMR | VF_AFF
     jnz .last_n
     call vlatch
     mov rbx, rcx

@@ -48,6 +48,7 @@ v_len   resd 1
 e_keep  resd 1          ; 1 = flag lagi kepake, jangan pake xor buat ngosongin register
 end_lab resd 1
 data_va resd 1
+vs_va   resd 1                  ; kotak simd pertama
 pool_va resd 1
 CODE
 
@@ -359,10 +360,16 @@ FUNC ins
 
 ; ---- ngisi r/m
 
-rm_reg:                 ; ecx = register
+rm_reg:                 ; ecx = register, atau kotak simd di memori
+    cmp ecx, LOC_VMEM
+    jae .mem
     mov dword [m_kind], 0
     mov [m_reg], ecx
     ret
+.mem:
+    sub ecx, LOC_VMEM
+    shl ecx, 5
+    add ecx, [vs_va]
 rm_abs:                 ; ecx = alamat
     mov dword [m_kind], 1
     mov [m_disp], ecx
