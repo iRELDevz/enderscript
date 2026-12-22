@@ -75,6 +75,8 @@ FUNC v_value, 16
     je .sel
     cmp eax, O_MULH
     je .mulh
+    cmp eax, O_VQUO
+    je .quo
     cmp eax, O_SAR
     jbe .shift
     cmp eax, O_VACC
@@ -104,6 +106,32 @@ FUNC v_value, 16
     jnz .sized
     or r14d, 0x20000000
     jmp .sized
+
+.quo:
+    cmp word [rbx + N_AUX], 0
+    je .quo_d
+    RRR 0x4E21D800, V31, edi, 0     ; scvtf
+    RRR 0x4E21D800, r12d, esi, 0
+    RRR 0x6E20FC00, r12d, r12d, V31
+    RRR 0x4EA1B800, r12d, r12d, 0   ; fcvtzs
+    jmp .r
+.quo_d:
+    ; double: dua lajur bawah, terus dua lajur atas
+    RRR 0x0F20A400, V31, edi, 0     ; sxtl
+    RRR 0x4E61D800, V31, V31, 0
+    RRR 0x0F20A400, r12d, esi, 0
+    RRR 0x4E61D800, r12d, r12d, 0
+    RRR 0x6E60FC00, r12d, r12d, V31
+    RRR 0x4EE1B800, r12d, r12d, 0
+    RRR 0x0EA12800, r12d, r12d, 0   ; xtn
+    RRR 0x4F20A400, V31, edi, 0
+    RRR 0x4E61D800, V31, V31, 0
+    RRR 0x4F20A400, V31 - 1, esi, 0
+    RRR 0x4E61D800, V31 - 1, V31 - 1, 0
+    RRR 0x6E60FC00, V31 - 1, V31 - 1, V31
+    RRR 0x4EE1B800, V31 - 1, V31 - 1, 0
+    RRR 0x4EA12800, r12d, V31 - 1, 0
+    jmp .r
 
 .mulh:
     cmp word [rbx + N_AUX], 0

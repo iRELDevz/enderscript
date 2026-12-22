@@ -780,6 +780,8 @@ cpu_info:
     mov dword [ci_flag], 0
     mov dword [ci_out], -1
     movzx eax, byte [rbx + N_OP]
+    cmp eax, O_VQUO
+    je .quo
     cmp eax, O_INPUT
     je .out
     cmp eax, O_STREQ
@@ -793,6 +795,11 @@ cpu_info:
 .call:
     mov dword [ci_late], R_CALL
 .r:
+    ret
+.quo:
+    cmp word [rbx + N_AUX], 0
+    jne .r
+    mov dword [ci_flag], CI_EARLY
     ret
 .out:
     mov dword [ci_late], R_CALL

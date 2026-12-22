@@ -51,6 +51,7 @@
 %define O_PI      18    ; a dengan jangkauan [c, d], ga ada kodenya
 %define O_PHI     19    ; a = arg pertama, b = marker pemiliknya
 %define O_MULH    20    ; simd: separo atas a * b (tanpa tanda). aux 1: lajur 32 bit tapi isinya muat 16
+%define O_VQUO    21    ; simd: a / b, dua-duanya isinya bebas. aux 1: semuanya di bawah 2^24, cukup float
 %define O_PUREEND 21    ; op biasa sampai sini
 %define O_VSPLAT  22    ; a disebar ke semua lajur, aux 1: + 0 1 2 3 .., aux 2: - 0 1 2 3 ..
 %define O_VSUM    23    ; jumlah semua lajur 32 bit a
