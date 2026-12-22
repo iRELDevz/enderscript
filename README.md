@@ -15,24 +15,14 @@ EnderScript compiles straight to machine code, with no interpreter, VM, garbage 
 
 ### Fast
 
-The compiler applies optimizations aimed at loops and arithmetic. Not every architecture has all of them yet:
+The compiler applies optimizations aimed at loops and arithmetic. All of them come from one shared source, so every target gets the same ones:
 
-| Optimization | x86 | x64 | ARM64 |
-|---|---|---|---|
-| Constant division without `idiv` | yes | yes | yes |
-| Loop counters in registers | yes | yes | yes |
-| Branchless conditions | yes | yes | yes |
-| Array index check skipped when provably in range | yes | yes | yes |
-| Variables promoted to registers in hot loops | yes | yes | - |
-| Unsigned division when a value is provably non-negative | yes | yes | - |
-| Array fill with `rep stosd` | yes | yes | - |
-| Sieve mark loop with one hoisted range check | yes | yes | - |
-| Zero count with SSE | yes | yes | - |
-| LCG loops run several iterations per pass | yes | yes | - |
-| General loop unrolling and SIMD | - | yes | - |
-| Loops computed with a closed formula | - | yes | - |
-
-ARM64 currently has only the basic optimizations, so ARM64 programs are slower than x86 and x64.
+- Loops run 4, 8, or 16 iterations at a time with SIMD (SSE2, NEON), including outer loops such as in matrix multiplication.
+- Loops are unrolled to match the pattern of `i % m`, so most of the `if`s in the body disappear.
+- Value ranges are tracked through loops and conditions. Array index checks, sign handling, and branches that can never happen are dropped.
+- Arrays whose values fit are stored in 1 or 2 bytes per element.
+- Division and `%` by a constant never use a divide instruction. Chains of `%` are merged, and "divisible by" is tested without computing the remainder.
+- Variables and loop counters live in registers, and short `if`s become branchless code.
 
 Benchmark results on Windows 32-bit (ms, fastest run, every language produces exactly the same output):
 
@@ -62,8 +52,8 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Small
 
-- The Windows x64 compiler is only 59 KB, x86 is 61 KB, and ARM64 is 58 KB.
-- The program `print>>"halo"` becomes a 3.5 KB exe.
+- The compiler is a single file: 76 KB for Windows x64, 108 KB for x86, and 101 KB for ARM64.
+- The program `print>>"halo"` becomes a 3 KB exe.
 
 ### Easy to remember
 
@@ -88,32 +78,29 @@ Functions and decimal numbers.
 
 ## Target
 
-| Folder | Target | Output |
+| CPU | Windows | Linux |
 |---|---|---|
-| `src/x86` | Windows x86 (32-bit) | PE32 |
-| `src/x64` | Windows x64, Linux x64 | PE32+, ELF64 |
-| `src/arm64` | Windows ARM64, Linux ARM64 | PE32+ ARM64, ELF64 |
+| x64 | PE32+ | ELF64 |
+| x86 (32-bit) | PE32 | ELF32 |
+| ARM64 | PE32+ ARM64 | ELF64 |
 
-One source folder per CPU is shared by Windows and Linux. Linux x64 and Linux ARM64 pass the full test suite on real Linux (GitHub Actions). Linux x86 is not supported yet. On Linux, build with `pwsh ./build.ps1 -Arch x64` or `-Arch arm64` (needs `ld`, plus `nasm` for x64 or `cc` for ARM64).
+All six targets are built from the same source in `src`, with the same version, features, and optimizations. The full test suite runs for each of them on real Windows and Linux machines, x64 and ARM64 alike (GitHub Actions).
 
 ## Download
 
-Get the `ender.exe` for your machine from the [releases](https://github.com/iRELDevz/enderscript/releases) page. Nothing to install. Releases currently ship x86 and x64. ARM64 builds but has not been run on real ARM hardware yet, so it is not released.
+Get the `ender.exe` for your machine from the [releases](https://github.com/iRELDevz/enderscript/releases) page. Nothing to install. Releases currently ship Windows x86 and x64. For the other targets, build it yourself: it takes one command.
 
 ## Build it yourself
 
-Requirements:
-- x86: NASM, MinGW binutils (`ld`, `dlltool`)
-- x64: NASM, GCC MinGW-w64
-- ARM64: LLVM (`clang`, `lld-link`, `llvm-dlltool`)
+The only requirement is [NASM](https://www.nasm.us). No C compiler, linker, or SDK.
 
 ```
+.\build.ps1
 .\build.ps1 -Arch x86
-.\build.ps1 -Arch x64
-.\build.ps1 -Arch arm64
+.\build.ps1 -Os linux -Arch arm64
 ```
 
-The result is at `build\windows-<arch>\ender.exe`.
+Without parameters it builds for the machine it runs on. Any target can be built from any machine. The result is at `build\<os>-<arch>\ender.exe`, or `ender` for Linux. On Linux, run it with `pwsh ./build.ps1`.
 
 ## Usage
 
@@ -420,24 +407,14 @@ EnderScript itu bahasa yang langsung di-compile jadi machine code. ga ada interp
 
 ### kenceng
 
-compilernya punya optimasi khusus buat loop sama aritmetika. belom semua arch punya semuanya:
+compilernya punya optimasi yang ngincer loop sama hitung-hitungan. semuanya dari satu sumber yang dipake bareng, jadi tiap target dapet yang sama:
 
-| optimasi | x86 | x64 | arm64 |
-|---|---|---|---|
-| bagi konstanta tanpa `idiv` | ada | ada | ada |
-| counter loop di register | ada | ada | ada |
-| kondisi tanpa cabang | ada | ada | ada |
-| cek index array dilewatin kalo kebukti aman | ada | ada | ada |
-| variabel di loop panas dipindah ke register | ada | ada | - |
-| bagi unsigned kalo nilainya kebukti ga negatif | ada | ada | - |
-| isi array pake `rep stosd` | ada | ada | - |
-| loop tandain sieve dengan cek batas sekali di depan | ada | ada | - |
-| ngitung nol pake SSE | ada | ada | - |
-| loop lcg jalan beberapa iterasi sekaligus | ada | ada | - |
-| unroll loop umum sama SIMD | - | ada | - |
-| loop yang diitung langsung pake rumus | - | ada | - |
-
-arm64 sekarang baru punya optimasi dasar, jadi program arm64 masih lebih lambat dari x86 sama x64.
+- loop jalan 4, 8, atau 16 putaran sekaligus pake SIMD (SSE2, NEON), loop luar kayak di perkalian matriks juga bisa.
+- loop dibuka ngikutin pola `i % m`, jadi kebanyakan `if` di badannya ilang.
+- jangkauan nilai dilacak lewat loop sama kondisi. cek index array, urusan tanda, sama cabang yang ga mungkin kejadian dibuang.
+- array yang isinya muat disimpen 1 atau 2 byte per elemen.
+- bagi sama `%` angka tetap ga pernah pake instruksi bagi. rantai `%` digabung, cek "habis dibagi" ga perlu ngitung sisanya.
+- variabel sama counter loop tinggal di register, `if` pendek jadi kode tanpa cabang.
 
 hasil bench di windows 32-bit (ms, ambil yang paling cepet, output semua bahasa sama persis):
 
@@ -467,8 +444,8 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### kecil
 
-- compiler windows x64 cuma 59 KB, x86 61 KB, arm64 58 KB.
-- program `print>>"halo"` jadinya exe 3.5 KB.
+- compilernya cuma satu file: 76 KB buat windows x64, 108 KB buat x86, 101 KB buat arm64.
+- program `print>>"halo"` jadinya exe 3 KB.
 
 ### gampang diinget
 
@@ -493,32 +470,29 @@ fungsi sama bilangan pecahan.
 
 ## target
 
-| folder | target | output |
+| cpu | windows | linux |
 |---|---|---|
-| `src/x86` | windows x86 (32-bit) | PE32 |
-| `src/x64` | windows x64, linux x64 | PE32+, ELF64 |
-| `src/arm64` | windows arm64, linux arm64 | PE32+ arm64, ELF64 |
+| x64 | PE32+ | ELF64 |
+| x86 (32-bit) | PE32 | ELF32 |
+| arm64 | PE32+ arm64 | ELF64 |
 
-satu folder sumber per cpu dipake bareng windows sama linux. linux x64 sama linux arm64 udah lolos semua test di linux beneran (GitHub Actions). linux x86 belom ada. di linux build pake `pwsh ./build.ps1 -Arch x64` atau `-Arch arm64` (butuh `ld`, plus `nasm` buat x64 atau `cc` buat arm64).
+enam target ini dibangun dari sumber yang sama di `src`, versinya sama, fiturnya sama, optimasinya sama. semua test dijalanin buat tiap target di mesin windows sama linux beneran, x64 maupun arm64 (GitHub Actions).
 
 ## download
 
-ambil `ender.exe` yang sesuai mesin lo dari halaman [releases](https://github.com/iRELDevz/enderscript/releases), ga perlu install apa-apa. rilis sekarang baru ada x86 sama x64. arm64 udah bisa di-build tapi belom pernah dijalanin di mesin arm beneran, jadi belom dirilis.
+ambil `ender.exe` yang sesuai mesin lo dari halaman [releases](https://github.com/iRELDevz/enderscript/releases), ga perlu install apa-apa. rilis sekarang baru ada windows x86 sama x64. target lain build sendiri aja, cuma satu perintah.
 
 ## build sendiri
 
-butuhnya:
-- x86: NASM, binutils MinGW (`ld`, `dlltool`)
-- x64: NASM, GCC MinGW-w64
-- arm64: LLVM (`clang`, `lld-link`, `llvm-dlltool`)
+cuma butuh [NASM](https://www.nasm.us). ga perlu compiler C, linker, atau SDK.
 
 ```
+.\build.ps1
 .\build.ps1 -Arch x86
-.\build.ps1 -Arch x64
-.\build.ps1 -Arch arm64
+.\build.ps1 -Os linux -Arch arm64
 ```
 
-hasilnya ada di `build\windows-<arch>\ender.exe`.
+tanpa parameter dia build buat mesin yang lagi dipake. target mana aja bisa di-build dari mesin mana aja. hasilnya di `build\<os>-<arch>\ender.exe`, atau `ender` kalo linux. di linux jalaninnya `pwsh ./build.ps1`.
 
 ## cara pake
 
@@ -825,24 +799,14 @@ EnderScript はインタプリタ、VM、ガベージコレクタ、大きなラ
 
 ### 速い
 
-コンパイラはループと算術に特化した最適化を行います。すべてのアーキテクチャにすべてがあるわけではありません:
+コンパイラはループと算術に的を絞った最適化を行います。すべて共通の 1 つのソースから来るため、どのターゲットでも同じ最適化が使われます:
 
-| 最適化 | x86 | x64 | ARM64 |
-|---|---|---|---|
-| `idiv` を使わない定数除算 | あり | あり | あり |
-| レジスタに置かれるループカウンタ | あり | あり | あり |
-| 分岐のない条件 | あり | あり | あり |
-| 範囲内と証明できる配列インデックスのチェック省略 | あり | あり | あり |
-| ホットループ内の変数のレジスタ割り当て | あり | あり | - |
-| 非負と証明できる値の符号なし除算 | あり | あり | - |
-| `rep stosd` による配列の埋め込み | あり | あり | - |
-| 範囲チェックを 1 回にまとめた sieve の印付けループ | あり | あり | - |
-| SSE によるゼロのカウント | あり | あり | - |
-| 複数の反復をまとめて実行する LCG ループ | あり | あり | - |
-| 一般的なループ展開と SIMD | - | あり | - |
-| 公式で直接計算されるループ | - | あり | - |
-
-ARM64 は現在基本的な最適化のみのため、ARM64 のプログラムは x86 や x64 より遅くなります。
+- SIMD (SSE2、NEON) でループの 4、8、16 反復をまとめて実行します。行列の積のような外側のループにも対応します。
+- `i % m` のパターンに合わせてループを展開し、本体の `if` のほとんどを取り除きます。
+- 値の範囲をループと条件を通して追跡し、配列インデックスのチェック、符号の処理、起こり得ない分岐を省きます。
+- 値が収まる配列は 1 要素あたり 1 または 2 バイトで格納します。
+- 定数による除算と `%` に除算命令を使いません。`%` の連鎖はまとめられ、「割り切れるか」は余りを計算せずに判定します。
+- 変数とループカウンタはレジスタに置かれ、短い `if` は分岐のないコードになります。
 
 Windows 32-bit でのベンチマーク結果 (ms、最速の実行、すべての言語で出力は完全に同じ):
 
@@ -872,8 +836,8 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### 小さい
 
-- Windows x64 版コンパイラはわずか 59 KB、x86 版は 61 KB、ARM64 版は 58 KB です。
-- `print>>"halo"` のプログラムは 3.5 KB の exe になります。
+- コンパイラは 1 ファイルだけです: Windows x64 版 76 KB、x86 版 108 KB、ARM64 版 101 KB。
+- `print>>"halo"` のプログラムは 3 KB の exe になります。
 
 ### 覚えやすい構文
 
@@ -898,32 +862,29 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ## ターゲット
 
-| フォルダ | ターゲット | 出力 |
+| CPU | Windows | Linux |
 |---|---|---|
-| `src/x86` | Windows x86 (32-bit) | PE32 |
-| `src/x64` | Windows x64, Linux x64 | PE32+, ELF64 |
-| `src/arm64` | Windows ARM64, Linux ARM64 | PE32+ ARM64, ELF64 |
+| x64 | PE32+ | ELF64 |
+| x86 (32-bit) | PE32 | ELF32 |
+| ARM64 | PE32+ ARM64 | ELF64 |
 
-CPU ごとのソースフォルダを Windows と Linux で共有しています。Linux x64 と Linux ARM64 は実機の Linux（GitHub Actions）で全テストに合格しています。Linux x86 はまだ未対応です。Linux では `pwsh ./build.ps1 -Arch x64` または `-Arch arm64` でビルドします（`ld` と、x64 は `nasm`、ARM64 は `cc` が必要）。
+6 つのターゲットはすべて `src` の同じソースからビルドされ、バージョン、機能、最適化も同じです。全テストをターゲットごとに、実機の Windows と Linux (x64 と ARM64、GitHub Actions) で実行しています。
 
 ## ダウンロード
 
-[releases](https://github.com/iRELDevz/enderscript/releases) ページから、お使いのマシンに合った `ender.exe` を入手してください。インストールは不要です。リリースは現在 x86 と x64 のみです。ARM64 はビルドできますが、まだ実機の ARM で実行していないためリリースしていません。
+[releases](https://github.com/iRELDevz/enderscript/releases) ページから、お使いのマシンに合った `ender.exe` を入手してください。インストールは不要です。リリースは現在 Windows x86 と x64 のみです。その他のターゲットはコマンド 1 つで自分でビルドできます。
 
 ## 自分でビルドする
 
-必要なもの:
-- x86: NASM、MinGW binutils (`ld`、`dlltool`)
-- x64: NASM、GCC MinGW-w64
-- ARM64: LLVM (`clang`、`lld-link`、`llvm-dlltool`)
+必要なのは [NASM](https://www.nasm.us) だけです。C コンパイラ、リンカ、SDK は不要です。
 
 ```
+.\build.ps1
 .\build.ps1 -Arch x86
-.\build.ps1 -Arch x64
-.\build.ps1 -Arch arm64
+.\build.ps1 -Os linux -Arch arm64
 ```
 
-結果は `build\windows-<arch>\ender.exe` に生成されます。
+パラメータなしの場合は実行中のマシン向けにビルドします。どのマシンからでもすべてのターゲットをビルドできます。結果は `build\<os>-<arch>\ender.exe` (Linux は `ender`) に生成されます。Linux では `pwsh ./build.ps1` で実行します。
 
 ## 使い方
 
@@ -1230,24 +1191,14 @@ EnderScript 直接编译为机器码，没有解释器、虚拟机、垃圾回�
 
 ### 快
 
-编译器针对循环和算术做了专门优化，但并非所有架构都已具备全部优化:
+编译器的优化主要针对循环和算术。所有优化都来自同一份共用源码，因此每个目标平台得到的优化完全相同:
 
-| 优化 | x86 | x64 | ARM64 |
-|---|---|---|---|
-| 不使用 `idiv` 的常量除法 | 有 | 有 | 有 |
-| 循环计数器保存在寄存器中 | 有 | 有 | 有 |
-| 无分支条件 | 有 | 有 | 有 |
-| 可证明在范围内时跳过数组下标检查 | 有 | 有 | 有 |
-| 热循环中的变量提升到寄存器 | 有 | 有 | - |
-| 可证明非负时使用无符号除法 | 有 | 有 | - |
-| 用 `rep stosd` 填充数组 | 有 | 有 | - |
-| 只做一次范围检查的 sieve 标记循环 | 有 | 有 | - |
-| 用 SSE 统计零 | 有 | 有 | - |
-| 一次执行多次迭代的 LCG 循环 | 有 | 有 | - |
-| 通用循环展开和 SIMD | - | 有 | - |
-| 用公式直接计算的循环 | - | 有 | - |
-
-ARM64 目前只有基本优化，因此 ARM64 程序比 x86 和 x64 慢。
+- 用 SIMD (SSE2、NEON) 一次执行 4、8 或 16 次迭代，矩阵乘法那样的外层循环也可以。
+- 按 `i % m` 的规律展开循环，循环体中的大部分 `if` 会消失。
+- 沿着循环和条件跟踪数值范围，去掉数组下标检查、符号处理和不可能发生的分支。
+- 值放得下的数组每个元素只用 1 或 2 字节存储。
+- 除以常量和对常量取 `%` 从不使用除法指令。连续的 `%` 会合并，判断"能否整除"无需计算余数。
+- 变量和循环计数器放在寄存器中，短的 `if` 变成无分支代码。
 
 Windows 32-bit 上的基准测试结果 (ms，取最快一次，所有语言的输出完全相同):
 
@@ -1277,8 +1228,8 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 小
 
-- Windows x64 编译器只有 59 KB，x86 版 61 KB，ARM64 版 58 KB。
-- 程序 `print>>"halo"` 生成的 exe 只有 3.5 KB。
+- 编译器只有一个文件: Windows x64 版 76 KB，x86 版 108 KB，ARM64 版 101 KB。
+- 程序 `print>>"halo"` 生成的 exe 只有 3 KB。
 
 ### 语法好记
 
@@ -1303,32 +1254,29 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ## 目标平台
 
-| 文件夹 | 目标 | 输出 |
+| CPU | Windows | Linux |
 |---|---|---|
-| `src/x86` | Windows x86 (32-bit) | PE32 |
-| `src/x64` | Windows x64, Linux x64 | PE32+, ELF64 |
-| `src/arm64` | Windows ARM64, Linux ARM64 | PE32+ ARM64, ELF64 |
+| x64 | PE32+ | ELF64 |
+| x86 (32-bit) | PE32 | ELF32 |
+| ARM64 | PE32+ ARM64 | ELF64 |
 
-每个 CPU 一个源码文件夹，Windows 和 Linux 共用。Linux x64 和 Linux ARM64 已在真实 Linux（GitHub Actions）上通过全部测试。Linux x86 暂不支持。在 Linux 上用 `pwsh ./build.ps1 -Arch x64` 或 `-Arch arm64` 构建（需要 `ld`，x64 还需要 `nasm`，ARM64 还需要 `cc`）。
+六个目标都由 `src` 中的同一份源码构建，版本、功能和优化完全一致。每个目标的完整测试都在真实的 Windows 和 Linux 机器上运行，x64 和 ARM64 都有 (GitHub Actions)。
 
 ## 下载
 
-从 [releases](https://github.com/iRELDevz/enderscript/releases) 页面下载适合你机器的 `ender.exe`，无需安装。目前发布版只提供 x86 和 x64。ARM64 可以构建，但尚未在真实 ARM 机器上运行，因此暂不发布。
+从 [releases](https://github.com/iRELDevz/enderscript/releases) 页面下载适合你机器的 `ender.exe`，无需安装。目前发布版只提供 Windows x86 和 x64。其他目标只需一条命令即可自行构建。
 
 ## 自行构建
 
-依赖:
-- x86: NASM、MinGW binutils (`ld`、`dlltool`)
-- x64: NASM、GCC MinGW-w64
-- ARM64: LLVM (`clang`、`lld-link`、`llvm-dlltool`)
+只需要 [NASM](https://www.nasm.us)，不需要 C 编译器、链接器或 SDK。
 
 ```
+.\build.ps1
 .\build.ps1 -Arch x86
-.\build.ps1 -Arch x64
-.\build.ps1 -Arch arm64
+.\build.ps1 -Os linux -Arch arm64
 ```
 
-生成的文件位于 `build\windows-<arch>\ender.exe`。
+不带参数时为当前机器构建，任何机器都可以构建任何目标。生成的文件位于 `build\<os>-<arch>\ender.exe`，Linux 下是 `ender`。在 Linux 上运行 `pwsh ./build.ps1`。
 
 ## 用法
 
