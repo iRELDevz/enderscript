@@ -25,6 +25,7 @@
 %define OUT_SIZE 65536
 %define RD_SIZE  65536
 %define IN_CHUNK 0x400000
+%define WIDE_MAX (RD_SIZE / 3)       ; satu huruf utf-16 paling banyak jadi 3 byte
 %define STK_TOP  (T_RVA - S_RVA - 64)
 %define MAX_FRAME 0x20000
 
@@ -182,8 +183,13 @@ p_line   equ PST(52)
 p_got    equ PST(56)
 p_pat    equ PST(64)            ; pola 16 byte buat ngisi array
 p_vsb    equ PST(80)
+p_outcon equ PST(96)            ; bukan nol = langsung ke layar / dari keyboard, bukan file atau pipe
+p_incon  equ PST(100)
+p_dec    equ PST(104)           ; huruf yang bytenya baru dateng sebagian + sisa bytenya
+p_need   equ PST(108)
 p_out    equ PST(0x100)
 p_rd     equ PST(0x10200)
+p_wide   equ PST(0x20300)       ; teks utf-16 buat konsol windows
 p_stack  equ PST(STK_TOP)
 %ifdef CPU_X86
 pc_true  equ PL(pt_true)
@@ -243,7 +249,7 @@ iatp_%1 equ PVA(pr_%1)
 %rotate 1
 %endrep
 %endmacro
-    P_IMPORTS GetStdHandle, WriteFile, ReadFile, VirtualAlloc, ExitProcess
+    P_IMPORTS GetStdHandle, WriteFile, ReadFile, VirtualAlloc, ExitProcess, GetConsoleMode, WriteConsoleW, ReadConsoleW
 %endif
 %define IATP iatp_
 %define VSB p_vsb
@@ -349,6 +355,7 @@ p_init:
     sub rsp, 64
     WIN GetStdHandle, -11
     mov [p_stdout], rax
+    WIN GetConsoleMode, rax, &[p_outcon]
     add rsp, 64
     pop rbx
     pop rbx
@@ -378,8 +385,92 @@ p_flush:
 p_send:
     sub rsp, 72
 %ifdef OS_WINDOWS
+    cmp dword [p_outcon], 0
+    jne .con
     mov edi, [p_outlen]
     WIN WriteFile, rsi, &[p_out], rdi, &[rsp + 48], 0
+    jmp .sent
+    ; konsol: utf-8 dituker ke utf-16 dulu, soalnya byte mentah dibaca pake codepage konsolnya
+.con:
+    mov [rsp + 56], rbx
+    lea rsi, [p_out]
+    mov ebx, [p_outlen]
+    add rbx, rsi
+    mov eax, [p_dec]
+    mov ecx, [p_need]
+.part:
+    lea rdi, [p_wide]
+.l:
+    cmp rsi, rbx
+    jae .show
+    lea rdx, [p_wide + WIDE_MAX * 2 - 4]
+    cmp rdi, rdx
+    ja .show
+    movzx edx, byte [rsi]
+    test ecx, ecx
+    jnz .more
+    inc rsi
+    mov eax, edx
+    cmp edx, 0x80
+    jb .put
+    cmp edx, 0xC2                   ; c0 sama c1 ga pernah sah
+    jb .bad
+    inc ecx
+    and eax, 0x1F
+    cmp edx, 0xE0
+    jb .l
+    inc ecx
+    and eax, 0x0F
+    cmp edx, 0xF0
+    jb .l
+    inc ecx
+    and eax, 7
+    cmp edx, 0xF8
+    jb .l
+.bad:
+    xor ecx, ecx
+    mov eax, 0xFFFD
+    jmp .put
+.more:
+    xor edx, 0x80
+    cmp edx, 0x40
+    jae .bad
+    inc rsi
+    shl eax, 6
+    or eax, edx
+    dec ecx
+    jnz .l
+    cmp eax, 0x10000
+    jb .put
+    cmp eax, 0x10FFFF
+    ja .bad
+    sub eax, 0x10000
+    mov edx, eax
+    shr edx, 10
+    add edx, 0xD800
+    mov [rdi], dx
+    add rdi, 2
+    and eax, 0x3FF
+    add eax, 0xDC00
+.put:
+    mov [rdi], ax
+    add rdi, 2
+    jmp .l
+.show:
+    mov [p_dec], eax
+    mov [p_need], ecx
+    lea rdx, [p_wide]
+    sub rdi, rdx
+    shr rdi, 1
+    jz .shown
+    mov rax, [p_stdout]
+    WIN WriteConsoleW, rax, &[p_wide], rdi, &[rsp + 48], 0
+    mov eax, [p_dec]
+    mov ecx, [p_need]
+    jmp .part
+.shown:
+    mov rbx, [rsp + 56]
+.sent:
 %else
     push rbx
     lea rbx, [p_out]
@@ -449,6 +540,7 @@ p_fail:
     sub rsp, 64
     WIN GetStdHandle, -12
     mov rsi, rax
+    mov dword [p_outcon], 0         ; pesannya ascii semua, ga perlu dituker
 %else
     mov esi, 2
 %endif
@@ -793,13 +885,107 @@ p_refill:
     WIN GetStdHandle, -10
     mov [p_stdin], rax
     mov rsi, rax
+    WIN GetConsoleMode, rsi, &[p_incon]
 .h:
     mov dword [rsp + 48], 0
+    cmp dword [p_incon], 0
+    jne .key
     WIN ReadFile, rsi, &[p_rd], RD_SIZE, &[rsp + 48], 0
     mov ecx, 0
     test eax, eax
     jz .set
     mov ecx, [rsp + 48]
+    jmp .set
+    ; keyboard: windows ngasih utf-16, dituker ke utf-8 biar sama kayak input dari file
+.key:
+    WIN ReadConsoleW, rsi, &[p_wide], WIDE_MAX - 1, &[rsp + 48], 0
+    mov ecx, 0
+    test eax, eax
+    jz .set
+    mov ecx, [rsp + 48]
+    test ecx, ecx
+    jz .set
+    ; kepotong di tengah huruf yang makan dua tempat: ambil satu lagi
+    lea rdi, [p_wide]
+    lea rdi, [rdi + rcx * 2]
+    movzx eax, word [rdi - 2]
+    and eax, 0xFC00
+    cmp eax, 0xD800
+    jne .whole
+    mov dword [rsp + 52], 0
+    WIN ReadConsoleW, rsi, rdi, 1, &[rsp + 52], 0
+    mov ecx, [rsp + 48]
+    add ecx, [rsp + 52]
+.whole:
+    lea rsi, [p_wide]
+    lea rdi, [p_rd]
+    ; ctrl+z di awal baris artinya inputnya abis
+    cmp word [rsi], 26
+    jne .u
+    xor ecx, ecx
+.u:
+    test ecx, ecx
+    jz .typed
+    movzx eax, word [rsi]
+    add rsi, 2
+    dec ecx
+    cmp eax, 0x80
+    jb .u1
+    mov edx, eax
+    cmp eax, 0x800
+    jb .u2
+    and edx, 0xFC00
+    cmp edx, 0xD800
+    jne .u3
+    test ecx, ecx
+    jz .u3
+    movzx edx, word [rsi]
+    sub edx, 0xDC00
+    cmp edx, 0x400
+    jae .u3
+    add rsi, 2
+    dec ecx
+    sub eax, 0xD800
+    shl eax, 10
+    lea eax, [rax + rdx + 0x10000]
+    mov edx, eax
+    shr edx, 18
+    or edx, 0xF0
+    mov [rdi], dl
+    inc rdi
+    mov edx, eax
+    shr edx, 12
+    and edx, 0x3F
+    or edx, 0x80
+    jmp .um
+.u3:
+    mov edx, eax
+    shr edx, 12
+    or edx, 0xE0
+.um:
+    mov [rdi], dl
+    inc rdi
+    mov edx, eax
+    shr edx, 6
+    and edx, 0x3F
+    or edx, 0x80
+    jmp .ul
+.u2:
+    shr edx, 6
+    or edx, 0xC0
+.ul:
+    mov [rdi], dl
+    inc rdi
+    and eax, 0x3F
+    or eax, 0x80
+.u1:
+    mov [rdi], al
+    inc rdi
+    jmp .u
+.typed:
+    lea rcx, [p_rd]
+    sub rdi, rcx
+    mov ecx, edi
 %else
     lea rsi, [p_rd]
 %ifdef CPU_X64
@@ -947,6 +1133,18 @@ p_number:
 %ifdef CPU_ARM64
     align 16, db 0
 p_iota  db 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 ; nomor lajur simd
+%endif
+%ifdef OS_WINDOWS
+; loop pendek bisa beda 40% cuma gara-gara posisinya di blok 64 byte. sisa bagi panjang cetakannya dikunci,
+; jadi ngubah runtime ga ikut ngubah kecepatan program
+%ifdef CPU_X64
+%define P_SLOT 55
+%elifdef CPU_X86
+%define P_SLOT 57
+%else
+%define P_SLOT 16
+%endif
+    times (P_SLOT - ($ - tp_start)) & 63 db 0
 %endif
 tp_end:
 CODE_AFTER_RODATA
