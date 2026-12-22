@@ -210,7 +210,7 @@ FUNC b_loop, 48
     ret
 
 ; satu loop beneran, isinya dari lc_*
-FUNC loop_core, 104
+FUNC loop_core, 112
     mov eax, [lc_from]
     mov [L(0)], eax
     mov eax, [lc_to]
@@ -280,6 +280,8 @@ FUNC loop_core, 104
     call .bodies
     jmp .close
 .real:
+    mov eax, [ver_no]
+    mov [L(104)], eax
     mov ecx, 2
     mov edx, [L(12)]
     mov r8d, [L(8)]
@@ -494,6 +496,14 @@ FUNC loop_core, 104
     inc esi
     jmp .latch_l
 .decide:
+    cmp dword [sweep], 0
+    jne .hoisted
+    mov eax, [rbx + CF_MARK]
+    mov [vx_mark], eax
+    mov [vx_end], edi
+    mov ecx, [L(104)]
+    call hoist
+.hoisted:
     mov rax, [L(72)]
     test rax, rax
     jz .exit
