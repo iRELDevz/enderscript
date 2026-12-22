@@ -162,6 +162,7 @@ add_ri:
 
 ; bandingin register ecx sama angka edx
 cmp_ri:
+    mov dword [fl_node], 0
     cmp ecx, WZR
     je .big
     mov eax, edx
@@ -469,6 +470,7 @@ is_const:
 
 ; rcx = label di cetakan, eax = 0x94000000 (bl) atau 0x14000000 (b)
 c_rel:
+    mov dword [fl_node], 0
     push rax
     lea rax, [tp_start]
     sub rcx, rax
@@ -692,6 +694,9 @@ FUNC c_swap
 ; ecx = node kondisi -> eax = kondisi yang bener kalo nilainya bukan nol
 FUNC c_cond
     mov esi, ecx
+    mov eax, [fl_cc]
+    cmp ecx, [fl_node]
+    je .r
     mov ebx, ecx
     add rbx, [ir]
     movzx eax, byte [rbx + N_OP]
@@ -740,6 +745,9 @@ FUNC c_cond
     RRR 0x6B000000, WZR, edi, eax
 .done:
     mov eax, r12d
+    mov [fl_node], esi
+    mov [fl_cc], eax
+.r:
     ENDF
 ; test a, b dari node and rbx
 .test:

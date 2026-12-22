@@ -495,7 +495,121 @@ FUNC ra_clean
     jne .c2
     or byte [rcx + N_FL], FL_FUSE
     jmp .c2
+
+    ; hitungan enteng diturunin sampai tepat sebelum pemakai pertamanya: registernya kepake
+    ; lebih sebentar. bahannya boleh satu yang jadi hidup lebih lama, itu cuma tukeran
 .number:
+    mov esi, H_FIRST
+    mov edi, 1
+.k1:
+    call .step
+    jz .k2
+    mov [rbx + N_POS], edi
+    add edi, 64                     ; dikasih jarak biar masih bisa disisipin
+    cmp byte [rbx + N_OP], O_UMULH
+    ja .k1
+    mov dword [rbx + N_SEG], 0      ; pemakai pertama
+    mov dword [rbx + N_W], 0        ; posisi pemakai terakhir
+    jmp .k1
+.k2:
+    mov esi, H_LAST
+    ND rbx, esi
+    mov esi, [rbx + N_PREV]
+.k:
+    cmp esi, H_FIRST
+    je .renum
+    ND rbx, esi
+    mov r15d, [rbx + N_PREV]
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_ADD
+    jb .k_use
+    cmp eax, O_SAR
+    jbe .k_ok
+    cmp eax, O_CMP
+    je .k_ok
+    cmp eax, O_SEL
+    jne .k_use
+.k_ok:
+    test byte [rbx + N_FL], FL_VEC | FL_FUSE
+    jnz .k_use
+    mov r12d, [rbx + N_SEG]
+    test r12d, r12d
+    jz .k_use
+    cmp r12d, [rbx + N_NEXT]
+    je .k_use
+    ND r13, r12d
+    mov eax, [r13 + N_RG]
+    cmp eax, [rbx + N_RG]
+    jne .k_use
+    movzx eax, byte [r13 + N_OP]
+    cmp eax, O_ARG
+    jb .k_go
+    cmp eax, O_IF
+    je .k_go
+    cmp eax, O_STORE
+    je .k_go
+    cmp eax, O_CHECK
+    jne .k_use
+.k_go:
+    movzx eax, byte [rbx + N_OP]
+    call op_uses
+    mov r14d, eax
+    xor edi, edi
+    mov eax, [rbx + N_A]
+    call .lives
+    test r14d, 2
+    jz .k_move
+    mov eax, [rbx + N_B]
+    call .lives
+    test r14d, 4
+    jz .k_move
+    mov eax, [rbx + N_C]
+    call .lives
+.k_move:
+    cmp edi, 1
+    ja .k_use
+    ; nomor posisi di antara pemakainya sama node sebelumnya
+    ND rcx, [r13 + N_PREV]
+    mov ecx, [rcx + N_POS]
+    mov eax, [r13 + N_POS]
+    sub eax, ecx
+    shr eax, 1
+    jz_ eax, .k_use
+    add eax, ecx
+    mov [rbx + N_POS], eax
+    mov eax, [rbx + N_PREV]
+    mov ecx, [rbx + N_NEXT]
+    ND rdx, eax
+    mov [rdx + N_NEXT], ecx
+    ND rdx, ecx
+    mov [rdx + N_PREV], eax
+    mov [ins_at], r12d
+    mov rax, rbx
+    mov edx, esi
+    call nd_link
+.k_use:
+    ; catat bahannya
+    movzx eax, byte [rbx + N_OP]
+    call op_uses
+    mov r14d, eax
+    test r14d, 1
+    jz .k_b
+    mov eax, [rbx + N_A]
+    call .used
+.k_b:
+    test r14d, 2
+    jz .k_c
+    mov eax, [rbx + N_B]
+    call .used
+.k_c:
+    test r14d, 4
+    jz .k_n
+    mov eax, [rbx + N_C]
+    call .used
+.k_n:
+    mov esi, r15d
+    jmp .k
+.renum:
     mov esi, H_FIRST
     mov edi, 1
 .n:
@@ -517,6 +631,49 @@ FUNC ra_clean
     inc edi
     mov [ra_npos], edi
     ENDF
+; node eax kepake di node rbx (nomor esi)
+.used:
+    test eax, eax
+    jz .us_r
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_UMULH
+    ja .us_r
+    mov eax, [rcx + N_SEG]
+    test eax, eax
+    jz .us_first
+    ND rdx, eax
+    mov eax, [rdx + N_POS]
+    cmp eax, [rbx + N_POS]
+    jb .us_last
+.us_first:
+    mov [rcx + N_SEG], esi
+.us_last:
+    mov eax, [rbx + N_POS]
+    cmp eax, [rcx + N_W]
+    jbe .us_r
+    mov [rcx + N_W], eax
+.us_r:
+    ret
+; edi + 1 kalo node eax udah ga hidup lagi di pemakai pertama rbx (r13)
+.lives:
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_CONST
+    je .li_r
+    cmp byte [rcx + N_OP], O_UMULH
+    ja .li_no
+    mov eax, [r13 + N_POS]
+    cmp [rcx + N_W], eax
+    jae .li_r
+    ; dari luar loop: hidup terus sepanjang loop
+    ND rcx, [rcx + N_RG]
+    ND rdx, [rbx + N_RG]
+    mov ecx, [rcx + RG_DEP]
+    cmp ecx, [rdx + RG_DEP]
+    jb .li_r
+.li_no:
+    inc edi
+.li_r:
+    ret
 ; node ecx cuma dipake sekali, di region yang sama kayak rbx, dan belum digabung? z kalo iya. rcx = alamatnya
 .single:
     add rcx, [ir]
