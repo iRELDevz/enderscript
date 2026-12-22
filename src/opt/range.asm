@@ -153,7 +153,7 @@ FUNC phi_check, 16
     mov edx, edi
     call delta_of
     test eax, eax
-    jz .widen
+    jz .times
     mov eax, [rbx + N_A]
     ND rcx, eax
     mov eax, [rcx + N_A]
@@ -179,6 +179,44 @@ FUNC phi_check, 16
     jl .d_set
     cmp r15d, [rbx + N_HI]
     jle .r
+    jmp .d_set
+.times:
+    ; x = x * k yang putarannya dikit: paling gede awal * k * k ..
+    mov eax, esi
+    call strip
+    mov eax, [rcx + N_A]
+    cmp byte [rcx + N_OP], O_SHL
+    je .t_shl
+    cmp byte [rcx + N_OP], O_MUL
+    jne .widen
+    ND r8, [rcx + N_B]
+    cmp byte [r8 + N_OP], O_CONST
+    jne .widen
+    mov r8d, [r8 + N_LO]
+    jmp .t_k
+.t_shl:
+    mov ecx, [rcx + N_C]
+    mov r8d, 1
+    shl r8d, cl
+.t_k:
+    cmp r8d, 1
+    jle .widen
+    call strip
+    cmp eax, edi
+    jne .widen
+    ND rcx, [rbx + N_A]
+    ND rcx, [rcx + N_A]
+    mov r14d, [rcx + N_LO]
+    mov r15d, [rcx + N_HI]
+    test r14d, r14d
+    js .widen
+.t_l:
+    dec r13d
+    jle .d_ok
+    IMULO r15d, r8d, .widen
+    test r15d, r15d
+    jnz .t_l
+    jmp .d_ok
 .d_set:
     mov dword [pl_again], 1
     mov rcx, r12
