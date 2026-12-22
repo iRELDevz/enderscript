@@ -7,7 +7,6 @@ v_avx   resd 1                  ; 1 = lagi nulis versi avx2
 CODE
 
 %define VX (X0F | X66)
-%define P_IOTA (p_iota - tp_start + IMG_VA)
 
 ; instruksi simd register ke register: opcode, tujuan (sekalian asal pertama), asal
 %macro VRR 3
@@ -70,6 +69,9 @@ vins1:
 RODATA
 ; eax ecx edx rusak, z = ga bisa. bytenya sama di x64 sama x86
 av_probe:
+%ifdef NO_AVX2                  ; buat ngetes versi sse2-nya doang
+    db 0x31, 0xC0, 0xC3
+%endif
     db 0x53                                 ; push rbx
     db 0xB8, 1, 0, 0, 0, 0x0F, 0xA2         ; cpuid 1
     db 0x81, 0xE1, 0, 0, 0, 0x18            ; ecx & (osxsave | avx)
@@ -82,6 +84,10 @@ av_probe:
     db 0xF6, 0xC3, 0x20                     ; test bl, avx2
     db 0x5B, 0xC3                           ; pop rbx, ret
     db 0x31, 0xC0, 0x5B, 0xC3               ; .no: xor eax, eax / pop rbx / ret
+; nomor lajur, ikut ditulis di sini biar program tanpa simd ga ngangkut ini
+av_iota:
+    db 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+    db 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
 av_probe_end:
 CODE_AFTER_RODATA
 
@@ -794,7 +800,9 @@ FUNC v_value, 16
     cmp word [rbx + N_AUX], 0
     je .r
     ; + 0 1 2 3 ..
-    mov ecx, P_IOTA
+    mov rcx, [av_ptr]
+    sub rcx, [g_image]
+    add ecx, av_iota - av_probe + IMG_VA
     call rm_abs
     cmp dword [v_avx], 0
     je .io_sse
