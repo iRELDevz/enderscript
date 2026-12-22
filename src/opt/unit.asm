@@ -369,7 +369,14 @@ FUNC do_unit
     mov dword [vec_off], 0
 .fresh:
     call pt_reset
+    mov dword [pl_no], 0
+    mov dword [pl_again], 1
 .try:
+    mov eax, [pl_again]
+    xor eax, 1
+    mov [pl_good], eax
+    mov dword [pl_want], 0
+    inc dword [pl_no]
     inc dword [pl_try]
     mov dword [pl_again], 0
     mov dword [pl_new], 0
@@ -387,6 +394,7 @@ FUNC do_unit
     call b_range
     mov eax, [pl_again]
     or eax, [pl_new]
+    or eax, [pl_want]
     test eax, eax
     jz .built
     ; ada tebakan yang meleset atau keputusan loop yang baru: ulang dari awal

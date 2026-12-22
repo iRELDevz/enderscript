@@ -100,6 +100,15 @@ FUNC b_loop, 56
     jmp .ret
 
 .while:
+    ; terakhir kali udah kebukti, dan ga ada tebakan yang meleset: badannya boleh disalin dua kali
+    mov eax, [rbx + PT_HI]
+    inc eax
+    cmp eax, [pl_no]
+    jne .w_plain
+    cmp dword [pl_good], 0
+    je .w_plain
+    mov dword [rbx + PT_CNT], 2
+.w_plain:
     ; ga pakai counter: kondisi keluarnya dicek dulu sekali, sisanya di ujung putaran
     mov ecx, [L(0)]
     mov edx, [L(4)]
@@ -257,7 +266,8 @@ FUNC b_loop, 56
     mov eax, [L(8) + 24]
     mov [lc_while], eax
     mov [lc_plan], rbx
-    mov dword [lc_step], 1
+    mov eax, [rbx + PT_CNT]
+    mov [lc_step], eax
     mov [lc_count], r15d
     ND rcx, r15d
     mov eax, [rcx + N_HI]
@@ -681,8 +691,18 @@ FUNC loop_core, 128
     mov edx, 1
     call wh_ends
     test eax, eax
-    jnz .no_closed
     mov rax, [L(72)]
+    jz .wrong
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    call wh_small
+    jz .no_closed
+    mov rax, [L(72)]
+    mov ecx, [pl_no]
+    mov [rax + PT_HI], ecx
+    mov dword [pl_want], 1
+    jmp .no_closed
+.wrong:
     mov dword [rax + PT_SAFE], 0
     mov dword [pl_new], 1
     jmp .no_closed
@@ -856,7 +876,17 @@ FUNC loop_core, 128
     cmp dword [dead], 0
     jne .copies_r
     cmp ebx, [L(60) + 32]
-    jb .copy
+    jae .copies_r
+    mov ecx, [L(120) + 32]
+    test ecx, ecx
+    jz .copy
+    ; loop tanpa counter: kondisi keluarnya dicek di antara salinan
+    call b_cond
+    mov ecx, eax
+    mov rdx, [rsp + 16]
+    call b_br_if
+    cmp dword [dead], 0
+    je .copy
 .copies_r:
     pop rax
     mov [fc_u], eax

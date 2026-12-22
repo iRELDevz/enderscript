@@ -182,11 +182,42 @@ use_tab:
 CODE_AFTER_RODATA
 
 ; x / k sama x % k dengan k yang sama: baginya sekali aja, sisanya x - hasil * k.
+; (x / j) % k juga nyambung sama x / (j * k).
 ; daftarnya dibaca urut, jadi yang ketemu duluan pasti udah kehitung kalo regionnya masih seinduk
 SD_MAX equ 64
 BSS
-sd_tab resd SD_MAX * 2          ; node bagi / sisa bagi, node hasil baginya (0 = belum ada)
+sd_tab resd SD_MAX * 4          ; node bagi / sisa bagi, node hasil baginya (0 = belum ada), x sama k-nya
 CODE
+; x / k atau x % k di rcx (k konstan) -> eax = x aslinya, edx = k. (y / j) % k dianggap y sama j * k
+sd_key:
+    push rbx
+    push rsi
+    mov rbx, rcx
+    ND rcx, [rbx + N_B]
+    mov esi, [rcx + N_LO]
+    mov eax, [rbx + N_A]
+    call strip
+    cmp byte [rcx + N_OP], O_DIV
+    jne .r
+    mov rbx, rcx
+    ND rcx, [rbx + N_B]
+    cmp byte [rcx + N_OP], O_CONST
+    jne .r
+    mov edx, [rcx + N_LO]
+    cmp edx, 0
+    jle .r
+    cmp esi, 0
+    jle .r
+    IMULO edx, esi, .r
+    mov esi, edx
+    mov eax, [rbx + N_A]
+    call strip
+.r:
+    mov edx, esi
+    pop rsi
+    pop rbx
+    ret
+
 FUNC share_div, 8
     mov esi, H_FIRST
     xor edi, edi                    ; banyaknya yang udah lewat
@@ -209,9 +240,9 @@ FUNC share_div, 8
     add rax, [ir]
     cmp byte [rax + N_OP], O_CONST
     jne .l
-    mov r12d, [rax + N_LO]
-    mov eax, [rbx + N_A]
-    call strip
+    mov rcx, rbx
+    call sd_key
+    mov r12d, edx
     mov r13d, eax
     lea r14, [sd_tab]
     mov r15d, edi
@@ -221,18 +252,11 @@ FUNC share_div, 8
 .find:
     test r15d, r15d
     jz .add
-    mov eax, [r14]
-    ND rcx, eax
-    mov eax, [rcx + N_B]
-    add rax, [ir]
-    cmp [rax + N_LO], r12d
+    cmp [r14 + 12], r12d
     jne .next
-    mov [L(0)], rcx
-    mov eax, [rcx + N_A]
-    call strip
-    cmp eax, r13d
+    cmp [r14 + 8], r13d
     jne .next
-    mov rcx, [L(0)]
+    ND rcx, [r14]
     ; satu bagi, satu sisa
     movzx eax, byte [rcx + N_OP]
     cmp al, [rbx + N_OP]
@@ -248,15 +272,19 @@ FUNC share_div, 8
     test eax, eax
     jnz .up
 .next:
-    add r14, 8
+    add r14, 16
     dec r15d
     jmp .find
 .add:
     mov eax, edi
     and eax, SD_MAX - 1
+    shl eax, 4
     lea rcx, [sd_tab]
-    mov [rcx + rax * 8], esi
-    mov dword [rcx + rax * 8 + 4], 0
+    add rcx, rax
+    mov [rcx], esi
+    mov dword [rcx + 4], 0
+    mov [rcx + 8], r13d
+    mov [rcx + 12], r12d
     inc edi
     jmp .l
 .hit:
@@ -314,6 +342,22 @@ FUNC share_div, 8
     mov dword [rax + N_HI], INT_MAX
     mov esi, edx
     call nd_link
+    ; langsung dari x, ga usah nunggu x / j
+    mov rcx, rbx
+    call sd_key
+    ND rcx, [rbx + N_B]
+    cmp edx, [rcx + N_LO]
+    je .direct
+    mov eax, [rbx + N_A]
+    call strip
+    mov eax, [rcx + N_A]
+    ND rcx, esi
+    mov [rcx + N_A], eax
+    mov ecx, edx
+    call mk_const
+    ND rcx, esi
+    mov [rcx + N_B], eax
+.direct:
     mov eax, esi
     pop rsi
     pop rbx
