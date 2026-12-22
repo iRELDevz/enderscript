@@ -15,6 +15,7 @@ vec_order:
     db 0xFF
 ; kondisi kita -> nomor kondisi x86
 cc_tab db 4, 5, 12, 13, 14, 15, 2, 3, 6, 7
+       db 8, 9                         ; C_NEG, C_NEG ^ 1: tandanya doang
 CODE_AFTER_RODATA
 
 ; register yang punya bentuk 8-bit
@@ -96,7 +97,9 @@ FUNC ins
     cmp eax, 1
     jbe .fl_ok
 .fl_no:
-    mov dword [fl_node], 0
+    xor eax, eax
+    mov [fl_node], eax
+    mov [fl_val], eax
 .fl_ok:
     mov rdi, [o_ptr]
     test ebx, XV
@@ -531,6 +534,7 @@ alu_mi:
     or eax, [m_reg]
     jnz .gen
     mov [fl_node], eax
+    mov [fl_val], eax
     lea eax, [rbx * 8 + 5]
     call o1
     jmp .imm
@@ -579,7 +583,9 @@ alu_rn:
     mov edx, 1
 .id:
 %ifdef CPU_X86
-    mov dword [fl_node], 0
+    xor eax, eax
+    mov [fl_node], eax
+    mov [fl_val], eax
     lea eax, [rdx * 8 + 0x40]
     add eax, esi
     pop rsi
@@ -632,6 +638,7 @@ neg_r:
 ; panggil fungsi runtime. rcx = labelnya di cetakan
 c_call:
     mov dword [fl_node], 0
+    mov dword [fl_val], 0
     cmp dword [v_avx], 0
     je .go
     push rcx
@@ -966,6 +973,27 @@ FUNC c_swap
 
 ; ---- kondisi
 
+; kondisi ecx = tanda / nol dari nilai yang flag-nya masih ada? z kalo iya
+c_signed:
+    add rcx, [ir]
+    cmp byte [rcx + N_OP], O_CMP
+    jne .r
+    mov eax, [fl_val]
+    cmp eax, [rcx + N_A]
+    jne .r
+    mov eax, [rcx + N_B]
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .r
+    cmp dword [rax + N_LO], 0
+    jne .r
+    movzx eax, word [rcx + N_AUX]
+    cmp eax, C_GE
+    ja .r
+    cmp eax, eax
+.r:
+    ret
+
 ; ecx = node kondisi -> eax = kondisi yang bener kalo nilainya bukan nol
 FUNC c_cond
     mov esi, ecx
@@ -1020,6 +1048,14 @@ FUNC c_cond
     call alu_mi
     jmp .done
 .cmp:
+    mov ecx, esi
+    call c_signed
+    jne .cmp_go
+    cmp r12d, C_NE
+    jbe .done
+    xor r12d, C_LT ^ C_NEG
+    jmp .done
+.cmp_go:
     mov eax, r13d
     add rax, [ir]
     cmp byte [rax + N_OP], O_CONST
@@ -1138,6 +1174,10 @@ cpu_info:
     jbe .div
     cmp eax, O_SEL
     je .sel
+%ifdef CPU_X64
+    cmp eax, O_SQRT
+    je .sqrt
+%endif
     cmp eax, O_INPUT
     je .input
     cmp eax, O_STREQ
@@ -1164,6 +1204,13 @@ cpu_info:
 .input:
     mov dword [ci_out], 0
     jmp .call
+%ifdef CPU_X64
+.sqrt:
+    cmp word [rbx + N_AUX], 1
+    jne .r
+    mov dword [ci_first], R_A | R_D
+    ret
+%endif
 .div:
 %ifdef CPU_X64
     call mul_div
@@ -1479,9 +1526,14 @@ div_out:
     add rax, [ir]
     cmp byte [rax + N_OP], O_CONST
     je .const
+%ifdef CPU_X64
+    cmp byte [rax + N_OP], O_SQRT
+    je .edx
+%endif
     mov eax, 0
     cmp byte [rbx + N_OP], O_DIV
     je .r
+.edx:
     mov eax, 2
 .r:
     ret
@@ -1516,7 +1568,7 @@ FUNC c_value, 16
     cmp eax, O_VLAST
     je .vec
     cmp eax, O_SQRT
-    je .vec
+    je .sqrt
     cmp eax, O_LOADV
     je .loadv
     DST
@@ -1549,9 +1601,61 @@ FUNC c_value, 16
     je .streq
     jmp .r
 
+.sqrt:
+%ifdef CPU_X64
+    cmp word [rbx + N_AUX], 1
+    je .recip
+%endif
 .vec:
     call v_value
     jmp .r
+
+%ifdef CPU_X64
+.recip:
+    ; M = 2^62 / d dibuletin ke nol, terus dijauhin satu dari nol
+    DST
+    mov ecx, [rbx + N_A]
+    call rm_node
+    xor edx, edx
+    mov ecx, 0x63 | XW
+    call ins                        ; movsxd rax, d
+    mov eax, 0x74C08550             ; push rax / test eax, eax / jz ..
+    call o4
+    mov eax, 0x58016A0D             ; .. / push 1 / pop rax
+    call o4
+    mov eax, 0x3EE0C148             ; shl rax, 62
+    call o4
+    mov eax, 0xF748D231             ; xor edx, edx / idiv ..
+    call o4
+    mov eax, 0x485A243C             ; .. qword [rsp] / pop rdx / sar ..
+    call o4
+    mov eax, 0xC1                   ; .. rdx, 63
+    call o1
+    mov eax, 0xFA
+    call o1
+    mov eax, 0x3F
+    call o1
+    xor ecx, ecx
+    mov edx, 2
+    mov r8d, 1
+    call rm_bi
+    mov dword [m_disp], 1
+    mov edx, r12d
+    mov ecx, 0x8D | XW              ; lea r, [rax + rdx * 2 + 1]
+    call ins
+    xor eax, eax
+    mov [fl_node], eax
+    mov [fl_val], eax
+    cmp dword [rbx + N_LOC], LOC_STACK
+    jb .r
+    mov rcx, rbx
+    sub rcx, [ir]
+    call rm_node
+    mov edx, r12d
+    mov ecx, 0x89 | XW
+    call ins
+    jmp .r
+%endif
 
 .loadv:
     ; tetep di rumahnya: ga ada yang perlu dikerjain
@@ -1651,6 +1755,11 @@ FUNC c_value, 16
     mov edx, r12d
     mov r8d, edi
     call alu_rn
+.flagged:
+    ; tanda sama nol-nya hasil udah ada di flag
+    mov rcx, rbx
+    sub rcx, [ir]
+    mov [fl_val], ecx
     jmp .store
 
 ; satu bagian alamat dari node ecx
@@ -1731,7 +1840,7 @@ FUNC c_value, 16
     mov edx, r12d
     mov r8d, edi
     call alu_rn
-    jmp .store
+    jmp .flagged
 
 .bits:
     lea ecx, [rax - O_AND]
@@ -1783,7 +1892,7 @@ FUNC c_value, 16
     mov edx, r12d
     mov r8d, edi
     call alu_rn
-    jmp .store
+    jmp .flagged
 
 .mul:
     mov eax, edi
@@ -1854,7 +1963,7 @@ FUNC c_value, 16
     call mov_rn
     mov ecx, r12d
     call neg_r
-    jmp .store
+    jmp .flagged
 
 .shift:
     lea rdx, [sh_ops]
@@ -2007,6 +2116,9 @@ FUNC c_value, 16
     cmp dword [rbx + N_LOC], LOC_STACK
     jae .sel_e_cmp
     cmp [fl_node], esi
+    je .sel_e_cmp
+    mov ecx, esi
+    call c_signed
     je .sel_e_cmp
     mov ecx, r12d
     xor edx, edx
@@ -2400,6 +2512,10 @@ FUNC c_div, 16
     add rax, [ir]
     cmp byte [rax + N_OP], O_CONST
     je .const
+%ifdef CPU_X64
+    cmp byte [rax + N_OP], O_SQRT
+    je .recip
+%endif
     test byte [rbx + N_FL], FL_M1
     jz .plain
     ; -2147483648 / -1 bikin cpu ngambek
@@ -2448,6 +2564,51 @@ FUNC c_div, 16
     mov ecx, r12d
     call mov_rr
     jmp .r
+%ifdef CPU_X64
+.recip:
+    ; atas(4x * M), tambah satu kalo minus
+    test byte [rbx + N_FL], FL_UNS
+    jnz .rc_pos
+    mov eax, esi
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    je .rc_pos                      ; yang konstan diurus mov_ri, nanti dilebarin
+    mov ecx, esi
+    call rm_node
+    xor edx, edx
+    mov ecx, 0x63 | XW
+    call ins
+    jmp .rc_mul
+.rc_pos:
+    xor ecx, ecx
+    mov edx, esi
+    call mov_rn
+    test byte [rbx + N_FL], FL_UNS
+    jnz .rc_mul
+    mov eax, 0x48                   ; cdqe
+    call o1
+    mov eax, 0x98
+    call o1
+.rc_mul:
+    mov eax, 0x02E0C148             ; shl rax, 2
+    call o4
+    mov ecx, r14d
+    call rm_node
+    mov edx, 5
+    mov ecx, 0xF7 | XW
+    call ins
+    test byte [rbx + N_FL], FL_UNS
+    jnz .rc_out
+    mov eax, 0x48D08948             ; mov rax, rdx
+    call o4
+    mov eax, 0x013FE8C1             ; shr rax, 63
+    call o4
+    mov eax, 0xC2                   ; add edx, eax
+    call o1
+.rc_out:
+    mov edx, 2
+    jmp .put
+%endif
 .idiv:
     test byte [rbx + N_FL], FL_UNS
     jz .signed

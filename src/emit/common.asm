@@ -3,6 +3,8 @@
 
 BSS
 fl_node resd 1          ; kondisi yang hasilnya masih ada di flag cpu, 0 = ga ada
+fl_val  resd 1          ; x86: node yang tanda sama nol-nya masih ada di flag cpu
+fl_lab  resd 1          ; arm64: tempat label terakhir
 fl_cc   resd 1          ; benar kalo flagnya begini
 o_ptr    resq 1         ; tempat nulis berikutnya
 o_lim    resq 1
@@ -87,6 +89,8 @@ put_label:
     mov dword [fl_node], 0
     push rcx
     call o_pos
+    mov [fl_lab], eax
+    mov dword [fl_val], 0
     pop rcx
     mov rdx, [lab_tab]
     mov r8d, [o_pass]
@@ -210,6 +214,7 @@ FUNC emit_unit, 16
     mov dword [o_pass], 0
 .pass:
     mov dword [fl_node], 0
+    mov dword [fl_val], 0
     mov dword [lab_new], 0
     mov dword [o_slack], 0
     mov dword [fix_n], 0

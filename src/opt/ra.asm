@@ -529,6 +529,33 @@ FUNC ra_clean
     cmp eax, [rcx + N_USE]
     jne .c1
     or byte [rcx + N_FL], FL_FUSE
+    ; max / min: pas sama besar ngambil yang mana aja boleh, jadi pake kondisi yang ga usah liat nol
+    cmp eax, 1
+    jne .c1
+    cmp byte [rcx + N_OP], O_CMP
+    jne .c1
+    cmp byte [rbx + N_OP], O_SEL
+    jne .c1
+    movzx edx, word [rcx + N_AUX]
+    cmp edx, C_LE
+    jb .c1
+    test edx, 2
+    jnz .c1
+    mov eax, [rcx + N_A]
+    mov r8d, [rcx + N_B]
+    cmp eax, [rbx + N_B]
+    je .c_ab
+    cmp eax, [rbx + N_C]
+    jne .c1
+    cmp r8d, [rbx + N_B]
+    jne .c1
+    jmp .c_loose
+.c_ab:
+    cmp r8d, [rbx + N_C]
+    jne .c1
+.c_loose:
+    sub edx, 2
+    mov [rcx + N_AUX], dx
     jmp .c1
 .c2_start:
     ; tambah yang bisa nyatu jadi satu instruksi
@@ -1714,6 +1741,12 @@ FUNC ra_pick
 %endif
     mov dword [rbx + N_LOC], LOC_STACK
     mov ecx, 4
+%ifdef CPU_X64
+    cmp byte [rbx + N_OP], O_SQRT
+    jne .st_4
+    mov ecx, 8                      ; pengali 64-bit
+.st_4:
+%endif
     test byte [rbx + N_FL], FL_VEC
     jz .size
     mov dword [ra_vspill], 1

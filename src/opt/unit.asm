@@ -504,6 +504,9 @@ FUNC do_unit
     jmp .r
 .emit:
     call share_div
+%ifdef CPU_X64
+    call recip
+%endif
     call ra_run
     cmp dword [ra_vspill], 0
     je .fits

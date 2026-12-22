@@ -52,7 +52,7 @@
 %define O_PHI     19    ; a = arg pertama, b = marker pemiliknya
 %define O_MULH    20    ; simd: separo atas a * b (tanpa tanda). aux 1: lajur 32 bit tapi isinya muat 16
 %define O_VQUO    21    ; simd: a / b, dua-duanya isinya bebas. aux 1: semuanya di bawah 2^24, cukup float
-%define O_SQRT    22    ; akar a yang ga minus, dibuletin (bisa kelebihan satu)
+%define O_SQRT    22    ; akar a yang ga minus, dibuletin (bisa kelebihan satu). aux 1: pengali 64-bit buat bagi a
 %define O_PUREEND 22    ; op biasa sampai sini
 %define O_VSPLAT  23    ; a disebar ke semua lajur, aux 1: + 0 1 2 3 .., aux 2: - 0 1 2 3 ..
 %define O_VSUM    24    ; jumlah semua lajur 32 bit a
@@ -102,6 +102,7 @@
 %define C_UGE 7
 %define C_ULE 8
 %define C_UGT 9
+%define C_NEG 10          ; cuma di emit: di bawah nol, diliat dari tandanya doang
 
 %define INT_MIN 0x80000000
 %define INT_MAX 0x7FFFFFFF
