@@ -1669,10 +1669,16 @@ FUNC c_value, 16
     mov ecx, 0x8B
     cmp r14d, 4
     je .load_go
+    ; elemen sempit yang bisa negatif dibaca pakai movsx
+    mov eax, [rbx + N_C]
+    mov rcx, [av_range]
+    mov eax, [rcx + rax * 8]
     mov ecx, 0xB6 | X0F
+    shr eax, 31
+    lea ecx, [ecx + eax * 8]
     cmp r14d, 1
     je .load_go
-    mov ecx, 0xB7 | X0F
+    inc ecx
 .load_go:
     call ins
     jmp .store

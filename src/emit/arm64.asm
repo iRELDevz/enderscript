@@ -1228,6 +1228,14 @@ FUNC elem
     test r13d, r13d
     jz .op
     or esi, 0x00400000
+    cmp edi, 2
+    je .op
+    ; elemen sempit yang bisa negatif: tandanya ikut dilebarin
+    mov eax, [rbx + N_C]
+    mov rcx, [av_range]
+    cmp dword [rcx + rax * 8], 0
+    jge .op
+    or esi, 0x00800000
 .op:
     mov ecx, [rbx + N_A]
     test ecx, ecx

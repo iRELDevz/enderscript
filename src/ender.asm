@@ -55,6 +55,7 @@ CODE
 %include "opt/ifconv.asm"
 %include "opt/build.asm"
 %include "opt/loop.asm"
+%include "opt/array.asm"
 %include "opt/ra.asm"
 %include "emit/common.asm"
 %ifdef CPU_ARM64

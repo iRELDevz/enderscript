@@ -163,7 +163,6 @@ FUNC codegen, 16
     inc esi
     jmp .vars
 .vars_done:
-    call layout
     mov ecx, MAX_PT * PT_SIZE + MAX_RF * 16
     call mem_alloc
     mov [pt_tab], rax
@@ -186,6 +185,8 @@ FUNC codegen, 16
     mov ecx, eax
     call mem_alloc
     mov [ir], rax
+    call arr_scan
+    call layout
     ; image: cetakan + teks + kode
     mov eax, dword [g_nstmt]
     add eax, dword [g_npieces]
@@ -234,7 +235,27 @@ FUNC codegen, 16
     mov ecx, 0
     call c_start
 
-    ; unit demi unit
+    call run_units
+    call c_stop
+    ; pembuka diisi ulang, sekarang ukuran stacknya udah ketauan
+    push qword [o_ptr]
+    push qword [o_ptr]
+    mov rax, [o_base]
+    mov [o_ptr], rax
+    mov ecx, [frame_max]
+    add ecx, 15
+    and ecx, -16
+    cmp ecx, MAX_FRAME
+    ja too_large
+    call c_start
+    pop rax
+    pop rax
+    mov [o_ptr], rax
+    call finish_image
+    ENDF
+
+; unit demi unit
+FUNC run_units, 16
     xor ebx, ebx
 .unit:
     cmp ebx, dword [g_nstmt]
@@ -257,22 +278,6 @@ FUNC codegen, 16
     call do_unit
     jmp .unit
 .end:
-    call c_stop
-    ; pembuka diisi ulang, sekarang ukuran stacknya udah ketauan
-    push qword [o_ptr]
-    push qword [o_ptr]
-    mov rax, [o_base]
-    mov [o_ptr], rax
-    mov ecx, [frame_max]
-    add ecx, 15
-    and ecx, -16
-    cmp ecx, MAX_FRAME
-    ja too_large
-    call c_start
-    pop rax
-    pop rax
-    mov [o_ptr], rax
-    call finish_image
     ENDF
 
 ; satu unit: statement ecx..edx
@@ -352,8 +357,14 @@ FUNC do_unit
     mov [rax + N_C], ebx
     jmp .s
 .stored:
+    cmp dword [sweep], 0
+    je .emit
+    call arr_note
+    jmp .r
+.emit:
     call ra_run
     call emit_unit
+.r:
     ENDF
 
 ; isi angka-angka di header
