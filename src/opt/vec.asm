@@ -54,8 +54,8 @@ vec_any  resd 1                 ; 1 = unit ini ada simdnya
 vx_edge  resd 1
 vx_none  resd 4
 vx_past  resd 1                 ; yang lagi dibandingin letaknya sesudah simpanannya
-vec_off  resd 1                 ; registernya ga cukup: 1 sama 2 = salinannya dikurangin,
-                                ; 3 = yang irit, 4 = unit ini ga boleh pakai simd
+vec_off  resd 1                 ; registernya ga cukup: 1 = konstantanya ga dibawa ke luar loop,
+                                ; 2 sama 3 = salinannya dikurangin, 4 = yang irit, 5 = ga boleh pakai simd
 vm_u     resd 1                 ; badan loopnya ada berapa salinan
 vm_n     resd 1
 vm_all   resq 1                 ; per salinan: node asli -> salinannya (0 = sama aja)
@@ -426,7 +426,7 @@ FUNC dep_ok, 16
 ; loop di vx_* bisa dijadiin simd? eax = byte per lajur yang dibutuhin (1, 2, 4), 0 = ga bisa
 FUNC vec_analyze, 32
     mov dword [vx_nout], 0
-    cmp dword [vec_off], 4
+    cmp dword [vec_off], 5
     jae .no
     mov eax, [vx_mark]
     mov [vx_base], eax
@@ -1388,6 +1388,83 @@ vbefore:
     pop rcx
     ret
 
+; sebar nilai edx (N_AUX-nya ecx) di luar loop, seluar mungkin biar ga diulang tiap loop luarnya muter
+; -> rax = alamat, edx = nomor
+FUNC vspread
+    mov ebx, edx
+    mov esi, ecx
+    call vbefore
+    cmp dword [vec_off], 0
+    jne .new
+    ND rcx, ebx
+    mov edi, [rcx + N_RG]
+    cmp byte [rcx + N_OP], O_CONST
+    jne .up
+    xor edi, edi                    ; angka tetap ada di mana aja
+    mov eax, [rcx + N_LO]
+    or eax, esi
+    test eax, eax
+    jz .new                         ; nol: bikinnya gratis
+.up:
+    mov eax, r9d
+.par:
+    ND rcx, eax
+    mov r12d, [rcx + RG_LOOP]
+    test r12d, r12d
+    jnz .loop
+    mov eax, [rcx + RG_PAR]
+    test eax, eax
+    jnz .par
+    jmp .same
+.loop:
+    ; nilainya harus udah ada sebelum loop itu
+    ND rcx, r12d
+    mov eax, [rcx + N_RG]
+    test edi, edi
+    jz .go
+.anc:
+    cmp eax, edi
+    je .go
+    ND rcx, eax
+    mov eax, [rcx + RG_PAR]
+    test eax, eax
+    jnz .anc
+    jmp .same
+.go:
+    mov ecx, r12d
+    call before_loop
+    mov r8d, eax
+    ND rcx, r12d
+    mov r9d, [rcx + N_RG]
+    jmp .up
+.same:
+    ; yang sama persis udah ada di situ?
+    mov edx, r8d
+.find:
+    ND rcx, edx
+    mov edx, [rcx + N_PREV]
+    ND rcx, edx
+    cmp byte [rcx + N_OP], O_VSPLAT
+    jne .new
+    cmp [rcx + N_A], ebx
+    jne .find
+    movzx eax, word [rcx + N_AUX]
+    cmp eax, esi
+    jne .find
+    movzx eax, byte [rcx + N_FL]
+    cmp al, [vx_fl]
+    jne .find
+    mov rax, rcx
+    jmp .r
+.new:
+    mov ecx, O_VSPLAT
+    mov edx, ebx
+    call vnew
+    mov ecx, esi
+    mov [rax + N_AUX], cx
+.r:
+    ENDF
+
 ; eax = nilai -> eax = node simd yang isinya nilai itu di tiap lajur
 FUNC as_vec
     call strip
@@ -1444,7 +1521,7 @@ FUNC as_vec
     test eax, eax
     jnz .r
     ; counter punya versi simd sendiri yang naik bareng, jadi ga usah disebar tiap putaran
-    cmp dword [vec_off], 3
+    cmp dword [vec_off], 4
     jae .spread
     mov eax, esi
     and eax, VC_CLASS
@@ -1484,12 +1561,10 @@ FUNC as_vec
     cmp eax, [vx_mark]
     jne .spread
     ; nilai awal: awal + 0 1 2 3 ..
-    call vbefore
     ND rcx, [r12 + N_A]
     mov edx, [rcx + N_A]
-    mov ecx, O_VSPLAT
-    call vnew
-    mov word [rax + N_AUX], 1
+    mov ecx, 1
+    call vspread
     mov r13d, edx
     ND rcx, [vx_mark]
     mov r8d, [rcx + N_NEXT]
@@ -1549,10 +1624,9 @@ FUNC as_vec
     mov eax, [rdi + 4]
     jmp .r
 .new:
-    call vbefore
-    mov ecx, O_VSPLAT
+    xor ecx, ecx
     mov edx, ebx
-    call vnew
+    call vspread
     mov ecx, [vx_nout]
     cmp ecx, VX_OUT
     jae .full
@@ -2102,7 +2176,7 @@ FUNC vec_many, 16
     xor r13d, r13d                  ; ongkos
     mov r14d, 2                     ; ga ada penampung: paling banyak dobel
     mov r15d, 1
-    cmp dword [vec_off], 3
+    cmp dword [vec_off], 4
     jae .done
     ND rax, [vx_mark]
     ND rax, [rax + N_C]
@@ -2163,6 +2237,10 @@ FUNC vec_many, 16
     mov r14d, 4
 .fewer:
     mov ecx, [vec_off]
+    cmp ecx, 0
+    je .off_ok
+    dec ecx
+.off_ok:
     mov eax, 8
     shr eax, cl
     cmp r14d, eax
