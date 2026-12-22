@@ -283,6 +283,7 @@ FUNC do_unit
 .try:
     inc dword [pl_try]
     mov dword [pl_again], 0
+    mov dword [pl_new], 0
     mov dword [rf_top], 0
     mov dword [bl_path], 0
     call ir_reset
@@ -294,9 +295,15 @@ FUNC do_unit
     mov ecx, esi
     mov edx, edi
     call b_range
-    cmp dword [pl_again], 0
-    je .built
-    ; ada tebakan yang meleset: ulang dari awal
+    mov eax, [pl_again]
+    or eax, [pl_new]
+    test eax, eax
+    jz .built
+    ; ada tebakan yang meleset atau keputusan loop yang baru: ulang dari awal
+    cmp dword [pl_new], 0
+    je .old_plan
+    mov dword [pl_try], 0
+.old_plan:
     xor ebx, ebx
 .undo:
     cmp ebx, [n_touch]

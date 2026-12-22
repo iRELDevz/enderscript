@@ -950,6 +950,28 @@ FUNC c_value, 16
     jmp .store
 
 .cmp:
+    ; x < 0: tinggal ambil bit tandanya
+    cmp word [rbx + N_AUX], C_LT
+    jne .cmp_set
+    mov ecx, edi
+    call is_const
+    jne .cmp_set
+    cmp eax, 0
+    jne .cmp_set
+    mov eax, esi
+    add rax, [ir]
+    test byte [rax + N_FL], FL_FUSE
+    jnz .cmp_set
+    mov ecx, esi
+    mov edx, SCRATCH
+    call reg_of
+    mov edx, eax
+    mov ecx, r12d
+    mov r8d, 31
+    mov eax, O_SHR
+    call shift_ri
+    jmp .store
+.cmp_set:
     or byte [rbx + N_FL], FL_FUSE
     mov rcx, rbx
     sub rcx, [ir]

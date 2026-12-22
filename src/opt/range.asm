@@ -99,6 +99,8 @@ pt_get:
     ; udah kelamaan nebak: nyerah, anggap bisa apa aja
     test rax, rax
     jz .out
+    cmp edi, -1
+    je .out
     cmp dword [pl_try], 25
     ja .full
 .out:
