@@ -2,6 +2,8 @@
 ; tiap unit ditulis dua kali: putaran pertama ngukur jarak, putaran kedua pakai lompatan pendek.
 
 BSS
+fl_node resd 1          ; kondisi yang hasilnya masih ada di flag cpu, 0 = ga ada
+fl_cc   resd 1          ; benar kalo flagnya begini
 o_ptr    resq 1         ; tempat nulis berikutnya
 o_lim    resq 1
 o_base   resq 1         ; awal kode di buffer image
@@ -58,6 +60,7 @@ new_label:
 
 ; pasang label ecx di sini
 put_label:
+    mov dword [fl_node], 0
     push rcx
     call o_pos
     pop rcx
@@ -182,6 +185,7 @@ FUNC emit_unit, 16
     mov [L(8)], rax
     mov dword [o_pass], 0
 .pass:
+    mov dword [fl_node], 0
     mov dword [lab_new], 0
     mov dword [o_slack], 0
     mov dword [fix_n], 0

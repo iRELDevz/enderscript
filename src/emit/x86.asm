@@ -61,6 +61,36 @@ CODE
 FUNC ins
     mov ebx, ecx
     mov esi, edx
+    ; yang ga ngerusak flag: mov, lea, movsxd, cmovcc, setcc, movzx / movsx
+    movzx eax, cl
+    test ebx, X0F
+    jnz .fl_0f
+    cmp eax, 0x63
+    je .fl_ok
+    cmp eax, 0xC7
+    je .fl_ok
+    cmp eax, 0xC6
+    je .fl_ok
+    sub eax, 0x88
+    cmp eax, 0x8D - 0x88
+    jbe .fl_ok
+    jmp .fl_no
+.fl_0f:
+    sub eax, 0x40
+    cmp eax, 15
+    jbe .fl_ok
+    sub eax, 0x90 - 0x40
+    cmp eax, 15
+    jbe .fl_ok
+    sub eax, 0xB6 - 0x90
+    cmp eax, 1
+    jbe .fl_ok
+    sub eax, 8
+    cmp eax, 1
+    jbe .fl_ok
+.fl_no:
+    mov dword [fl_node], 0
+.fl_ok:
     mov rdi, [o_ptr]
     shr ecx, 16
     test ecx, ecx
@@ -405,6 +435,7 @@ alu_mi:
     mov eax, [m_kind]
     or eax, [m_reg]
     jnz .gen
+    mov [fl_node], eax
     lea eax, [rbx * 8 + 5]
     call o1
     jmp .imm
@@ -453,6 +484,7 @@ alu_rn:
     mov edx, 1
 .id:
 %ifdef CPU_X86
+    mov dword [fl_node], 0
     lea eax, [rdx * 8 + 0x40]
     add eax, esi
     pop rsi
@@ -504,6 +536,7 @@ neg_r:
 
 ; panggil fungsi runtime. rcx = labelnya di cetakan
 c_call:
+    mov dword [fl_node], 0
     mov eax, 0xE8
 c_rel:
     push rcx
@@ -835,6 +868,9 @@ FUNC c_swap
 ; ecx = node kondisi -> eax = kondisi yang bener kalo nilainya bukan nol
 FUNC c_cond
     mov esi, ecx
+    mov eax, [fl_cc]
+    cmp ecx, [fl_node]
+    je .r
     mov ebx, ecx
     add rbx, [ir]
     movzx eax, byte [rbx + N_OP]
@@ -930,6 +966,9 @@ FUNC c_cond
     call alu_rn
 .done:
     mov eax, r12d
+    mov [fl_node], esi
+    mov [fl_cc], eax
+.r:
     ENDF
 ; test a, b dari node and rbx
 .test:
@@ -1848,6 +1887,8 @@ FUNC c_value, 16
     jnz .sel_e_cmp
     cmp dword [rbx + N_LOC], LOC_STACK
     jae .sel_e_cmp
+    cmp [fl_node], esi
+    je .sel_e_cmp
     mov ecx, r12d
     xor edx, edx
     call mov_ri
