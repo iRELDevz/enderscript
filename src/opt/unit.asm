@@ -172,6 +172,9 @@ FUNC codegen, 16
     inc esi
     jmp .vars
 .vars_done:
+    ; satu variabel tambahan buat optimizernya sendiri, ga pernah punya tempat di memori
+    VARP rax, ebx
+    mov word [rax + VR_TYPE], TY_INT
     mov ecx, MAX_PT * PT_SIZE + MAX_RF * 16
     call mem_alloc
     mov [pt_tab], rax
@@ -388,6 +391,9 @@ FUNC do_unit
     inc dword [pl_try]
     mov dword [pl_again], 0
     mov dword [pl_new], 0
+    mov dword [pl_simd], 0
+    mov dword [ln_on], 0
+    mov dword [ln_dirty], 0
     mov dword [vec_any], 0
     mov dword [rf_top], 0
     mov dword [bl_path], 0

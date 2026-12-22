@@ -508,8 +508,8 @@ FUNC affine
 .r:
     ENDF
 
-; loop di vx_* bisa dijadiin simd? eax = byte per lajur yang dibutuhin (1, 2, 4), 0 = ga bisa
-FUNC vec_analyze, 32
+; loop vx_* boleh diutak-atik? eax = 1 kalo iya, sekalian nyatet isinya yang beneran kepake
+FUNC vx_scan
     mov dword [vx_nout], 0
     cmp dword [vec_off], 5
     jae .no
@@ -538,6 +538,11 @@ FUNC vec_analyze, 32
     jnz .no
     cmp eax, O_PHI
     jbe .p1_ok
+    cmp eax, O_VLAST
+    jne .p1_eff
+    cmp word [rbx + N_AUX], 2
+    je .p1_ok
+.p1_eff:
     cmp eax, O_ARG
     jb .no
     cmp eax, O_BR
@@ -583,6 +588,8 @@ FUNC vec_analyze, 32
 .p2_done:
     mov rbx, [vx_frame]
     mov edi, [rbx + CF_EDGE]
+    cmp dword [ln_mode], 2
+    je .p2_find
     test edi, edi
     jz .no
     mov [vx_edge], edi
@@ -590,9 +597,30 @@ FUNC vec_analyze, 32
     cmp dword [rdi + EG_NEXT], 0
     jne .no
     xor esi, esi
+    jmp .p2x
+    ; pencarian: jalan keluarnya banyak. nilainya nanti diganti nilai awal, terus versi biasanya jalan
+    ; paling dikit satu putaran. jadi yang keluar cukup ditandain kepake: kalo butuh putaran
+    ; sebelumnya, ketauan sama ln_check
+.p2_find:
+    test edi, edi
+    jz .yes
+    add rdi, [ir]
+    xor esi, esi
+.p2_f:
+    cmp esi, [rbx + CF_N]
+    jae .p2_fn
+    mov eax, [rdi + rsi * 4 + EG_VALS]
+    inc esi
+    test eax, eax
+    jz .p2_f
+    call vlive
+    jmp .p2_f
+.p2_fn:
+    mov edi, [rdi + EG_NEXT]
+    jmp .p2_find
 .p2x:
     cmp esi, [rbx + CF_N]
-    jae .p3
+    jae .yes
     mov eax, [rdi + rsi * 4 + EG_VALS]
     inc esi
     test eax, eax
@@ -616,8 +644,20 @@ FUNC vec_analyze, 32
     mov [rax], ecx
     jmp .p2x
 
+.yes:
+    mov eax, 1
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+
+; loop di vx_* bisa dijadiin simd? eax = byte per lajur yang dibutuhin (1, 2, 4), 0 = ga bisa
+FUNC vec_analyze, 32
+    call vx_scan
+    test eax, eax
+    jz .no
     ; phi milik loop ini: counter, yang naik satu-satu, atau penjumlahan
-.p3:
     mov esi, [vx_mark]
 .p3_l:
     call vstep
@@ -826,7 +866,7 @@ FUNC vec_analyze, 32
 
     ; kelas sisanya, diulang sampai diem
 .p4:
-    mov dword [L(0)], 12
+    mov dword [L(0)], 24
 .p4_again:
     dec dword [L(0)]
     js .no
@@ -1038,7 +1078,9 @@ FUNC vec_analyze, 32
     xor edx, edx
     div ecx
     cmp eax, 60
-    jbe .no
+    ja .p5_dv
+    cmp dword [ln_dirty], 0
+    je .no
 .p5_dv:
     mov ecx, 2
     call .need
@@ -1389,6 +1431,8 @@ FUNC vec_analyze, 32
     cmp ecx, O_LOAD
     je .k_load
     cmp ecx, O_LOADV
+    je .k_same
+    cmp ecx, O_VLAST
     je .k_same
     mov eax, [rbx + N_A]
     call vclass
@@ -1814,7 +1858,7 @@ FUNC as_mask
     mov ebx, eax
     call strip
     cmp byte [rcx + N_OP], O_CONST
-    je .value
+    je .const
     call vent
     mov ecx, [rax]
     test ecx, VF_IN
@@ -1825,6 +1869,13 @@ FUNC as_mask
     shr ecx, VF_INVB
     and ecx, 1
     mov edx, ecx
+    jmp .r
+.const:
+    mov ecx, [rcx + N_LO]
+    neg ecx
+    call mk_const
+    call as_vec
+    xor edx, edx
     jmp .r
 .value:
     mov eax, ebx
@@ -1921,6 +1972,8 @@ FUNC vec_apply, 16
     movzx r12d, byte [rbx + N_OP]
     cmp r12d, O_STORE
     je .store
+    cmp r12d, O_VLAST
+    je .any
     cmp r12d, O_ARG
     jae .l
     cmp r12d, O_PI
@@ -1955,7 +2008,7 @@ FUNC vec_apply, 16
     cmp r12d, O_LOAD
     je .load
     cmp r12d, O_PHI
-    je .l
+    je .phi
     cmp r12d, O_NEG
     je .neg
     cmp r12d, O_DIV
@@ -1976,15 +2029,66 @@ FUNC vec_apply, 16
     mov eax, [rbx + N_B]
     call .is_mask
     jz .two
+    or r13d, VF_MASK
+    mov [rdi + VE_REF], esi
     mov eax, [rbx + N_A]
-    call mask_plain
+    call as_mask
     mov [rbx + N_A], eax
+    mov r14d, edx
     mov eax, [rbx + N_B]
-    call mask_plain
+    call as_mask
     mov [rbx + N_B], eax
+    cmp r12d, O_XOR
+    je .logic_x
+    mov ecx, r14d
+    add ecx, edx
+    test ecx, ecx
+    jz .logic_r
+    cmp ecx, 2
+    jne .logic_1
+    ; !a & !b = !(a | b)
+    mov ecx, O_AND ^ O_OR
+    xor ecx, r12d
+    mov [rbx + N_OP], cl
+    jmp .logic_i
+.logic_1:
+    ; a & !b itu a < b (-1 = benar), a | !b itu kebalikannya b < a
+    cmp r12d, O_OR
+    jne .logic_o
+    xor r14d, 1
+.logic_o:
+    test r14d, r14d
+    jnz .logic_g
+    mov eax, [rbx + N_A]
+    mov ecx, [rbx + N_B]
+    mov [rbx + N_A], ecx
+    mov [rbx + N_B], eax
+.logic_g:
+    mov byte [rbx + N_OP], O_CMP
+    mov word [rbx + N_AUX], C_GT
+    cmp r12d, O_OR
+    jne .logic_r
+    jmp .logic_i
+.logic_x:
+    cmp r14d, edx
+    je .logic_r
+.logic_i:
+    or r13d, VF_INV
+.logic_r:
+    mov [rdi], r13d
+    jmp .l
+.phi:
+    ; topeng lajur yang masih jalan
+    cmp word [rbx + N_AUX], 1
+    jne .l
     or r13d, VF_MASK
     mov [rdi], r13d
     mov [rdi + VE_REF], esi
+    jmp .l
+.any:
+    mov eax, [rbx + N_A]
+    call mask_plain
+    mov [rbx + N_A], eax
     jmp .l
 .logic_k:
     ; x ^ 1: topeng yang sama, artinya dibalik
@@ -2002,6 +2106,20 @@ FUNC vec_apply, 16
     mov [rdi], r13d
     jmp .l
 .two:
+    cmp r12d, O_ADD
+    jne .two_b
+    ; ditambah 0 / 1 = dikurangin topengnya
+    mov eax, [rbx + N_B]
+    call .is_mask
+    jz .two_b
+    mov ecx, [rax]
+    test ecx, VF_INV
+    jnz .two_b
+    mov eax, [rax + VE_REF]
+    mov [rbx + N_B], eax
+    mov byte [rbx + N_OP], O_SUB
+    jmp .one
+.two_b:
     mov eax, [rbx + N_B]
     call as_vec
     mov [rbx + N_B], eax
@@ -2086,6 +2204,19 @@ FUNC vec_apply, 16
     mov [rbx + N_B], ecx
     mov [rbx + N_C], eax
 .sel_go:
+    ; topeng ? x : 0 = topeng & x
+    ND rcx, [rbx + N_C]
+    cmp byte [rcx + N_OP], O_CONST
+    jne .sel_two
+    cmp dword [rcx + N_LO], 0
+    jne .sel_two
+    mov byte [rbx + N_OP], O_AND
+    mov eax, [rbx + N_B]
+    mov dword [rbx + N_C], 0
+    call as_vec
+    mov [rbx + N_B], eax
+    jmp .l
+.sel_two:
     mov eax, [rbx + N_C]
     call as_vec
     mov [rbx + N_C], eax
@@ -2334,7 +2465,13 @@ FUNC vec_apply, 16
     ND r12, edi
     mov edi, [r12 + N_C]
     mov eax, [r12 + N_A]
+    cmp word [rbx + N_AUX], 1
+    je .ph_mask
     call as_vec
+    mov [r12 + N_A], eax
+    jmp .ph_arg
+.ph_mask:
+    call mask_plain
     mov [r12 + N_A], eax
     jmp .ph_arg
 .steps:

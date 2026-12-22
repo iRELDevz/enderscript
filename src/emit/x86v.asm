@@ -770,6 +770,8 @@ FUNC v_value, 16
     and r13d, 3
     mov rax, rcx
     call v_size
+    cmp word [rbx + N_AUX], 2
+    je .any
     mov eax, [v_len]
     mov dword [v_len], 0
     cmp word [rbx + N_AUX], 0
@@ -783,6 +785,12 @@ FUNC v_value, 16
     jnz .last_n
     VRI 0x70 | VX, VEC0, esi, 0xFF
     jmp .to_reg
+.any:
+    ; ada lajur yang -1? pmovmskb
+    call .gpr
+    VR1 0xD7 | VX, r14d, esi
+    mov dword [v_len], 0
+    jmp .store
 .first:
     test r13d, r13d
     jnz .first_n
