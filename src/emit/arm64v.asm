@@ -274,6 +274,14 @@ FUNC v_value, 16
     movzx eax, byte [rcx + N_FL]
     cmp word [rbx + N_AUX], 0
     je .last_go
+    cmp word [rbx + N_AUX], 2
+    jne .last_1
+    ; ada lajur yang -1? umaxv
+    RRR 0x6EB0A800, V31, esi, 0
+    mov esi, V31
+    mov r14d, 0x0E043C00
+    jmp .to_reg
+.last_1:
     ; lajur pertama
     mov r14d, 0x0E043C00
     test eax, FL_L16 | FL_L8
