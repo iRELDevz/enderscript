@@ -10,6 +10,7 @@ vec_order:
 cc_tab db 0, 1, 11, 10, 13, 12, 3, 2, 9, 8
 CODE_AFTER_RODATA
 
+%define V31 31               ; register simd bantu
 %define R_CALL (7 << 9)
 %define IMG_VA (T_RVA + T_OFF - P_HEAD)
 %define X8  8
@@ -612,7 +613,14 @@ c_move:
     cmp ecx, LOC_STACK
     jae .mem
     pop rbx
-    jmp mov_rn
+    cmp ecx, VEC0
+    jb mov_rn
+    mov eax, edx
+    add rax, [ir]
+    mov edx, [rax + N_LOC]
+    sub edx, VEC0
+    sub ecx, VEC0
+    jmp v_mov
 .mem:
     mov ecx, edx
     mov edx, SCRATCH
@@ -628,6 +636,27 @@ c_move:
 FUNC c_swap
     mov ebx, ecx
     mov esi, edx
+    mov eax, ebx
+    add rax, [ir]
+    test byte [rax + N_FL], FL_VEC
+    jz .plain
+    mov ecx, ebx
+    call v_loc
+    mov edi, eax
+    mov ecx, esi
+    call v_loc
+    mov esi, eax
+    mov ecx, V31
+    mov edx, edi
+    call v_mov
+    mov ecx, edi
+    mov edx, esi
+    call v_mov
+    mov ecx, esi
+    mov edx, V31
+    call v_mov
+    jmp .r
+.plain:
     mov ecx, SCRATCH
     mov edx, ebx
     call mov_rn
@@ -640,6 +669,7 @@ FUNC c_swap
     mov edx, SCRATCH
     mov ecx, esi
     call .put
+.r:
     ENDF
 ; node ecx = register edx
 .put:
@@ -769,6 +799,17 @@ reg_ok:
 
 FUNC c_value, 16
     mov rbx, rsi
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_VSUM
+    je .vec
+    cmp eax, O_VLAST
+    je .vec
+    test byte [rbx + N_FL], FL_VEC
+    jz .plain
+.vec:
+    call v_value
+    jmp .r
+.plain:
     mov r12d, [rbx + N_LOC]
     cmp r12d, LOC_HOME
     je .r
@@ -1379,6 +1420,11 @@ FUNC c_effect, 16
     jmp .r
 
 .store:
+    test byte [rbx + N_FL], FL_VEC
+    jz .st_one
+    call v_store
+    jmp .r
+.st_one:
     mov ecx, edi
     mov edx, SCRATCH
     call reg_of

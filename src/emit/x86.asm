@@ -709,9 +709,18 @@ c_move:
     mov ecx, [rbx + N_LOC]
     cmp ecx, LOC_STACK
     jae .to_mem
+    cmp ecx, VEC0
+    jae .vec
     pop rsi
     pop rbx
     jmp mov_rn
+.vec:
+    mov eax, esi
+    add rax, [ir]
+    mov edx, [rax + N_LOC]
+    pop rsi
+    pop rbx
+    jmp v_mov
 .to_mem:
     mov eax, esi
     add rax, [ir]
@@ -758,6 +767,19 @@ FUNC c_swap
     cmp r13d, LOC_STACK
     jae .b_mem
     ; dua-duanya register
+    cmp r12d, VEC0
+    jb .plain
+    mov ecx, VEC0
+    mov edx, r12d
+    call v_mov
+    mov ecx, r12d
+    mov edx, r13d
+    call v_mov
+    mov ecx, r13d
+    mov edx, VEC0
+    call v_mov
+    jmp .r
+.plain:
     mov ecx, r12d
     call rm_reg
     mov edx, r13d
@@ -966,6 +988,10 @@ cpu_info:
     mov dword [ci_flag], 0
     mov dword [ci_out], -1
     movzx eax, byte [rbx + N_OP]
+    test byte [rbx + N_FL], FL_VEC
+    jnz .vec
+    cmp eax, O_VSUM
+    je .vec
     cmp eax, O_DIV
     jb .r
     cmp eax, O_MOD
@@ -989,6 +1015,8 @@ cpu_info:
     mov dword [ci_late], R_CALL
 .r:
     ret
+.vec:
+    jmp v_info
 .input:
     mov dword [ci_late], R_CALL
     mov dword [ci_out], 0
@@ -1047,6 +1075,8 @@ cpu_info:
 ; register ecx boleh buat node rbx? eax = 1 kalo boleh
 reg_ok:
 %ifdef CPU_X86
+    test byte [rbx + N_FL], FL_VEC
+    jnz .yes
     cmp ecx, 4
     jb .yes
     movzx eax, byte [rbx + N_OP]
@@ -1105,7 +1135,13 @@ div_out:
 ; node rsi (rbx) dihitung ke tempatnya
 FUNC c_value, 16
     mov rbx, rsi
+    test byte [rbx + N_FL], FL_VEC
+    jnz .vec
     movzx eax, byte [rbx + N_OP]
+    cmp eax, O_VSUM
+    je .vec
+    cmp eax, O_VLAST
+    je .vec
     cmp eax, O_LOADV
     je .loadv
     DST
@@ -1136,6 +1172,10 @@ FUNC c_value, 16
     je .input
     cmp eax, O_STREQ
     je .streq
+    jmp .r
+
+.vec:
+    call v_value
     jmp .r
 
 .loadv:
@@ -2255,6 +2295,11 @@ FUNC c_effect, 16
     jmp .r
 
 .store:
+    test byte [rbx + N_FL], FL_VEC
+    jz .st_one
+    call v_store
+    jmp .r
+.st_one:
     mov ecx, [rbx + N_C]
     call el_size
     mov r14d, eax

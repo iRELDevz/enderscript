@@ -284,6 +284,8 @@ FUNC run_units, 16
 FUNC do_unit
     mov esi, ecx
     mov edi, edx
+    mov dword [vec_off], 0
+.fresh:
     call pt_reset
 .try:
     inc dword [pl_try]
@@ -320,7 +322,13 @@ FUNC do_unit
     inc ebx
     jmp .undo
 .built:
+    push rsi
+    push rdi
     ; simpan yang berubah
+    mov ecx, [n_touch]
+    shl ecx, 3
+    call ir_bytes
+    mov r12, rax                    ; jangkauan lama, buat jaga-jaga kalo diulang
     xor esi, esi
 .s:
     cmp esi, [n_touch]
@@ -336,9 +344,13 @@ FUNC do_unit
     add rcx, [ir]
     mov edx, [rcx + N_LO]
     mov rax, [v_lo]
+    mov r8d, [rax + rbx * 4]
+    mov [r12 + rsi * 8 - 8], r8d
     mov [rax + rbx * 4], edx
-    mov r8d, [rcx + N_HI]
     mov rax, [v_hi]
+    mov r8d, [rax + rbx * 4]
+    mov [r12 + rsi * 8 - 4], r8d
+    mov r8d, [rcx + N_HI]
     mov [rax + rbx * 4], r8d
     cmp edx, r8d
     je .s
@@ -357,12 +369,33 @@ FUNC do_unit
     mov [rax + N_C], ebx
     jmp .s
 .stored:
+    pop rdi
+    pop rsi
     cmp dword [sweep], 0
     je .emit
     call arr_note
     jmp .r
 .emit:
     call ra_run
+    cmp dword [ra_vspill], 0
+    je .fits
+    ; register simd ga cukup: jangkauan dibalikin, terus ulang tanpa simd
+    mov dword [vec_off], 1
+    xor ecx, ecx
+.back:
+    cmp ecx, [n_touch]
+    jae .fresh
+    mov rax, [v_touch]
+    mov ebx, [rax + rcx * 4]
+    mov edx, [r12 + rcx * 8]
+    mov rax, [v_lo]
+    mov [rax + rbx * 4], edx
+    mov edx, [r12 + rcx * 8 + 4]
+    mov rax, [v_hi]
+    mov [rax + rbx * 4], edx
+    inc ecx
+    jmp .back
+.fits:
     call emit_unit
 .r:
     ENDF
