@@ -1086,6 +1086,12 @@ FUNC loop_core, 144
     jne .picked
     call sel_load
 .picked:
+%ifdef AVX2
+    mov rcx, [L(72)]
+    mov edx, [vx_mark]
+    xor eax, eax
+    call far_note
+%endif
     mov ecx, [L(92)]
     test ecx, ecx
     jz .plan
@@ -1111,6 +1117,9 @@ FUNC loop_core, 144
     mov [L(96)], eax
     test eax, eax
     jz .no_simd
+%ifdef AVX2
+    call far_drop
+%endif
     mov ecx, [L(100)]
     call vec_wide
     jmp .exit
@@ -2599,6 +2608,19 @@ FUNC loop_plan, 16
 .no_vec:
     test r13d, r13d
     jnz .r
+%ifdef AVX2
+    cmp dword [far_hit], 0
+    je .no_far
+    ND rax, [rbx + CF_MARK]
+    ND rax, [rax + N_A]
+    cmp dword [rax + N_HI], 16
+    jl .no_far
+    mov rcx, r12
+    mov edx, [vx_mark]
+    mov eax, 1
+    call far_note
+.no_far:
+%endif
     mov dword [ld_cost], 0
     mov dword [ld_lcm], 1
     mov dword [ld_rec], 0

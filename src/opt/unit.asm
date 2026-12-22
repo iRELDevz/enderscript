@@ -379,6 +379,10 @@ FUNC do_unit
 %endif
     mov dword [vec_off], 0
 .fresh:
+%ifdef AVX2
+    mov dword [far_ok], 0
+    mov dword [far_n], 0
+%endif
     call pt_reset
     mov dword [pl_no], 0
     mov dword [pl_again], 1
@@ -435,6 +439,13 @@ FUNC do_unit
     inc ebx
     jmp .undo
 .built:
+%ifdef AVX2
+    call far_go
+    jz .final
+    mov dword [pl_try], 0
+    jmp .old_plan
+.final:
+%endif
     push rsi
     push rdi
 %ifdef AVX2
@@ -526,8 +537,10 @@ FUNC do_unit
 %ifdef AVX2
     cmp dword [v_avx], 0
     jne .avx
-    cmp dword [vec_any], 0
-    je .only
+    mov eax, [vec_any]
+    or eax, [far_n]
+    test eax, eax
+    jz .only
     ; ada simdnya: versi sse2 dulu, terus versi avx2
     call v_gate
     mov r13, rax
