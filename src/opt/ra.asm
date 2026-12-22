@@ -1158,14 +1158,18 @@ FUNC ra_take
 
 ; eax = node -> rax = alamat induk grupnya
 ra_root:
-    mov ecx, eax
     mov eax, eax
     add rax, [ir]
+    ; angka ga punya tempat, N_USE-nya masih banyaknya pemakai
+    cmp byte [rax + N_OP], O_CONST
+    je .const
     mov ecx, [rax + N_USE]
     test ecx, ecx
     jz .r
     mov eax, ecx
     jmp ra_root
+.const:
+    mov dword [rax + N_LOC], LOC_NONE
 .r:
     ret
 
