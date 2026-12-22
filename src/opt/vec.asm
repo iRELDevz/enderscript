@@ -538,6 +538,8 @@ FUNC vx_scan
     jnz .no
     cmp eax, O_PHI
     jbe .p1_ok
+    cmp eax, O_SQRT
+    je .p1_ok
     cmp eax, O_VLAST
     jne .p1_eff
     cmp word [rbx + N_AUX], 2
@@ -1041,6 +1043,8 @@ FUNC vec_analyze, 32
     jbe .p5_shift
     cmp r12d, O_MOD
     jbe .p5_div
+    cmp r12d, O_SQRT
+    je .p5_wide
     cmp r12d, O_SEL
     jne .no
     mov eax, [rbx + N_C]

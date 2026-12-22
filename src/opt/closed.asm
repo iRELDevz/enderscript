@@ -2,6 +2,9 @@
 ; tiap nilai di putaran berikutnya = campuran linear nilai putaran sekarang (perkalian antar nilai dianggap
 ; nilai baru), jadi satu putaran = satu matriks A dan T putaran = A pangkat T. semuanya modulo 2^32.
 ; T konstan: dipangkatin sekarang. T baru ketauan pas jalan: bisa kalo (A - 1)^4 = 0, pakai rumus binomial.
+;
+; kondisi x is k, x is 3 * k, atau x is k * k cuma bisa benar di satu putaran. putaran itu dicari langsung
+; (bagi, atau akar), jadi yang nambahin sesuatu pas ketemu tinggal ditambah sekali di luar.
 
 %define CP_MAX  24                      ; suku per polinom
 %define CP_SIZE (CP_MAX * 8 + 8)
@@ -20,6 +23,12 @@ cl_ns   resd 1                          ; simbol: phi loop ini atau nilai yang g
 cl_sym  resd CS_MAX + 1
 cl_next resd CS_MAX + 1                 ; nilainya di putaran berikutnya, 0 = tetap
 cl_init resd CS_MAX + 1
+cl_hot  resd CS_MAX + 1                 ; 2 = kondisi yang ketemunya cuma sekali, 1 = yang nambah pas ketemu
+cl_node resd CS_MAX + 1                 ; kondisi itu dihitung di luar loop (0 = belum)
+cl_any  resd 1                          ; ada yang begitu?
+cl_pass resd 1
+cl_k    resd 1                          ; bedanya kiri sama kanan: counter dikali berapa, kuadratnya berapa
+cl_kk   resd 1
 cl_nm   resd 1                          ; monomial yang jadi baris matriks
 cl_mono resd CM_MAX
 cl_bin  resd 4                          ; node T di atas k
@@ -190,6 +199,10 @@ cl_symbol:
     mov [cl_ns], eax
     mov [r8 + rax * 4], ecx
     lea r8, [cl_init]
+    lea r9, [cl_hot]
+    mov dword [r9 + rax * 4], 0
+    lea r9, [cl_node]
+    mov dword [r9 + rax * 4], 0
     lea r9, [cl_next]
     mov dword [r9 + rax * 4], 0
     mov [r8 + rax * 4], ecx
@@ -208,6 +221,214 @@ cl_symbol:
     mov dword [cl_bad], 1
     mov eax, 1
     ret
+
+; monomial edx ada kondisi yang ketemu sekalinya? eax = simbolnya (0 = ga ada)
+cl_found:
+    lea rcx, [cl_hot]
+.l:
+    mov eax, edx
+    and eax, 255
+    jz .r
+    shr edx, 8
+    cmp dword [rcx + rax * 4], 2
+    jne .l
+.r:
+    ret
+
+; simbol yang isinya di putaran berikutnya node ecx -> eax (0 = ga ada)
+cl_owner:
+    push rbx
+    push rsi
+    mov ebx, ecx
+    mov esi, [cl_ns]
+.l:
+    test esi, esi
+    jz .r
+    lea rcx, [cl_next]
+    mov eax, [rcx + rsi * 4]
+    test eax, eax
+    jz .n
+    call strip
+    cmp eax, ebx
+    je .r
+.n:
+    dec esi
+    jmp .l
+.r:
+    mov eax, esi
+    pop rsi
+    pop rbx
+    ret
+
+; polinom rcx = nilai simbol edx di putaran berikutnya (0 = bukan punya siapa-siapa).
+; yang nambah pas ketemu harus x + sesuatu yang tetap, dan x-nya ga boleh dipake yang lain
+FUNC cl_hits
+    mov rsi, rcx
+    mov r12d, edx
+    mov edi, [rsi]
+.l:
+    test edi, edi
+    jz .r
+    dec edi
+    add rsi, 8
+    cmp dword [rsi + 4], 0
+    je .l
+    xor r13d, r13d                  ; berapa kondisi
+    xor r14d, r14d                  ; ada yang berubah
+    mov ebx, [rsi]
+.f:
+    mov eax, ebx
+    and eax, 255
+    jz .f_r
+    shr ebx, 8
+    lea rcx, [cl_hot]
+    mov edx, [rcx + rax * 4]
+    cmp edx, 2
+    je .f_hit
+    lea rcx, [cl_next]
+    or r14d, [rcx + rax * 4]
+    cmp edx, 1
+    jne .f
+    ; cuma boleh kepake sama dirinya sendiri
+    cmp [rsi], r12d
+    jne .bad
+    cmp dword [rsi + 4], 1
+    jne .bad
+    jmp .f
+.f_hit:
+    inc r13d
+    jmp .f
+.f_r:
+    test r13d, r13d
+    jz .l
+    cmp r13d, 1
+    jne .bad
+    test r14d, r14d
+    jnz .bad
+    test r12d, r12d
+    jz .bad
+    lea rcx, [cl_hot]
+    mov dword [rcx + r12 * 4], 1
+    mov dword [cl_any], 1
+    jmp .l
+.bad:
+    mov dword [cl_bad], 1
+.r:
+    ENDF
+
+; kiri - kanan dari perbandingan rcx -> polinom rdx, tanpa counternya (cl_k, cl_kk).
+; eax = 1 kalo samanya cuma bisa di satu putaran dan bisa dicari
+FUNC cl_diff, CP_SIZE
+    mov rbx, rcx
+    mov rdi, rdx
+    mov ecx, [rbx + N_A]
+    call cl_poly
+    mov ecx, [rbx + N_B]
+    lea rdx, [L(0)]
+    call cl_poly
+    mov rcx, rdi
+    lea rdx, [L(0)]
+    mov r8d, -1
+    call cp_add
+    ND rcx, [vx_mark]
+    mov ecx, [rcx + N_C]
+    mov edx, 1
+    call cl_symbol
+    mov r12d, eax
+    cmp dword [cl_bad], 0
+    jne .no
+    xor eax, eax
+    mov [cl_k], eax
+    mov [cl_kk], eax
+    mov r13d, [rdi]
+    mov rsi, rdi
+.t:
+    test r13d, r13d
+    jz .t_r
+    dec r13d
+    add rsi, 8
+    mov ecx, [rsi + 4]
+    test ecx, ecx
+    jz .t
+    mov eax, [rsi]
+    cmp eax, r12d
+    je .k
+    mov edx, r12d
+    shl edx, 8
+    or edx, r12d
+    cmp eax, edx
+    je .kk
+.f:
+    ; sisanya harus tetap
+    mov edx, eax
+    and edx, 255
+    jz .t
+    shr eax, 8
+    lea rcx, [cl_next]
+    cmp dword [rcx + rdx * 4], 0
+    jne .no
+    lea rcx, [cl_hot]
+    cmp dword [rcx + rdx * 4], 2
+    jne .f
+    jmp .no
+.k:
+    mov [cl_k], ecx
+    jmp .drop
+.kk:
+    mov [cl_kk], ecx
+.drop:
+    mov dword [rsi + 4], 0
+    jmp .t
+.t_r:
+    ND rax, [cl_beg]
+    mov r8d, [rax + N_LO]
+    ND rax, [cl_lim]
+    mov r9d, [rax + N_HI]
+    mov eax, [cl_k]
+    mov edx, [cl_kk]
+    test edx, edx
+    jz .line
+    ; kuadrat: ga boleh kelewat 32 bit, dan loop pendek mending dijembrengin
+    test eax, eax
+    jnz .no
+    cmp edx, 1
+    je .square
+    cmp edx, -1
+    jne .no
+.square:
+    cmp r8d, 0
+    jl .no
+    cmp r9d, 46341
+    jg .no
+    sub r9d, r8d
+    cmp r9d, 8
+    jle .no
+    jmp .yes
+.line:
+    test eax, eax
+    jz .no
+    jns .plus
+    neg eax
+.plus:
+    cmp eax, 1
+    je .yes
+    cmp eax, 0
+    jl .no
+    cmp r8d, 0
+    jl .no
+    mov ecx, eax
+    mov eax, INT_MAX
+    xor edx, edx
+    div ecx
+    cmp r9d, eax
+    jg .no
+.yes:
+    mov eax, 1
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
 
 ; node ecx -> polinom di rdx
 FUNC cl_poly, CP_SIZE * 2
@@ -233,6 +454,12 @@ FUNC cl_poly, CP_SIZE * 2
     je .phi
     cmp eax, O_MUL
     je .mul
+    cmp eax, O_CMP
+    je .cmp
+    cmp eax, O_SEL
+    je .sel
+    cmp eax, O_AND
+    je .and
     neg r12d
     cmp eax, O_SUB
     je .add
@@ -284,6 +511,66 @@ FUNC cl_poly, CP_SIZE * 2
     mov r8d, r12d
     call cp_add
     jmp .r
+.cmp:
+    movzx r12d, word [rbx + N_AUX]
+    cmp r12d, C_NE
+    ja .bad
+    mov rcx, rbx
+    lea rdx, [L(0)]
+    call cl_diff
+    test eax, eax
+    jz .bad
+    mov ecx, esi
+    xor edx, edx
+    call cl_symbol
+    lea rcx, [cl_hot]
+    mov dword [rcx + rax * 4], 2
+    mov edx, eax
+    mov r8d, 1
+    test r12d, r12d
+    jz .one
+    ; ga sama = 1 - sama
+    mov esi, eax
+    mov rcx, rdi
+    xor edx, edx
+    call cp_term
+    mov edx, esi
+    mov r8d, -1
+    jmp .one
+.sel:
+    ; a ? b : c = c + a * (b - c)
+    mov eax, [rbx + N_A]
+    call strip
+    cmp byte [rcx + N_OP], O_CMP
+    jne .bad
+    mov ecx, [rbx + N_C]
+    lea rdx, [L(0)]
+    call cl_poly
+    mov rcx, rdi
+    lea rdx, [L(0)]
+    mov r8d, 1
+    call cp_add
+    mov ecx, [rbx + N_B]
+    lea rdx, [L(CP_SIZE)]
+    call cl_poly
+    lea rcx, [L(CP_SIZE)]
+    lea rdx, [L(0)]
+    mov r8d, -1
+    call cp_add
+    mov ecx, [rbx + N_A]
+    lea rdx, [L(0)]
+    call cl_poly
+    jmp .times
+.and:
+    ; dua kondisi
+    mov eax, [rbx + N_A]
+    call strip
+    cmp byte [rcx + N_OP], O_CMP
+    jne .bad
+    mov eax, [rbx + N_B]
+    call strip
+    cmp byte [rcx + N_OP], O_CMP
+    jne .bad
 .mul:
     mov ecx, [rbx + N_A]
     lea rdx, [L(0)]
@@ -291,6 +578,7 @@ FUNC cl_poly, CP_SIZE * 2
     mov ecx, [rbx + N_B]
     lea rdx, [L(CP_SIZE)]
     call cl_poly
+.times:
     mov rcx, rdi
     lea rdx, [L(0)]
     lea r8, [L(CP_SIZE)]
@@ -324,7 +612,7 @@ cl_state:
     xor eax, eax
     ret
 
-; polinom rsi -> baris matriks di rdi
+; polinom rsi -> baris matriks di rdi. yang ketemunya sekali diurus belakangan
 FUNC cl_fill
     xor eax, eax
 .zero:
@@ -341,6 +629,10 @@ FUNC cl_fill
     mov edx, [rsi + 4]
     test edx, edx
     jz .l
+    mov edx, [rsi]
+    call cl_found
+    test eax, eax
+    jnz .l
     mov ecx, [rsi]
     call cl_state
     mov edx, [rsi + 4]
@@ -418,6 +710,8 @@ FUNC cl_test, CP_SIZE * 3
     mov dword [cl_fuel], 1500
     mov dword [cl_ns], 0
     mov dword [cl_nm], 0
+    mov dword [cl_any], 0
+    mov dword [cl_pass], 0
     mov eax, [rg_cur]
     mov [cl_rg], eax
     ND rax, [vx_cmp]
@@ -450,6 +744,7 @@ FUNC cl_test, CP_SIZE * 3
     jmp .r
 .body_ok:
     mov rbx, rdi
+.slots:
     xor r12d, r12d
 .slot:
     cmp r12d, [rbx + CF_N]
@@ -458,9 +753,15 @@ FUNC cl_test, CP_SIZE * 3
     inc r12d
     test eax, eax
     jz .slot
+    mov r13d, eax
     mov ecx, eax
     lea rdx, [L(0)]
     call cl_poly
+    mov ecx, r13d
+    call cl_owner
+    mov edx, eax
+    lea rcx, [L(0)]
+    call cl_hits
     cmp dword [cl_bad], 0
     jne .no
     lea rsi, [L(0)]
@@ -513,6 +814,14 @@ FUNC cl_test, CP_SIZE * 3
     call mem_copy
     jmp .factor
 .factor_ok:
+    lea rax, [cl_mono]
+    mov edx, [rax + r13 * 4]
+    cmp edx, 255
+    jbe .single
+    xor edx, edx
+.single:
+    lea rcx, [L(0)]
+    call cl_hits
     lea rsi, [L(0)]
     mov rdi, r15
     call cl_fill
@@ -520,6 +829,16 @@ FUNC cl_test, CP_SIZE * 3
     inc r13d
     jmp .state
 .states_ok:
+    ; yang nambah pas ketemu baru ketauan semua sekarang: dicek ulang dari awal
+    cmp dword [cl_any], 0
+    je .checked
+    cmp dword [cl_pass], 0
+    jne .checked
+    inc dword [cl_pass]
+    mov dword [cl_nm], 0
+    mov dword [cl_fuel], 1500
+    jmp .slots
+.checked:
     MK O_SUB, [cl_lim], [cl_beg], 0
     mov esi, eax
     mov ecx, -1
@@ -607,8 +926,118 @@ FUNC cl_test, CP_SIZE * 3
     jnz .d_1
     ret
 
+; angka ecx * nilai awal semua simbol di monomial edx, kecuali simbol r8d -> eax
+FUNC cl_prod
+    mov esi, edx
+    mov r12d, r8d
+    call mk_const
+    mov edi, eax
+.f:
+    mov eax, esi
+    and eax, 255
+    jz .r
+    shr esi, 8
+    cmp eax, r12d
+    je .f
+    lea rcx, [cl_init]
+    mov ecx, [rcx + rax * 4]
+    MK O_MUL, ecx, edi, 0
+    mov edi, eax
+    jmp .f
+.r:
+    mov eax, edi
+    ENDF
+
+; simbol ecx: kondisinya benar di salah satu putaran? -> eax = node 0/1, dihitung tanpa loop
+FUNC cl_solve, CP_SIZE
+    mov r15d, ecx
+    lea rax, [cl_node]
+    mov eax, [rax + r15 * 4]
+    test eax, eax
+    jnz .r
+    lea rcx, [cl_sym]
+    mov ecx, [rcx + r15 * 4]
+    ND rcx, ecx
+    lea rdx, [L(0)]
+    call cl_diff
+    mov r13d, [cl_kk]
+    mov r12d, [cl_k]
+    add r12d, r13d
+    ; counter (atau kuadratnya) * r12d = ebx
+    xor ecx, ecx
+    call mk_const
+    mov ebx, eax
+    lea rsi, [L(0)]
+    mov edi, [rsi]
+.t:
+    test edi, edi
+    jz .t_r
+    dec edi
+    add rsi, 8
+    mov ecx, [rsi + 4]
+    test ecx, ecx
+    jz .t
+    test r12d, r12d
+    js .t_go
+    neg ecx
+.t_go:
+    mov edx, [rsi]
+    xor r8d, r8d
+    call cl_prod
+    MK O_ADD, ebx, eax, 0
+    mov ebx, eax
+    jmp .t
+.t_r:
+    test r12d, r12d
+    jns .t_abs
+    neg r12d
+.t_abs:
+    mov edi, ebx
+    mov r14d, -1
+    test r13d, r13d
+    jz .line
+    ND rax, ebx
+    cmp dword [rax + N_LO], 0
+    jge .root
+    mov ecx, INT_MAX
+    call mk_const
+    MK O_AND, ebx, eax, 0
+    mov edi, eax
+.root:
+    MK O_SQRT, edi, 0, 0
+    mov edi, eax
+    MK O_MUL, edi, eax, 0
+    jmp .exact
+.line:
+    cmp r12d, 1
+    je .in
+    mov ecx, r12d
+    call mk_const
+    mov r13d, eax
+    MK O_DIV, ebx, eax, 0
+    mov edi, eax
+    MK O_MUL, edi, r13d, 0
+.exact:
+    MK O_CMP, eax, ebx, 0, C_EQ
+    mov r14d, eax
+.in:
+    ; ketemunya harus di antara putaran pertama sama terakhir
+    MK O_CMP, edi, [cl_beg], 0, C_GE
+    mov esi, eax
+    MK O_CMP, edi, [cl_lim], 0, C_LT
+    MK O_AND, esi, eax, 0
+    cmp r14d, -1
+    je .put
+    MK O_AND, r14d, eax, 0
+.put:
+    lea rcx, [cl_node]
+    mov [rcx + r15 * 4], eax
+.r:
+    ENDF
+
 ; sesudah loopnya ditutup (frame rbx): isi variabel diganti rumusnya, terus loopnya dibuang
 FUNC cl_exit, CP_SIZE + 8
+    mov dword [cl_fuel], 100000
     ND rax, [cl_trip]
     movzx eax, byte [rax + N_OP]
     mov [L(CP_SIZE)], eax
@@ -675,6 +1104,41 @@ FUNC cl_exit, CP_SIZE + 8
     cmp r13d, 4
     jb .k
 .put:
+    cmp dword [cl_any], 0
+    je .ranged
+    ; yang ketemunya cuma sekali ditambahin sekali
+    mov r13d, eax
+    lea rsi, [L(0)]
+    mov edi, [rsi]
+.h:
+    test edi, edi
+    jz .h_r
+    dec edi
+    add rsi, 8
+    cmp dword [rsi + 4], 0
+    je .h
+    mov edx, [rsi]
+    call cl_found
+    test eax, eax
+    jz .h
+    mov r14d, eax
+    mov r8d, eax
+    mov ecx, [rsi + 4]
+    mov edx, [rsi]
+    call cl_prod
+    mov r15d, eax
+    xor ecx, ecx
+    call mk_const
+    mov [L(CP_SIZE + 4)], eax
+    mov ecx, r14d
+    call cl_solve
+    MK O_SEL, eax, r15d, [L(CP_SIZE + 4)]
+    MK O_ADD, r13d, eax, 0
+    mov r13d, eax
+    jmp .h
+.h_r:
+    mov eax, r13d
+.ranged:
     ; jangkauannya tetep yang udah ketauan dari loopnya
     mov ecx, eax
     mov r14d, [cl_var]
@@ -733,22 +1197,11 @@ FUNC cl_exit, CP_SIZE + 8
     mov ecx, [rax + r13 * 4]
     test ecx, ecx
     jz .s_n
-    call mk_const
-    mov edi, eax
     lea rax, [cl_mono]
-    mov esi, [rax + r13 * 4]
-.s_f:
-    mov eax, esi
-    and eax, 255
-    jz .s_add
-    shr esi, 8
-    lea rcx, [cl_init]
-    mov ecx, [rcx + rax * 4]
-    MK O_MUL, ecx, edi, 0
-    mov edi, eax
-    jmp .s_f
-.s_add:
-    MK O_ADD, r14d, edi, 0
+    mov edx, [rax + r13 * 4]
+    xor r8d, r8d
+    call cl_prod
+    MK O_ADD, r14d, eax, 0
     mov r14d, eax
 .s_n:
     inc r13d

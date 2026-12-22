@@ -1515,6 +1515,8 @@ FUNC c_value, 16
     je .vec
     cmp eax, O_VLAST
     je .vec
+    cmp eax, O_SQRT
+    je .vec
     cmp eax, O_LOADV
     je .loadv
     DST
