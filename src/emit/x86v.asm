@@ -1030,7 +1030,57 @@ FUNC v_value, 16
     VRR r14d, r12d, VEC0
     jmp .r
 
+    ; index tiap lajur beda: vpgatherdd, topengnya xmm0. elemen yang sempit dibaca 4 byte juga,
+    ; mulai dari sebelum elemennya, terus digeser turun
+.far:
+    mov esi, [rcx + N_LOC]
+    cmp esi, LOC_VMEM
+    jb .far_go
+    mov edx, esi
+    mov esi, VEC0 + 1
+    mov ecx, esi
+    call v_mov
+.far_go:
+    VR3 0x76 | VX, VEC0, VEC0, VEC0
+    mov ecx, [rbx + N_C]
+    call el_size
+    mov edi, eax
+    mov ecx, [rbx + N_C]
+    call var_va
+    mov r8d, [rbx + N_D]
+    dec r8d
+    imul r8d, edi
+    add r8d, eax
+    add r8d, edi
+    sub r8d, 4
+    mov eax, edi
+    call bit_size
+    mov edx, eax
+    mov ecx, esi
+    call rm_idx
+    mov dword [v_src], VEC0
+    mov edx, r12d
+    mov ecx, 0x90 | X38 | X66 | XV
+    call ins
+    cmp edi, 4
+    je .r
+    mov eax, [rbx + N_C]
+    mov rcx, [av_range]
+    mov eax, [rcx + rax * 8]
+    shr eax, 31
+    lea edx, [rax * 2 + 2]
+    mov r8d, 4
+    sub r8d, edi
+    shl r8d, 3
+    mov ecx, r12d
+    call v_shift
+    jmp .r
+
 .load:
+    mov ecx, [rbx + N_A]
+    add rcx, [ir]
+    test byte [rcx + N_FL], FL_VEC
+    jnz .far
     mov rcx, rbx
     call rm_elem
     mov ecx, [rbx + N_C]
@@ -1333,6 +1383,8 @@ v_info:
     je .splat
     cmp eax, O_VQUO
     je .quo
+    cmp eax, O_LOAD
+    je .load
     cmp eax, O_MUL
     jne .r
     test byte [rbx + N_FL], FL_L16
@@ -1349,6 +1401,13 @@ v_info:
 .quo:
     cmp word [rbx + N_AUX], 0
     jne .r
+    mov dword [ci_flag], CI_EARLY
+    jmp .x1
+.load:
+    mov ecx, [rbx + N_A]
+    add rcx, [ir]
+    test byte [rcx + N_FL], FL_VEC
+    jz .r
     mov dword [ci_flag], CI_EARLY
     jmp .x1
 .splat:

@@ -75,7 +75,101 @@ vm_u     resd 1                 ; badan loopnya ada berapa salinan
 vm_n     resd 1
 vm_all   resq 1                 ; per salinan: node asli -> salinannya (0 = sama aja)
 vm_tab   resq 1
+%ifdef AVX2
+; loop yang cuma bisa jadi simd kalo tiap lajur baca dari tempat yang beda (gather). ditunda dulu, siapa tau
+; loop luarnya lebih enak dijadiin simd. dicoba lagi kalo semua loop lain udah diputusin
+FAR_MAX equ 32
+far_ok   resd 1                 ; sekarang boleh
+far_hit  resd 1                 ; loop yang barusan dicek butuh itu
+far_n    resd 1
+far_mk   resd FAR_MAX           ; marker loopnya
+far_ent  resq FAR_MAX           ; entri rencananya
+%endif
 CODE
+
+%ifdef AVX2
+; loop marker edx, entri rcx: dicatat. eax = 0 cuma ganti marker kalo udah ada
+far_note:
+    push rbx
+    push rsi
+    lea rsi, [far_ent]
+    lea rbx, [far_mk]
+    xor r8d, r8d
+.l:
+    cmp r8d, [far_n]
+    jae .new
+    cmp [rsi + r8 * 8], rcx
+    je .set
+    inc r8d
+    jmp .l
+.new:
+    test eax, eax
+    jz .r
+    cmp r8d, FAR_MAX
+    jae .r
+    mov [rsi + r8 * 8], rcx
+    inc dword [far_n]
+.set:
+    mov [rbx + r8 * 4], edx
+.r:
+    pop rsi
+    pop rbx
+    ret
+
+; loop vx_* udah jadi simd: yang di dalamnya ga usah lagi
+far_drop:
+    push rbx
+    push rsi
+    lea rsi, [far_ent]
+    lea rbx, [far_mk]
+    mov ecx, [far_n]
+.l:
+    dec ecx
+    js .r
+    mov eax, [rbx + rcx * 4]
+    cmp eax, [vx_mark]
+    jbe .l
+    dec dword [far_n]
+    mov edx, [far_n]
+    mov eax, [rbx + rdx * 4]
+    mov [rbx + rcx * 4], eax
+    mov rax, [rsi + rdx * 8]
+    mov [rsi + rcx * 8], rax
+    jmp .l
+.r:
+    pop rsi
+    pop rbx
+    ret
+
+; rencana semua loop yang dicatat diulang, sekarang boleh gather. z kalo ga ada
+far_go:
+    cmp dword [vec_max], 32
+    jne .no
+    cmp dword [far_ok], 0
+    jne .no
+    mov ecx, [far_n]
+    cmp ecx, 0
+    je .no
+    mov dword [far_ok], 1
+    mov dword [far_n], 0
+    lea rdx, [far_ent]
+.l:
+    dec ecx
+    js .yes
+    mov rax, [rdx + rcx * 8]
+    mov dword [rax + PT_LO], 0
+    mov dword [rax + PT_HI], 0
+    mov dword [rax + PT_CNT], 0
+    jmp .l
+.yes:
+    mov eax, 1
+    test eax, eax
+    ret
+.no:
+    xor eax, eax
+    test eax, eax
+    ret
+%endif
 
 ; eax = node -> rax = catatannya (yang di luar loop: catatan kosong)
 vent:
@@ -1025,6 +1119,9 @@ FUNC arg_scan, 16
 
 ; loop di vx_* bisa dijadiin simd? eax = byte per lajur yang dibutuhin (1, 2, 4), 0 = ga bisa
 FUNC vec_analyze, 32
+%ifdef AVX2
+    mov dword [far_hit], 0
+%endif
     call vx_scan
     test eax, eax
     jz .no
@@ -1384,6 +1481,8 @@ FUNC vec_analyze, 32
     ; dicek satu-satu, sekalian nyari lebar lajur
     mov dword [L(4)], 1             ; byte per lajur
     mov dword [L(8)], 0             ; ada gunanya?
+    mov dword [L(16)], 0            ; hitungan simd, dikurangin yang bacanya loncat-loncat
+    mov dword [L(20)], 0            ; banyaknya yang loncat
     mov esi, [vx_mark]
 .p5:
     call vstep
@@ -1405,6 +1504,7 @@ FUNC vec_analyze, 32
     jz .no
     cmp ecx, VC_VEC
     jne .p5
+    inc dword [L(16)]
     test edi, VF_CHAIN | VF_AFF
     jnz .p5_u                       ; deretnya doang ga usah
     mov dword [L(8)], 1
@@ -1551,12 +1651,23 @@ FUNC vec_analyze, 32
     cmp eax, VC_LIN
     jb .no
     cmp eax, VC_REV
-    ja .no
+    ja .p5_far
     mov ecx, [rbx + N_C]
     call el_size
     mov ecx, eax
     call .need
     jmp .p5
+.p5_far:
+    ; tiap lajur bacanya dari tempat yang beda. ga murah, jadi harus ada kerjaan simd lain yang cukup
+%ifndef AVX2
+    jmp .no
+%else
+    inc dword [L(20)]
+    sub dword [L(16)], 6
+    mov ecx, 4
+    call .need
+    jmp .p5
+%endif
 .p5_mm:
     ; tanda sama ga bertanda ga boleh nyampur
     mov edi, C_EQ
@@ -1716,6 +1827,17 @@ FUNC vec_analyze, 32
 .p5_done:
     cmp dword [L(8)], 0
     je .no
+%ifdef AVX2
+    cmp dword [L(20)], 0
+    je .p5_near
+    cmp dword [L(16)], 0
+    jl .no
+    cmp dword [far_ok], 0
+    jne .p5_near
+    mov dword [far_hit], 1
+    jmp .no
+.p5_near:
+%endif
     mov eax, [L(4)]
     jmp .r
 .no:
@@ -2716,6 +2838,8 @@ FUNC vec_apply, 16
     ; dibaca mundur: dari elemen paling bawahnya, terus lajurnya dibalik
     mov eax, [rbx + N_A]
     call vclass
+    cmp eax, VC_VEC
+    je .load_far
     cmp eax, VC_REV
     jne .l
     mov eax, [vx_vf]
@@ -2731,6 +2855,11 @@ FUNC vec_apply, 16
     mov [rdi + VE_REF], edx
     or r13d, VF_ALIAS
     mov [rdi], r13d
+    jmp .l
+.load_far:
+    mov eax, [rbx + N_A]
+    call as_vec
+    mov [rbx + N_A], eax
     jmp .l
 .sel:
     mov ecx, O_VMM
@@ -4211,6 +4340,9 @@ FUNC vec_wide, 32
     mov eax, [rsi + N_A]
     test eax, eax
     jz .c_check
+    ND rcx, eax
+    test byte [rcx + N_FL], FL_VEC
+    jnz .c_ops
     call vclass
     cmp eax, VC_LIN
     jb .c_check
