@@ -1630,8 +1630,98 @@ FUNC mk_r, 32
     mov r12d, O_ADD
     jmp .again
 .sel_4:
+    ; m ? max(b, x) : b = max(b, m ? x : b paling kecil). b-nya jadi cuma lewat satu langkah, bisa simd
     xor ebx, ebx
-    jmp .gvn
+    mov eax, r15d
+    call strip
+    cmp byte [rcx + N_OP], O_CONST
+    je .gvn
+    mov edi, eax
+    mov [L(4)], r13d                ; m
+    mov ecx, r14d
+    cmp byte [rsi + N_OP], O_AND
+    jne .sel_max
+    ; m & (x > b) ? x : b itu sama aja
+    cmp dword [rsi + N_LO], 0
+    jne .gvn
+    cmp dword [rsi + N_HI], 1
+    jne .gvn
+    mov eax, [rsi + N_A]
+    mov edx, [rsi + N_B]
+    call .sel_part
+    je .sel_and
+    mov eax, [rsi + N_B]
+    mov edx, [rsi + N_A]
+    call .sel_part
+    jne .gvn
+.sel_and:
+    mov ebx, eax
+    IMK O_SEL, ebx, r14d, r15d
+    xor ebx, ebx
+    mov ecx, eax
+.sel_max:
+    mov eax, ecx
+    call strip
+    cmp byte [rcx + N_OP], O_SEL
+    jne .gvn
+    mov ecx, eax
+    call mm_kind
+    test eax, eax
+    jz .gvn
+    cmp r8d, edi
+    je .sel_x
+    cmp edx, edi
+    jne .gvn
+    mov edx, r8d
+.sel_x:
+    mov ebx, eax
+    mov [L(8)], edx
+    ND rcx, r15d
+    mov eax, [rcx + N_HI]
+    cmp ebx, 1
+    jne .sel_edge
+    mov eax, [rcx + N_LO]
+.sel_edge:
+    mov ecx, eax
+    call mk_const
+    mov edi, eax
+    mov edx, [L(8)]
+    IMK O_SEL, [L(4)], edx, edi
+    mov r14d, eax
+    cmp ebx, 1
+    jne .sel_min
+    IMK O_CMP, r14d, r15d, 0, C_GT
+    jmp .sel_cond
+.sel_min:
+    IMK O_CMP, r14d, r15d, 0, C_LT
+.sel_cond:
+    mov r13d, eax
+    xor ebx, ebx
+    jmp .again
+; bagian eax = perbandingan yang make b (edi)? z kalo iya, m-nya jadi edx
+.sel_part:
+    push rdx
+    call strip
+    mov edx, eax
+    cmp byte [rcx + N_OP], O_CMP
+    jne .sel_p
+    push rcx
+    mov eax, [rcx + N_A]
+    call strip
+    pop rcx
+    cmp eax, edi
+    je .sel_p
+    mov eax, [rcx + N_B]
+    call strip
+    cmp eax, edi
+.sel_p:
+    pop rax
+    jne .sel_pr
+    mov [L(4) + 8], eax
+    mov eax, edx
+    cmp eax, eax
+.sel_pr:
+    ret
 
 ; ---- banding
 .cmp:

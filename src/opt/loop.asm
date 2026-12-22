@@ -17,6 +17,7 @@ lc_wide  resd 1         ; badan simdnya disalin berapa kali
 lc_vf    resd 1         ; putaran per salinan
 lc_while resd 1         ; akar kondisi keluarnya kalo loopnya jalan tanpa counter
 lc_more  resd 1         ; 1 = sisa putarannya dilanjutin salinan loop yang lain
+lc_dep   resd 1         ; 1 = loop simdnya dibungkus if yang ngecek jarak
 lc_lane  resd 1         ; 1 = simd bertopeng: loop dalamnya boleh berenti beda-beda
 lc_fast  resd 1         ; 1 = cek batas array dipindah ke sebelum loop
 lc_plan  resq 1         ; entri keputusan unroll, 0 = jangan dipikirin
@@ -28,7 +29,7 @@ ld_rec   resd 1
 CODE
 
 ; loop dari statement r12 (for / loops). badan = ecx..edx, r8d = jumlah putaran (node)
-FUNC b_loop, 64
+FUNC b_loop, 80
     mov eax, [fc_arm]
     mov [L(48)], eax
     mov dword [fc_arm], 0
@@ -143,12 +144,7 @@ FUNC b_loop, 64
 .two:
     ; dua versi: tanpa cek batas array, sama yang biasa. kondisinya diisi sambil jalan
     mov r13d, [bl_path]
-    mov ecx, O_CMP
-    call nd_new
-    mov [rax + N_A], r15d
-    mov [rax + N_B], r15d
-    mov dword [rax + N_LO], 0
-    mov dword [rax + N_HI], 1
+    call .hold
     mov [L(8)], edx
     mov ecx, edx
     mov edx, edi
@@ -192,7 +188,11 @@ FUNC b_loop, 64
     and eax, 0xFF
     mov [L(32)], eax
     shr ecx, 8
+    mov eax, ecx
+    and ecx, 3
     mov [L(52)], ecx
+    shr eax, 2
+    mov [L(56)], eax
     mov eax, [rbx + PT_CNT]
     mov [L(36)], eax
     mov [L(40)], rbx
@@ -205,6 +205,38 @@ FUNC b_loop, 64
     mov [L(24)], eax
     cmp dword [L(52)], 2
     je .search
+    cmp dword [L(56)], 0
+    je .parts
+    ; simdnya cuma boleh kalo jarak antar aksesnya aman. sampai mana jalannya dititipin di variabel tambahan
+    mov edx, eax
+    mov ecx, dword [g_nvars]
+    call var_write
+    mov eax, esi
+    add rax, [ir]
+    mov ecx, dword [g_nvars]
+    mov [rax + rdi * 4], ecx
+    mov eax, [dr_if]
+    mov [L(60)], eax
+    mov eax, [dr_rg]
+    mov [L(64)], eax
+    mov eax, [dr_cond]
+    mov [L(68)], eax
+    mov eax, [dr_cnt]
+    mov [L(72)], eax
+    call .hold
+    mov [L(76)], edx
+    mov ecx, edx
+    lea edx, [edi + 1]
+    mov r8d, esi
+    call b_if
+    mov eax, [rax + CF_MARK]
+    mov [dr_if], eax
+    mov eax, [rg_cur]
+    mov [dr_rg], eax
+    xor eax, eax
+    mov [dr_cond], eax
+    mov [dr_cnt], eax
+.parts:
     mov r8d, r15d
     mov edx, [L(36)]
     cmp edx, 1
@@ -245,6 +277,8 @@ FUNC b_loop, 64
 .rest:
     lea eax, [rbx + rbx * 4 + 2]
     mov [bl_path], eax
+    cmp dword [L(56)], 0
+    jne .rejoin
     MK O_MOD, r15d, [L(8)], 0
     mov [L(12)], eax
     MK O_ADD, r15d, [L(20)], 0
@@ -266,6 +300,64 @@ FUNC b_loop, 64
     mov [bl_path], ebx
 .ret:
     ENDF
+.rejoin:
+    mov edx, [L(24)]
+    mov ecx, dword [g_nvars]
+    call var_write
+    mov eax, [dr_cond]
+    test eax, eax
+    jz .no_dep
+    ND rcx, [dr_if]
+    mov [rcx + N_A], eax
+    ND rcx, [L(76)]
+    call nd_unlink
+.no_dep:
+    mov eax, [L(60)]
+    mov [dr_if], eax
+    mov eax, [L(64)]
+    mov [dr_rg], eax
+    mov eax, [L(68)]
+    mov [dr_cond], eax
+    mov eax, [L(72)]
+    mov [dr_cnt], eax
+    call b_else
+    call b_endif
+    call .stopped
+    xor edx, edx
+    call .left
+    jmp .rest_go
+; if sementara: kondisinya diisi belakangan -> rax / edx
+.hold:
+    mov ecx, O_CMP
+    call nd_new
+    mov [rax + N_A], r15d
+    mov [rax + N_B], r15d
+    mov dword [rax + N_LO], 0
+    mov dword [rax + N_HI], 1
+    ret
+; loop biasanya ngelanjutin dari sini
+.stopped:
+    mov ecx, dword [g_nvars]
+    call var_read
+    mov [L(24) + 8], eax
+    xor ecx, ecx
+    call mk_const
+    mov edx, eax
+    mov ecx, dword [g_nvars]
+    jmp var_write
+; sisa putarannya, paling dikit edx
+.left:
+    push rdx
+    MK O_ADD, r15d, [L(20) + 16], 0
+    mov [L(28) + 16], eax
+    MK O_SUB, eax, [L(24) + 16], 0
+    ND rcx, r15d
+    mov r8d, [rcx + N_HI]
+    mov ecx, eax
+    pop rdx
+    call mk_pi_range
+    mov [L(12) + 8], eax
+    ret
 .search:
     ; dicek selebar simd dulu sampai ada yang kena. sisanya, paling dikit satu putaran, versi biasa.
     ; berentinya di mana dititipin di satu variabel tambahan (nomornya persis sesudah variabel terakhir)
@@ -317,27 +409,14 @@ FUNC b_loop, 64
     call loop_core
     lea eax, [rbx + rbx * 4 + 2]
     mov [bl_path], eax
-    mov ecx, dword [g_nvars]
-    call var_read
-    mov [L(24)], eax
-    xor ecx, ecx
-    call mk_const
-    mov edx, eax
-    mov ecx, dword [g_nvars]
-    call var_write
-    MK O_ADD, r15d, [L(20)], 0
-    mov [L(28)], eax
-    MK O_SUB, eax, [L(24)], 0
+    call .stopped
     ND rcx, r15d
-    mov r8d, [rcx + N_HI]
     mov edx, [rcx + N_LO]
     cmp edx, 1
     jle .s_rest
     mov edx, 1
 .s_rest:
-    mov ecx, eax
-    call mk_pi_range
-    mov [L(12)], eax
+    call .left
     jmp .rest_go
 ; .set udah dipanggil
 .w_loop:
@@ -435,6 +514,8 @@ FUNC b_loop, 64
     mov [lc_vec], eax
     mov eax, [L(52) + 8]
     mov [lc_lane], eax
+    mov eax, [L(56) + 8]
+    mov [lc_dep], eax
     mov rax, [L(40) + 8]
     mov [lc_plan], rax
     mov eax, [rcx + N_HI]
@@ -462,6 +543,7 @@ FUNC b_loop, 64
     mov [lc_plan], rax
     mov [lc_vec], eax
     mov [lc_lane], eax
+    mov [lc_dep], eax
     mov [lc_more], eax
     mov [lc_while], eax
     ret
@@ -470,6 +552,8 @@ FUNC b_loop, 64
 FUNC loop_core, 136
     mov eax, [lc_more]
     mov [L(128)], eax
+    mov eax, [lc_dep]
+    mov [L(132)], eax
     mov eax, [lc_from]
     mov [L(0)], eax
     mov eax, [lc_to]
@@ -888,8 +972,12 @@ FUNC loop_core, 136
     test eax, eax
     jz .no_simd
 .apply:
+    mov eax, [L(132)]
+    add eax, eax
+    mov [dr_on], eax
     mov ecx, [L(92)]
     call vec_apply
+    mov dword [dr_on], 0
     mov [L(96)], eax
     test eax, eax
     jz .no_simd
@@ -1488,7 +1576,10 @@ FUNC loop_plan, 16
 .no_check:
     ; simd dulu. lajurnya dilebarin kalo putarannya sedikit
     xor r13d, r13d
+    mov [dr_want], r13d
+    mov dword [dr_on], 1
     call vec_analyze
+    mov [dr_on], r13d
     mov ecx, eax
     test ecx, ecx
     jz .no_vec
@@ -1526,7 +1617,10 @@ FUNC loop_plan, 16
     jmp .r
 .v_set:
     mov [r12 + PT_LO], eax
-    mov [r12 + PT_HI], ecx
+    mov edx, [dr_want]
+    shl edx, 10
+    or edx, ecx
+    mov [r12 + PT_HI], edx
     mov dword [pl_new], 1
     mov ecx, eax
     mov edx, r8d

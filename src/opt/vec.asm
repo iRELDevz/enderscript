@@ -251,6 +251,176 @@ mm_kind:
     pop rbx
     ret
 
+; jarak simpanan rcx sama akses rdx di array yang sama baru ketauan pas jalan, tapi tetap selama loopnya:
+; dicek sekali sebelum loopnya mulai (dr_*). kalo ga aman, yang jalan versi biasa. eax = 1 kalo bisa
+DR_MAX equ 8
+BSS
+dr_on   resd 1                  ; 1 = boleh, lagi dicoba, 2 = kondisinya beneran dipasang
+dr_want resd 1                  ; butuh dicek
+dr_if   resd 1                  ; if pembungkus loop simdnya, region isinya, kondisinya
+dr_rg   resd 1
+dr_cond resd 1
+dr_cnt  resd 1
+dr_list resd DR_MAX
+CODE
+FUNC dep_run, 40
+    mov rbx, rcx
+    mov rsi, rdx
+    cmp dword [dr_on], 0
+    je .no
+    ; dua-duanya langsung di badan loopnya
+    ND rax, [vx_mark]
+    mov r14d, [rax + N_C]
+    ND rax, r14d
+    mov r13d, [rax + N_RG]
+    cmp [rbx + N_RG], r13d
+    jne .no
+    cmp [rsi + N_RG], r13d
+    jne .no
+    mov eax, [rsi + N_A]
+    test eax, eax
+    jz .no
+    mov eax, [fc_phi]
+    mov [L(0)], eax
+    mov eax, [fc_rg]
+    mov [L(4)], eax
+    mov eax, [fc_u]
+    mov [L(8)], eax
+    mov [fc_phi], r14d
+    mov dword [fc_u], 0
+    cmp dword [dr_on], 1
+    je .in_loop
+    mov r13d, [dr_rg]
+.in_loop:
+    mov [fc_rg], r13d
+    xor r15d, r15d
+    ; naiknya harus sama-sama satu, atau sama-sama turun satu
+    mov eax, [rbx + N_A]
+    call fc_slope
+    test eax, eax
+    jz .back
+    mov edi, edx
+    cmp edi, 1
+    je .unit
+    cmp edi, -1
+    jne .back
+.unit:
+    mov eax, [rsi + N_A]
+    call fc_slope
+    test eax, eax
+    jz .back
+    cmp edx, edi
+    jne .back
+    mov r15d, 1
+    mov [dr_want], r15d
+    cmp dword [dr_on], 1
+    je .back
+    ; dihitung di depan if-nya
+    xor ecx, ecx
+    call fc_regions
+    mov eax, [ins_at]
+    mov [L(12)], eax
+    mov eax, [rg_cur]
+    mov [L(16)], eax
+    mov eax, [dr_if]
+    mov [ins_at], eax
+    ND rcx, eax
+    mov eax, [rcx + N_RG]
+    mov [rg_cur], eax
+    mov ecx, 1
+    call mk_const
+    mov r14d, eax
+    mov ecx, eax
+    mov eax, [rbx + N_A]
+    call fc_eval
+    mov r12d, eax
+    mov ecx, r14d
+    mov eax, [rsi + N_A]
+    call fc_eval
+    MK O_SUB, r12d, eax, 0
+    mov r12d, eax
+    mov ecx, [rbx + N_D]
+    sub ecx, [rsi + N_D]
+    call mk_const
+    MK O_ADD, r12d, eax, 0
+    mov r12d, eax
+    ; simpanan dikurang yang lain. dibalik kalo loopnya turun, atau yang lain itu belakangan di badannya
+    xor eax, eax
+    cmp edi, 0
+    jg .up
+    inc eax
+.up:
+    xor eax, [vx_past]
+    test eax, eax
+    jz .signed
+    MK O_NEG, r12d, 0, 0
+    mov r12d, eax
+.signed:
+    xor ecx, ecx
+    call mk_const
+    MK O_CMP, r12d, eax, 0, C_LE
+    mov r14d, eax
+    mov ecx, [rbx + N_C]
+    call el_size
+    mov ecx, eax
+    mov eax, 32
+    xor edx, edx
+    div ecx
+    mov ecx, eax
+    call mk_const
+    MK O_CMP, r12d, eax, 0, C_GE
+    MK O_OR, r14d, eax, 0
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_CONST
+    jne .find
+    mov r15d, [rcx + N_LO]          ; pasti aman / pasti engga
+    jmp .out
+.find:
+    mov ecx, [dr_cnt]
+    lea rdx, [dr_list]
+.f:
+    test ecx, ecx
+    jz .new
+    cmp [rdx], eax
+    je .out
+    add rdx, 4
+    dec ecx
+    jmp .f
+.new:
+    cmp dword [dr_cnt], DR_MAX
+    jae .many
+    mov [rdx], eax
+    inc dword [dr_cnt]
+    mov ecx, [dr_cond]
+    test ecx, ecx
+    jz .set
+    MK O_AND, ecx, eax, 0
+.set:
+    mov [dr_cond], eax
+    jmp .out
+.many:
+    xor r15d, r15d
+.out:
+    mov eax, [L(12)]
+    mov [ins_at], eax
+    mov eax, [L(16)]
+    mov [rg_cur], eax
+    mov ecx, 1
+    call fc_regions
+.back:
+    mov eax, [L(0)]
+    mov [fc_phi], eax
+    mov eax, [L(4)]
+    mov [fc_rg], eax
+    mov eax, [L(8)]
+    mov [fc_u], eax
+    mov eax, r15d
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+
 ; simpanan (node rcx) sama akses lain ke array yang sama (node rdx) aman dijadiin simd?
 ; eax = 1 kalo iya. dihitung jaraknya: putaran keberapa yang satu nyentuh elemen yang lain
 FUNC dep_ok, 16
@@ -850,15 +1020,29 @@ FUNC vec_analyze, 32
     je .mm_end
     cmp r15d, esi
     je .mm_end
-    ND rcx, r14d
+    ; terusannya yang max / min juga, bukan m ? x : k
     mov r12d, r14d
-    cmp byte [rcx + N_OP], O_SEL
-    je .mm_l
-    ND rcx, r15d
+    mov ecx, r14d
+    call .mm_sel
+    jnz .mm_l
     mov r12d, r15d
-    cmp byte [rcx + N_OP], O_SEL
-    je .mm_l
+    mov ecx, r15d
+    call .mm_sel
+    jnz .mm_l
     jmp .no
+.mm_sel:
+    ND rax, ecx
+    cmp byte [rax + N_OP], O_SEL
+    jne .mm_none
+    call mm_kind
+    cmp eax, [L(12) + 8]
+    jne .mm_none
+    test eax, eax
+    ret
+.mm_none:
+    xor eax, eax
+    test eax, eax
+    ret
 .mm_end:
     mov eax, esi
     call vent
@@ -1285,6 +1469,11 @@ FUNC vec_analyze, 32
     mov rcx, r14
     mov rdx, rbx
     call dep_ok
+    test eax, eax
+    jnz .p5_m
+    mov rcx, r14
+    mov rdx, rbx
+    call dep_run
     test eax, eax
     jnz .p5_m
     pop rbx
@@ -2934,6 +3123,27 @@ FUNC vdiv, 56
     jne .quo
     cmp byte [rbx + N_OP], O_MOD
     jne .quo
+    call mod_once
+    jnz .pow2
+    ; paling banyak ngurangin sekali: x - (x > k - 1 ? k : 0)
+    mov r12d, ecx
+    dec ecx
+    call mk_const
+    call as_vec
+    mov ecx, O_CMP
+    mov edx, r14d
+    call .op
+    mov word [rax + N_AUX], C_GT
+    mov r15d, edx
+    mov ecx, r12d
+    call mk_const
+    call as_vec
+    mov ecx, O_AND
+    mov edx, r15d
+    call .op
+    jmp .rest
+.pow2:
+    ND rcx, r12d
     mov ecx, [rcx + N_LO]
     lea eax, [ecx - 1]
     test eax, ecx
