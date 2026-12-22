@@ -1632,16 +1632,7 @@ FUNC mk_r, 32
     test ecx, 1
     jz .gvn
     mov edi, ecx
-    mov eax, ecx
-    mov r8d, 4
-.inv:
-    mov edx, edi
-    imul edx, eax
-    neg edx
-    add edx, 2
-    imul eax, edx
-    dec r8d
-    jnz .inv
+    call inverse
     mov [L(4)], eax
     mov eax, [rsi + N_A]
     mov r13d, eax
@@ -2264,7 +2255,7 @@ mod_known:
     push rbx
     mov ebx, edx
     call cong
-    cmp edx, 1
+    cmp edx, -1
     je .no
     ; langkahnya harus kelipatan pembagi
     mov ecx, eax
