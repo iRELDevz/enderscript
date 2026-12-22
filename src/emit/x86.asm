@@ -1479,6 +1479,28 @@ FUNC c_value, 16
     jmp .store
 
 .cmp:
+    ; x < 0: tinggal ambil bit tandanya
+    cmp word [rbx + N_AUX], C_LT
+    jne .cmp_set
+    mov eax, edi
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .cmp_set
+    cmp dword [rax + N_LO], 0
+    jne .cmp_set
+    mov eax, esi
+    add rax, [ir]
+    test byte [rax + N_FL], FL_FUSE
+    jnz .cmp_set
+    mov ecx, r12d
+    mov edx, esi
+    call mov_rn
+    mov ecx, r12d
+    mov edx, 5
+    mov r8d, 31
+    call sh_ri
+    jmp .store
+.cmp_set:
     ; hasilnya jadi angka 0 / 1. kalo registernya bukan operandnya, dikosongin duluan
     mov r13d, 0
     cmp dword [rbx + N_LOC], LOC_STACK

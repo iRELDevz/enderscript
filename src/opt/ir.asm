@@ -742,6 +742,11 @@ FUNC mk_r, 32
 
 ; panggil mk di tengah mk_r tanpa ngilangin jangkauan titipan
 %macro IMK 4-5 0
+    %ifidn %3, eax
+        %error "eax udah ketimpa duluan"
+    %elifidn %2, eax
+        %error "eax udah ketimpa duluan"
+    %endif
     mov eax, [mk_lo]
     mov [L(20)], eax
     mov eax, [mk_hi]
@@ -1070,6 +1075,15 @@ FUNC mk_r, 32
     mov r12d, O_SHR
     jmp .again
 .div_3:
+    mov edx, [rdi + N_LO]
+    cmp edx, 0
+    jle .div_4
+    mov ecx, r13d
+    call div_split
+    test eax, eax
+    jz .div_4
+    jmp .split
+.div_4:
     BASE_A
     mov ecx, [rdi + N_LO]
     cmp byte [rsi + N_OP], O_DIV
@@ -1088,6 +1102,27 @@ FUNC mk_r, 32
     jmp .again
 .div_range:
     jmp .gvn
+; a = node eax, hasilnya op yang sama ditambah angka edx
+.split:
+    mov r13d, eax
+    mov ecx, edx
+    call mk_const
+    mov [L(4)], eax
+    mov ecx, r12d
+    mov edx, r13d
+    mov r8d, r14d
+    mov r9d, r15d
+    mov eax, [mk_lo]
+    mov [L(20)], eax
+    mov eax, [mk_hi]
+    mov [L(24)], eax
+    call mk
+    mov ecx, [L(20)]
+    mov [mk_lo], ecx
+    mov ecx, [L(24)]
+    mov [mk_hi], ecx
+    mov r12d, O_ADD
+    jmp .add_pull
 
 ; ---- sisa bagi
 .mod:
@@ -1129,12 +1164,32 @@ FUNC mk_r, 32
 .mod_2:
     cmp byte [rdi + N_OP], O_CONST
     jne .gvn
+    cmp dword [rsi + N_LO], 0
+    jl .mod_3
+    mov ecx, r13d
+    mov edx, [rdi + N_LO]
     call mod_known
     cmp eax, -1
-    je .mod_3
+    je .mod_2b
     mov ecx, eax
     call mk_const
     jmp .ret
+.mod_2b:
+    mov eax, [mk_lo]
+    mov [L(20)], eax
+    mov eax, [mk_hi]
+    mov [L(24)], eax
+    mov ecx, r13d
+    mov edx, [rdi + N_LO]
+    call absorb
+    mov ecx, [L(20)]
+    mov [mk_lo], ecx
+    mov ecx, [L(24)]
+    mov [mk_hi], ecx
+    test eax, eax
+    jz .mod_3
+    mov r13d, eax
+    jmp .again
 .mod_3:
     BASE_A
     cmp byte [rsi + N_OP], O_MOD
@@ -1162,6 +1217,21 @@ FUNC mk_r, 32
     jne .and_1
     TO_A
 .and_1:
+    ; x & (2^k - 1) = x % 2^k
+    lea edx, [ecx + 1]
+    test edx, ecx
+    jnz .and_0
+    cmp edx, 0
+    jle .and_0
+    mov ecx, r13d
+    call mod_known
+    cmp eax, -1
+    je .and_0
+    mov ecx, eax
+    call mk_const
+    jmp .ret
+.and_0:
+    mov ecx, [rdi + N_LO]
     ; topengnya udah nutup semua nilai yang mungkin
     cmp dword [rsi + N_LO], 0
     jl .and_2
@@ -1283,6 +1353,18 @@ FUNC mk_r, 32
     jnz .shr_1
     TO_A
 .shr_1:
+    cmp dword [rsi + N_LO], 0
+    jl .shr_2
+    mov ecx, r15d
+    mov edx, 1
+    shl edx, cl
+    test edx, edx
+    js .shr_2
+    mov ecx, r13d
+    call div_split
+    test eax, eax
+    jnz .split
+.shr_2:
     BASE_A
     movzx eax, byte [rsi + N_OP]
     cmp eax, r12d
@@ -1319,19 +1401,57 @@ FUNC mk_r, 32
     jne .sel_3
     cmp byte [rdi + N_OP], O_CONST
     jne .sel_3
-    ; dua-duanya konstanta 0/1
+    ; dua-duanya konstanta
     mov ecx, [rdi + N_LO]
     mov edx, [rax + N_LO]
+    cmp dword [rsi + N_LO], 0
+    jne .gvn
+    cmp dword [rsi + N_HI], 1
+    jne .gvn
     cmp ecx, 1
     jne .sel_2
     test edx, edx
-    jnz .sel_3
+    jnz .sel_k
     TO_A
+.sel_k:
+    ; c * (k1 - k2) + k2, atau (-c & (k1 - k2)) + k2 kalo pengalinya susah
+    xor ebx, ebx
+    mov [L(4)], edx
+    sub ecx, edx
+    mov edi, ecx
+    lea eax, [ecx - 1]
+    test eax, ecx
+    jz .sel_mul
+    cmp ecx, 3
+    je .sel_mul
+    cmp ecx, 5
+    je .sel_mul
+    cmp ecx, 9
+    je .sel_mul
+    IMK O_NEG, r13d, 0, 0
+    mov r13d, eax
+    mov ecx, edi
+    call mk_const
+    mov r14d, eax
+    IMK O_AND, r13d, r14d, 0
+    jmp .sel_base
+.sel_mul:
+    call mk_const
+    mov r14d, eax
+    IMK O_MUL, r13d, r14d, 0
+.sel_base:
+    mov r13d, eax
+    mov ecx, [L(4)]
+    call mk_const
+    mov r14d, eax
+    xor r15d, r15d
+    mov r12d, O_ADD
+    jmp .again
 .sel_2:
     test ecx, ecx
-    jnz .sel_3
+    jnz .sel_k
     cmp edx, 1
-    jne .sel_3
+    jne .sel_k
     mov ecx, 1
     call mk_const
     mov r14d, eax
@@ -1491,9 +1611,11 @@ FUNC mk_r, 32
     cmp byte [rdx + N_OP], O_CONST
     jne .gvn
     mov ecx, [rdx + N_LO]
+    cmp ecx, 0
+    jle .gvn
     lea eax, [ecx - 1]
     test eax, ecx
-    jnz .gvn
+    jnz .cmp_div
     mov ecx, eax
     call mk_const
     mov [L(4)], ebx
@@ -1504,6 +1626,56 @@ FUNC mk_r, 32
     call mk_const
     mov r14d, eax
     mov ebx, [L(4)]
+    jmp .again
+.cmp_div:
+    ; x % d == 0, d ganjil: kali kebalikan d (mod 2^32), hasilnya kecil cuma kalo habis dibagi
+    test ecx, 1
+    jz .gvn
+    mov edi, ecx
+    mov eax, ecx
+    mov r8d, 4
+.inv:
+    mov edx, edi
+    imul edx, eax
+    neg edx
+    add edx, 2
+    imul eax, edx
+    dec r8d
+    jnz .inv
+    mov [L(4)], eax
+    mov eax, [rsi + N_A]
+    mov r13d, eax
+    ND rcx, eax
+    xor r8d, r8d
+    mov eax, -1
+    cmp dword [rcx + N_LO], 0
+    jge .inv_pos
+    mov eax, INT_MAX
+.inv_pos:
+    xor edx, edx
+    div edi
+    mov edi, eax                    ; batas
+    ND rcx, r13d
+    cmp dword [rcx + N_LO], 0
+    jge .inv_go
+    mov r8d, edi
+.inv_go:
+    mov [L(28)], r8d
+    mov ecx, [L(4)]
+    call mk_const
+    MK O_MUL, r13d, eax, 0
+    mov r13d, eax
+    mov ecx, [L(28)]
+    add edi, ecx
+    call mk_const
+    MK O_ADD, r13d, eax, 0
+    mov r13d, eax
+    mov ecx, edi
+    call mk_const
+    mov r14d, eax
+    lea ebx, [rbx + C_ULE]          ; EQ jadi ULE, NE jadi UGT
+    mov dword [mk_lo], 0
+    mov dword [mk_hi], 1
     jmp .again
 .cmp_ineq:
     ; x + k1 < k2, asal ga ada yang muter
@@ -2085,11 +2257,165 @@ find_home:
     jg .here
     jmp .ok
 
-; sisa bagi yang udah ketauan dari bentuknya: rsi = a, rdi = pembagi konstan (positif).
-; eax = sisanya, -1 kalo ga ketauan
+; sisa bagi yang udah ketauan dari bentuknya: ecx = a, edx = pembagi (positif).
+; eax = sisanya (0..pembagi - 1), -1 kalo ga ketauan
 mod_known:
+    push rbx
+    push rbx
+    mov ebx, edx
+    call cong
+    cmp edx, 1
+    je .no
+    ; langkahnya harus kelipatan pembagi
+    mov ecx, eax
+    mov eax, edx
+    xor edx, edx
+    div ebx
+    test edx, edx
+    jnz .no
+    mov eax, ecx
+    cdq
+    idiv ebx
+    mov eax, edx
+    test eax, eax
+    jns .r
+    add eax, ebx
+    jmp .r
+.no:
     mov eax, -1
+.r:
+    pop rbx
+    pop rbx
     ret
+
+; (p + k) / d, p kelipatan d + sisa yang pasti: p / d + angka. ecx = p + k, edx = d.
+; balik eax = p (0 = ga bisa), edx = angkanya
+FUNC div_split
+    mov r12d, edx
+    mov eax, ecx
+    call strip
+    cmp byte [rcx + N_OP], O_ADD
+    jne .no
+    mov esi, [rcx + N_A]
+    mov eax, [rcx + N_B]
+    ND rdi, eax
+    cmp byte [rdi + N_OP], O_CONST
+    jne .no
+    cmp dword [rdi + N_LO], 0
+    jl .no
+    ND rbx, esi
+    cmp dword [rbx + N_LO], 0
+    jl .no
+    mov eax, [rbx + N_HI]
+    add eax, [rdi + N_LO]
+    jo .no
+    mov ecx, esi
+    mov edx, r12d
+    call mod_known
+    cmp eax, -1
+    je .no
+    add eax, [rdi + N_LO]
+    jo .no
+    xor edx, edx
+    div r12d
+    mov edx, eax
+    mov eax, esi
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+
+; node ecx kongruen sama apa kalo % edx-nya di dalam dibuang? balik eax = node baru, 0 = ga ada
+; yang bisa dibuang (atau hasilnya bisa muter). (x % m + y) % m = (x + y) % m, jadi rantai
+; sisa bagi cukup ngitung sisanya sekali di ujung
+FUNC absorb, 16
+    mov r12d, edx
+    mov eax, ecx
+    call strip
+    mov rbx, rcx
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_MOD
+    je .mod
+    cmp eax, O_ADD
+    je .add
+    cmp eax, O_MUL
+    je .mul
+    cmp eax, O_SHL
+    je .shl
+    jmp .no
+.mod:
+    mov eax, [rbx + N_B]
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_CONST
+    jne .no
+    cmp [rcx + N_LO], r12d
+    jne .no
+    mov eax, [rbx + N_A]
+    ND rcx, eax
+    cmp dword [rcx + N_LO], 0
+    jl .no
+    jmp .r
+.add:
+    mov edi, [rbx + N_B]
+    mov ecx, [rbx + N_A]
+    mov edx, r12d
+    call absorb
+    test eax, eax
+    jnz .add_go
+    mov edi, [rbx + N_A]
+    mov ecx, [rbx + N_B]
+    mov edx, r12d
+    call absorb
+    test eax, eax
+    jz .no
+.add_go:
+    mov esi, eax
+    ND rcx, esi
+    ND rdx, edi
+    mov eax, [rcx + N_LO]
+    add eax, [rdx + N_LO]
+    jo .no
+    mov eax, [rcx + N_HI]
+    add eax, [rdx + N_HI]
+    jo .no
+    MK O_ADD, esi, edi, 0
+    jmp .r
+.shl:
+    mov ecx, [rbx + N_C]
+    cmp ecx, 30
+    ja .no
+    mov edi, 1
+    shl edi, cl
+    jmp .scale
+.mul:
+    mov eax, [rbx + N_B]
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_CONST
+    jne .no
+    mov edi, [rcx + N_LO]
+    cmp edi, 0
+    jle .no
+.scale:
+    mov ecx, [rbx + N_A]
+    mov edx, r12d
+    call absorb
+    test eax, eax
+    jz .no
+    mov esi, eax
+    ND rcx, esi
+    mov eax, [rcx + N_LO]
+    IMULO eax, edi, .no
+    mov eax, [rcx + N_HI]
+    IMULO eax, edi, .no
+    mov ecx, edi
+    call mk_const
+    MK O_MUL, esi, eax, 0
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
 
 ; region cabang else. ecx = marker if, edx = marker else
 rg_open_else:

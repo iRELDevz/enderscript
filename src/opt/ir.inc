@@ -198,7 +198,7 @@
 %define LOC_HOME  0x200  ; masih di variabelnya sendiri (O_LOADV)
 
 ; frame yang lagi dibuka pas ngebangun
-%define CF_KIND  0      ; 1 = if, 2 = loop, 3 = block
+%define CF_KIND  0      ; 1 = if, 2 = loop, 3 = block, 4 = block tujuan continue
 %define CF_RG    4
 %define CF_MARK  8      ; marker pembuka
 %define CF_N     12     ; banyak slot (nilai yang digabung di ujungnya)
