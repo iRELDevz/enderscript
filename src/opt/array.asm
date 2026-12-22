@@ -11,6 +11,11 @@ av_chg   resd 1
 av_pass  resd 1
 av_exact resd 1         ; 1 = lagi ngitung yang terakhir
 av_note  resq 1         ; dicatatnya di sini
+av_seen  resq 1         ; per variabel: 0 = belum disentuh, 1 = nol awalnya bisa kebaca, lainnya = 2 + nomor
+                        ; loop paling luar yang udah ngisi semuanya
+av_init  resq 1         ; jangkauan simpanan pertamanya
+b_top    resd 1         ; b_range berikutnya jalanin statement paling luar
+b_stmt   resd 1         ; statement paling luar yang lagi dibangun
 CODE
 
 FUNC arr_scan
@@ -33,6 +38,21 @@ FUNC arr_scan
 .v_done:
     test edi, edi
     jz .r
+    mov ecx, dword [g_nvars]
+    lea ecx, [rcx * 4 + 16]
+    call mem_alloc
+    mov [av_seen], rax
+    mov ecx, dword [g_nvars]
+    shl ecx, 3
+    call mem_alloc
+    mov [av_init], rax
+    xor ecx, ecx
+.v_init:
+    mov dword [rax + rcx * 8], INT_MAX
+    mov dword [rax + rcx * 8 + 4], INT_MIN
+    inc ecx
+    cmp ecx, dword [g_nvars]
+    jb .v_init
     mov dword [sweep], 1
     mov dword [av_exact], 0
     mov rax, [av_range]
@@ -43,6 +63,7 @@ FUNC arr_scan
     mov [av_pass], ebx
     call run_units
     call .zero
+    call .first
     cmp dword [av_chg], 0
     je .exact
     inc ebx
@@ -72,6 +93,17 @@ FUNC arr_scan
     shl ecx, 3
     call mem_alloc
     mov [av_note], rax
+    mov rdx, [av_seen]
+    xor ecx, ecx
+.e_init:
+    cmp dword [rdx + rcx * 4], 2
+    jb .e_zero
+    mov dword [rax + rcx * 8], INT_MAX
+    mov dword [rax + rcx * 8 + 4], INT_MIN
+.e_zero:
+    inc ecx
+    cmp ecx, dword [g_nvars]
+    jb .e_init
     call run_units
     call .zero
     mov rcx, [av_range]
@@ -88,6 +120,8 @@ FUNC arr_scan
     pop rcx
     jne .e_n
     mov eax, [rdx + rsi * 8]
+    cmp eax, [rdx + rsi * 8 + 4]
+    jg .e_n
     mov [rcx + rsi * 8], eax
     mov eax, [rdx + rsi * 8 + 4]
     mov [rcx + rsi * 8 + 4], eax
@@ -169,6 +203,148 @@ FUNC arr_scan
 .z_r:
     ret
 
+; nol awalnya: array yang diisi semua dulu baru dibaca ga pernah keliatan nolnya
+.first:
+    xor ecx, ecx
+.fi:
+    cmp ecx, dword [g_nvars]
+    jae .z_r
+    mov rax, [av_seen]
+    mov edx, [rax + rcx * 4]
+    mov rax, [av_range]
+    lea rax, [rax + rcx * 8]
+    test edx, edx
+    jz .fi_n
+    cmp edx, 1
+    je .fi_zero
+    ; tebakan awalnya diganti isi yang pertama
+    cmp dword [av_pass], 0
+    jne .fi_n
+    mov r8, [av_init]
+    lea r8, [r8 + rcx * 8]
+    mov edx, [r8]
+    cmp edx, [r8 + 4]
+    jg .fi_n
+    mov [rax], edx
+    mov edx, [r8 + 4]
+    mov [rax + 4], edx
+    jmp .fi_chg
+.fi_zero:
+    ; bisa baru ketauan belakangan
+    xor edx, edx
+    cmp [rax], edx
+    jle .fi_hi
+    mov [rax], edx
+    mov dword [av_chg], 1
+.fi_hi:
+    cmp [rax + 4], edx
+    jge .fi_n
+    mov [rax + 4], edx
+.fi_chg:
+    mov dword [av_chg], 1
+.fi_n:
+    inc ecx
+    jmp .fi
+
+; elemen array ecx dibaca. eax ga berubah
+av_read:
+    mov rdx, [av_seen]
+    lea rdx, [rdx + rcx * 4]
+    mov ecx, [rdx]
+    cmp ecx, 1
+    je .r
+    test ecx, ecx
+    jz .set
+    ; dibaca di loop yang ngisinya sendiri, atau sebelumnya
+    sub ecx, 2
+    cmp ecx, [b_stmt]
+    jb .r
+.set:
+    mov dword [rdx], 1
+.r:
+    ret
+
+; loop paling luar ecx muter edx kali: array yang elemen ke-counternya diisi tiap putaran jadi penuh
+FUNC arr_full
+    mov r12d, ecx
+    mov r13d, edx
+    STMT rsi, r12d
+    cmp word [rsi + S_KIND], SK_FOR
+    jne .r
+    mov r14d, [rsi + S_VAR]
+    mov edi, [rsi + S_PIECES]
+    ; ga boleh keluar atau lompat di tengah, counternya juga ga boleh diubah
+    lea ebx, [r12d + 1]
+.l:
+    cmp ebx, edi
+    jae .sets
+    STMT rsi, ebx
+    inc ebx
+    movzx eax, word [rsi + S_KIND]
+    cmp eax, SK_BREAK
+    je .r
+    cmp eax, SK_CONTINUE
+    je .r
+    cmp eax, SK_FOR
+    je .var
+    cmp eax, SK_DECL
+    je .var
+    cmp eax, SK_ASSIGN
+    je .var
+    cmp eax, SK_INPUT
+    je .var
+    cmp eax, SK_GROUP
+    jne .l
+.var:
+    cmp [rsi + S_VAR], r14d
+    jne .l
+    jmp .r
+.sets:
+    lea ebx, [r12d + 1]
+.s:
+    cmp ebx, edi
+    jae .r
+    STMT rsi, ebx
+    inc ebx
+    movzx eax, word [rsi + S_KIND]
+    cmp eax, SK_ASET
+    je .set
+    cmp eax, SK_FOR
+    je .skip
+    cmp eax, SK_LOOPS
+    je .skip
+    cmp eax, SK_GROUP
+    je .skip
+    cmp eax, SK_IF
+    je .skip
+    cmp eax, SK_ELSE
+    jne .s
+.skip:
+    mov ebx, [rsi + S_PIECES]
+    jmp .s
+.set:
+    mov eax, [rsi + S_PARTS]
+    mov rcx, [g_roots]
+    mov eax, [rcx + rax * 4]
+    PART rcx, eax
+    cmp byte [rcx + V_KIND], VK_VAR
+    jne .s
+    cmp [rcx + V_DATA], r14d
+    jne .s
+    mov ecx, [rsi + S_VAR]
+    VARP rdx, ecx
+    cmp [rdx + VR_ALEN], r13d
+    jne .s
+    mov rdx, [av_seen]
+    lea rdx, [rdx + rcx * 4]
+    cmp dword [rdx], 0
+    jne .s
+    lea eax, [r12d + 2]
+    mov [rdx], eax
+    jmp .s
+.r:
+    ENDF
+
 ; unit yang barusan dibangun: jangkauan semua yang disimpan ke array dicatat
 FUNC arr_note
     mov esi, H_FIRST
@@ -192,6 +368,16 @@ FUNC arr_note
     cmp word [rdx + VR_TYPE], TY_INT
     jne .l
     ND rdi, edi
+    mov rdx, [av_init]
+    lea rdx, [rdx + rcx * 8]
+    mov eax, [rdx]
+    cmp eax, [rdx + 4]
+    jle .seen
+    mov eax, [rdi + N_LO]
+    mov [rdx], eax
+    mov eax, [rdi + N_HI]
+    mov [rdx + 4], eax
+.seen:
     mov rdx, [av_note]
     lea rdx, [rdx + rcx * 8]
     mov eax, [rdi + N_LO]
@@ -201,6 +387,12 @@ FUNC arr_note
     jge .hi
     mov dword [av_chg], 1
     ; dilebarin langsung ke batas ukuran berikutnya
+    mov ecx, 1
+    cmp eax, ecx
+    jge .lo_set
+    xor ecx, ecx
+    test eax, eax
+    jns .lo_set
     mov ecx, -128
     cmp eax, ecx
     jge .lo_set

@@ -1517,6 +1517,11 @@ FUNC c_effect, 16
     mov r15d, C_UGT
     test byte [rbx + N_FL], FL_UNS
     jnz .ck_cmp
+    mov r15d, C_EQ
+    xor r14d, r14d
+    test byte [rbx + N_FL], FL_M1
+    jnz .ck_cmp
+    mov r14d, [rbx + N_C]
     mov edx, r12d
     mov ecx, SCRATCH
     mov r8d, -1

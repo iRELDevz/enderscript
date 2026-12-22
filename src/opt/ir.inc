@@ -172,7 +172,7 @@
 %define FL_LIVE 1
 %define FL_FUSE 2       ; nilainya dihitung di tempat pemakainya, ga punya register
 %define FL_UNS  4       ; bagi: dua-duanya pasti >= 0
-%define FL_M1   8       ; bagi: bisa ketemu -2147483648 / -1
+%define FL_M1   8       ; bagi: bisa ketemu -2147483648 / -1. cek index: yang salah cuma nol
 %define FL_VEC  16      ; 16 byte di register simd, lajurnya 32 bit
 %define FL_L16  4       ; simd: lajurnya 16 bit
 %define FL_L8   8       ; simd: lajurnya 8 bit

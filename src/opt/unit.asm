@@ -405,6 +405,7 @@ FUNC do_unit
     mov dword [n_touch], 0
     mov ecx, esi
     mov edx, edi
+    mov dword [b_top], 1
     call b_range
     mov eax, [pl_again]
     or eax, [pl_new]

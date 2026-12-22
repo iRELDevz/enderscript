@@ -1263,7 +1263,7 @@ cpu_info:
     add rax, [ir]
     cmp byte [rax + N_OP], O_CONST
     je .r
-    test byte [rbx + N_FL], FL_UNS
+    test byte [rbx + N_FL], FL_UNS | FL_M1
     jnz .r
     mov dword [ci_late], R_A
     ret
@@ -2970,6 +2970,8 @@ FUNC c_effect, 16
     call c_jmp
     jmp .r
 .ck_var:
+    test byte [rbx + N_FL], FL_M1
+    jnz .dc_var
     test byte [rbx + N_FL], FL_UNS
     jz .ck_two
     mov ecx, esi
