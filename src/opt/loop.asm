@@ -588,6 +588,10 @@ FUNC loop_core, 112
     mov ecx, [L(92)]
     test ecx, ecx
     jz .plan
+    mov rax, [L(72)]
+    mov eax, [rax + PT_LO]
+    imul eax, ecx
+    mov [vx_size], eax
     call vec_apply
     mov [L(96)], eax
     test eax, eax
@@ -1092,8 +1096,10 @@ FUNC loop_plan, 16
     ND rax, [rbx + CF_MARK]
     ND rax, [rax + N_A]
     mov r8d, [rax + N_HI]
+    mov r9d, [vec_max]
+    mov edi, ecx
 .v_w:
-    mov eax, 32
+    lea eax, [r9 + r9]
     xor edx, edx
     div ecx
     cmp r8d, eax
@@ -1101,6 +1107,11 @@ FUNC loop_plan, 16
     shl ecx, 1
     cmp ecx, 4
     jbe .v_w
+    ; registernya kegedean buat putaran segini: pakai yang 16 byte
+    mov ecx, edi
+    shr r9d, 1
+    cmp r9d, 16
+    jae .v_w
     jmp .no_vec
 .v_ok:
     shr eax, 1

@@ -1,23 +1,158 @@
-; bagian simd emitter x64 / x86: sse2 doang, jadi jalan di semua cpu.
+; bagian simd emitter x64 / x86. tiap unit yang ada simdnya dibikin dua: avx2 (32 byte) sama sse2 (16 byte),
+; dipilih pas programnya jalan. di versi avx2 semua instruksi simd pakai bentuk avx, termasuk yang 16 byte.
 ; xmm0 selalu register bantu. ga ada nilai simd yang ditaruh di stack (unitnya diulang tanpa simd).
+
+BSS
+v_avx   resd 1                  ; 1 = lagi nulis versi avx2
+CODE
 
 %define VX (X0F | X66)
 %define P_IOTA (p_iota - tp_start + IMG_VA)
 
-; instruksi simd register ke register: opcode, tujuan, asal
+; instruksi simd register ke register: opcode, tujuan (sekalian asal pertama), asal
 %macro VRR 3
+    mov ecx, %3
+    call rm_reg
+    mov edx, %2
+    mov ecx, %1
+    call vins
+%endmacro
+; asalnya cuma satu
+%macro VR1 3
+    mov ecx, %3
+    call rm_reg
+    mov edx, %2
+    mov ecx, %1
+    call vins1
+%endmacro
+; sama, tambah satu byte angka
+%macro VRI 4
+    VR1 %1, %2, %3
+    mov eax, %4
+    call o1
+%endmacro
+; bentuk avx: tujuan = asal 1 op asal 2
+%macro VR3 4
+    mov ecx, %4
+    call rm_reg
+    mov eax, %3
+    mov [v_src], eax
+    mov edx, %2
+    mov ecx, %1
+    or ecx, XV
+    call ins
+%endmacro
+; register biasa
+%macro GRR 3
     mov ecx, %3
     call rm_reg
     mov edx, %2
     mov ecx, %1
     call ins
 %endmacro
-; sama, tambah satu byte angka
-%macro VRI 4
-    VRR %1, %2, %3
-    mov eax, %4
+
+; tulis instruksi simd. ecx = opcode, edx = kolom reg, sekalian asal pertama
+vins:
+    mov [v_src], edx
+vins_go:
+    cmp dword [v_avx], 0
+    je .sse
+    or ecx, XV
+.sse:
+    jmp ins
+; ga ada asal pertama
+vins1:
+    mov dword [v_src], 0
+    jmp vins_go
+
+; ---- dua versi per unit: avx2 kalo cpu sama os-nya bisa, sse2 kalo ga
+
+RODATA
+; eax ecx edx rusak, z = ga bisa. bytenya sama di x64 sama x86
+av_probe:
+    db 0x53                                 ; push rbx
+    db 0xB8, 1, 0, 0, 0, 0x0F, 0xA2         ; cpuid 1
+    db 0x81, 0xE1, 0, 0, 0, 0x18            ; ecx & (osxsave | avx)
+    db 0x81, 0xF9, 0, 0, 0, 0x18
+    db 0x75, 21                             ; jne .no
+    db 0x31, 0xC9, 0x0F, 0x01, 0xD0         ; xgetbv 0: os-nya nyimpen ymm?
+    db 0x83, 0xE0, 6, 0x83, 0xF8, 6
+    db 0x75, 8                              ; jne .no
+    db 0x8D, 0x41, 7, 0x0F, 0xA2            ; cpuid 7
+    db 0xF6, 0xC3, 0x20                     ; test bl, avx2
+    db 0x5B, 0xC3                           ; pop rbx, ret
+    db 0x31, 0xC0, 0x5B, 0xC3               ; .no: xor eax, eax / pop rbx / ret
+av_probe_end:
+CODE_AFTER_RODATA
+
+BSS
+av_ptr  resq 1                  ; pengeceknya udah ditulis di sini
+CODE
+
+; sebelum versi sse2 -> rax = tempat jarak lompatan ke versi avx2
+v_gate:
+    mov rax, [av_ptr]
+    test rax, rax
+    jnz .call
+    mov eax, 0xEB
     call o1
-%endmacro
+    mov eax, av_probe_end - av_probe
+    call o1
+    mov rcx, [o_ptr]
+    mov [av_ptr], rcx
+    lea rdx, [av_probe]
+    mov r8d, av_probe_end - av_probe
+    call mem_copy
+    mov rax, [av_ptr]
+    add rax, av_probe_end - av_probe
+    mov [o_ptr], rax
+.call:
+    mov eax, 0xE8
+    call o1
+    mov rax, [av_ptr]
+    mov rcx, [o_ptr]
+    sub rax, rcx
+    sub eax, 4
+    call o4
+    mov eax, 0x0F
+    call o1
+    mov eax, 0x85
+; tulis opcode al + jarak kosong -> rax = tempat jaraknya
+v_jump:
+    call o1
+    xor eax, eax
+    call o4
+    mov rax, [o_ptr]
+    sub rax, 4
+    ret
+; lompatan di rcx nyampe sini
+v_land:
+    mov rax, [o_ptr]
+    sub rax, rcx
+    sub eax, 4
+    mov [rcx], eax
+    ret
+
+; separo atas ymm dikosongin sebelum pindah ke kode sse
+v_done:
+    mov eax, 0x77F8C5
+    push rax
+    call o1
+    pop rax
+    shr eax, 8
+    push rax
+    call o1
+    pop rax
+    shr eax, 8
+    jmp o1
+
+; panjang vektor ngikut node rax
+v_size:
+    movzx eax, byte [rax + N_FL]
+    and eax, FL_Y
+    shr eax, 5
+    mov [v_len], eax
+    ret
 
 ; ecx = tujuan, edx = asal
 v_mov:
@@ -28,7 +163,15 @@ v_mov:
     call rm_reg
     pop rdx
     mov ecx, 0x28 | X0F
-    jmp ins
+    cmp dword [v_avx], 0
+    je ins
+    ; pindahan antar node: 32 byte aja selalu
+    mov eax, [v_len]
+    push rax
+    mov dword [v_len], 1
+    call vins1
+    pop rax
+    mov [v_len], eax
 .r:
     ret
 
@@ -41,6 +184,8 @@ v_loc:
 ; nilai simd (atau angka dari nilai simd), node rsi
 FUNC v_value, 16
     mov rbx, rsi
+    mov rax, rbx
+    call v_size
     mov r12d, [rbx + N_LOC]
     movzx r13d, byte [rbx + N_FL]
     shr r13d, 2
@@ -134,10 +279,21 @@ FUNC v_value, 16
     mov eax, [rbx + N_A]
     mov ecx, [rbx + N_B]
     call v_small
-    jnz .mul_32
+    jz .mul_small
+    cmp dword [v_avx], 0
+    je .mul_32
+    mov r14d, 0x40 | X38
+    jmp .bin
+.mul_small:
     mov r14d, 0xF5                  ; pmaddwd: dua-duanya muat 16 bit
 .bin:
     ; tujuan = a op b
+    or r14d, VX
+    cmp dword [v_avx], 0
+    je .bin_sse
+    VR3 r14d, r12d, esi, edi
+    jmp .r
+.bin_sse:
     cmp edi, r12d
     jne .bin_a
     cmp esi, r12d
@@ -150,14 +306,12 @@ FUNC v_value, 16
     mov ecx, r12d
     mov edx, esi
     call v_mov
-    or r14d, VX
     VRR r14d, r12d, edi
     jmp .r
 .bin_t:
     mov ecx, VEC0
     mov edx, esi
     call v_mov
-    or r14d, VX
     VRR r14d, VEC0, edi
     jmp .from_0
 .mul_32:
@@ -219,6 +373,14 @@ FUNC v_value, 16
     mov ecx, [rbx + N_B]
     call v_zero
     jz .sel_b0
+    cmp dword [v_avx], 0
+    je .sel_sse
+    VR3 0x4C | X3A | X66, r12d, r14d, edi
+    lea eax, [rsi - VEC0]
+    shl eax, 4
+    call o1
+    jmp .r
+.sel_sse:
     mov ecx, VEC0
     mov edx, edi
     call v_mov
@@ -281,6 +443,21 @@ FUNC v_value, 16
 .mm:
     movzx ecx, word [rbx + N_AUX]
     mov r15d, 1
+    cmp dword [v_avx], 0
+    je .mm_sse
+    ; max -> min: bertanda 32 bit 3D -> 39, 16 bit EE -> EA, 8 bit 3C -> 38. ga bertanda 8 bit: DE -> DA
+    mov r14d, 0x3D | X38
+    test r13d, r13d
+    jz .mm_op
+    mov r14d, 0xEE | X0F
+    cmp r13d, 1
+    je .mm_op
+    mov r14d, 0x3C | X38
+    test ecx, 2
+    jnz .mm_op
+    mov r14d, 0xDE | X0F
+    jmp .mm_op
+.mm_sse:
     cmp r13d, 2
     je .mm_8
     ; lajur 16 bit, atau 32 bit yang isinya kecil: ada instruksinya
@@ -350,12 +527,17 @@ FUNC v_value, 16
 
 .rot:
     movzx r14d, word [rbx + N_AUX]
+    cmp r14d, 16
+    je .rot_16
     cmp r14d, 2
     jb .rot_1
     je .rot_2
     cmp r14d, 4
     je .rot_4
     VRI 0x70 | VX, r12d, esi, 0x4E
+    jmp .r
+.rot_16:
+    VRI 0x00 | X3A | XW | X66, r12d, esi, 0x4E
     jmp .r
 .rot_4:
     VRI 0x70 | VX, r12d, esi, 0xB1
@@ -378,7 +560,7 @@ FUNC v_value, 16
     cmp r13d, 1
     jae .rev_n
     VRI 0x70 | VX, r12d, esi, 0x1B
-    jmp .r
+    jmp .rev_y
 .rev_n:
     mov ecx, r12d
     mov edx, esi
@@ -403,11 +585,28 @@ FUNC v_value, 16
     VRI 0x70 | X0F | XF2, r12d, r12d, 0x1B
     VRI 0x70 | X0F | XF3, r12d, r12d, 0x1B
     VRI 0x70 | VX, r12d, r12d, 0x4E
+.rev_y:
+    ; tadi baru dibalik per 16 byte
+    cmp dword [v_len], 0
+    je .r
+    VRI 0x00 | X3A | XW | X66, r12d, r12d, 0x4E
     jmp .r
 
 .sum:
+    ND rax, [rbx + N_A]
+    call v_size
+    cmp dword [v_len], 0
+    je .sum_16
+    call .high
+    VRR 0xFE | VX, VEC0, esi
+    mov esi, VEC0
+    VRI 0x70 | VX, VEC0 + 1, esi, 0x4E
+    VRR 0xFE | VX, VEC0, VEC0 + 1
+    jmp .sum_8
+.sum_16:
     VRI 0x70 | VX, VEC0, esi, 0x4E
     VRR 0xFE | VX, VEC0, esi
+.sum_8:
     VRI 0x70 | VX, VEC0 + 1, VEC0, 0xB1
     VRR 0xFE | VX, VEC0, VEC0 + 1
     jmp .to_reg
@@ -418,8 +617,17 @@ FUNC v_value, 16
     movzx r13d, byte [rcx + N_FL]
     shr r13d, 2
     and r13d, 3
+    mov rax, rcx
+    call v_size
+    mov eax, [v_len]
+    mov dword [v_len], 0
     cmp word [rbx + N_AUX], 0
     jne .first
+    test eax, eax
+    jz .last_go
+    call .high
+    mov esi, VEC0
+.last_go:
     test r13d, r13d
     jnz .last_n
     VRI 0x70 | VX, VEC0, esi, 0xFF
@@ -439,8 +647,20 @@ FUNC v_value, 16
     call rm_reg
     mov edx, VEC0
     mov ecx, 0x7E | VX
-    call ins
+    call vins1
     jmp .store
+; separo atas simd esi -> xmm0, sesudah ini tinggal 16 byte
+.high:
+    mov dword [v_len], 1
+    mov ecx, VEC0
+    call rm_reg
+    mov edx, esi
+    mov ecx, 0x39 | X3A | X66
+    call vins1
+    mov eax, 1
+    call o1
+    mov dword [v_len], 0
+    ret
 .first_n:
     call .gpr
     VRI 0xC5 | VX, r14d, esi, 0
@@ -468,7 +688,7 @@ FUNC v_value, 16
 .last_16:
     cmp dword [rbx + N_LO], 0
     jge .store
-    VRR 0xBF | X0F, r14d, r14d
+    GRR 0xBF | X0F, r14d, r14d
     jmp .store
 .last_8:
     ; byte paling atas: digeser turun
@@ -480,7 +700,7 @@ FUNC v_value, 16
     call sh_ri
     jmp .store
 .last_s:
-    VRR 0xBF | X0F, r14d, r14d
+    GRR 0xBF | X0F, r14d, r14d
     mov ecx, r14d
     mov edx, 7
     mov r8d, 8
@@ -518,20 +738,49 @@ FUNC v_value, 16
     mov ecx, SCRATCH
     mov edx, eax
     call mov_ri
-    VRR 0x6E | VX, r12d, SCRATCH
-    jmp .sp_all
+    call .short
+    VR1 0x6E | VX, r12d, SCRATCH
+    call .full
+    cmp dword [v_avx], 0
+    je .sp_all
+    VR1 0x58 | X38 | X66, r12d, r12d
+    jmp .sp_iota
 .sp_zero:
     VRR 0xEF | VX, r12d, r12d
     jmp .sp_iota
 .sp_ones:
     VRR 0x76 | VX, r12d, r12d
     jmp .sp_iota
+; instruksi movd ga punya bentuk 32 byte
+.short:
+    mov eax, [v_len]
+    mov [L(0) + 8], eax
+    mov dword [v_len], 0
+    ret
+.full:
+    mov eax, [L(0) + 8]
+    mov [v_len], eax
+    ret
 .sp_var:
+    call .short
     mov ecx, [rbx + N_A]
     call rm_node
     mov edx, r12d
     mov ecx, 0x6E | VX
-    call ins
+    call vins1
+    call .full
+    cmp dword [v_avx], 0
+    je .sp_sse
+    ; 32 bit: 58, 16 bit: 79, 8 bit: 78
+    mov r14d, 0x58 | X38 | X66
+    test r13d, r13d
+    jz .sp_cast
+    mov r14d, 0x7A | X38 | X66
+    sub r14d, r13d
+.sp_cast:
+    VR1 r14d, r12d, r12d
+    jmp .sp_iota
+.sp_sse:
     test r13d, r13d
     jz .sp_all
     cmp r13d, 1
@@ -547,6 +796,20 @@ FUNC v_value, 16
     ; + 0 1 2 3 ..
     mov ecx, P_IOTA
     call rm_abs
+    cmp dword [v_avx], 0
+    je .io_sse
+    mov ecx, 0x10 | X0F
+    cmp r13d, 2
+    je .io_avx
+    mov ecx, 0x30 | X38 | X66
+    cmp r13d, 1
+    je .io_avx
+    inc ecx
+.io_avx:
+    mov edx, VEC0
+    call vins1
+    jmp .io_add
+.io_sse:
     mov ecx, 0x10 | X0F
     cmp r13d, 2
     je .io_load
@@ -562,6 +825,7 @@ FUNC v_value, 16
     mov r8d, r13d
     mov r9d, 0
     call v_widen
+.io_add:
     mov r14d, 0xFE | VX
     cmp word [rbx + N_AUX], 1
     je .io_op
@@ -585,13 +849,17 @@ FUNC v_value, 16
     mov ecx, 0x10 | X0F
     test eax, eax
     jz .ld_go
+    cmp dword [v_avx], 0
+    jne .ld_avx
     mov ecx, 0x7E | X0F | XF3
     cmp eax, 1
     je .ld_go
     mov ecx, 0x6E | VX
 .ld_go:
     mov edx, r12d
-    call ins
+    call vins1
+    cmp r14d, r13d
+    je .r
     mov eax, [rbx + N_C]
     mov rcx, [av_range]
     mov eax, [rcx + rax * 8]
@@ -601,6 +869,25 @@ FUNC v_value, 16
     mov edx, r14d
     mov r8d, r13d
     call v_widen
+    jmp .r
+.ld_avx:
+    ; dibaca sekalian dilebarin: 8 -> 16 (30), 8 -> 32 (31), 16 -> 32 (33). yang bertanda 20, 21, 23
+    mov ecx, 0x33 | X38 | X66
+    cmp r14d, 1
+    je .ld_sign
+    mov ecx, 0x30 | X38 | X66
+    cmp eax, 1
+    je .ld_sign
+    inc ecx
+.ld_sign:
+    mov eax, [rbx + N_C]
+    mov rdx, [av_range]
+    cmp dword [rdx + rax * 8], 0
+    jge .ld_put
+    sub ecx, 0x10
+.ld_put:
+    mov edx, r12d
+    call vins1
 .r:
     ENDF
 
@@ -686,7 +973,9 @@ v_shift:
     push r8
     mov ecx, 0x72 | VX
     sub ecx, r13d
-    call ins
+    mov eax, [m_reg]
+    mov [v_src], eax
+    call vins_go
     pop rax
     jmp o1
 
@@ -728,6 +1017,8 @@ FUNC v_widen
 
 ; simpan node simd ke array: node rbx = store
 FUNC v_store
+    mov rax, rbx
+    call v_size
     mov ecx, [rbx + N_B]
     call v_loc
     mov esi, eax
@@ -743,6 +1034,8 @@ FUNC v_store
     mov r15d, 0x11 | X0F
     cmp r14d, r13d
     je .go
+    cmp dword [v_avx], 0
+    jne .avx
     ; disempitin dulu di xmm0
     mov ecx, VEC0
     mov edx, esi
@@ -765,16 +1058,56 @@ FUNC v_store
     call rm_elem
     mov edx, esi
     mov ecx, r15d
-    call ins
+    call vins1
     ENDF
-.pack:
+.avx:
+    ; hasil pack berantakan per 16 byte: dirapihin pakai vpermq, sisanya cukup 16 byte
+    mov r12d, [v_len]
+    test r13d, r13d
+    jnz .avx_8
+    VR3 0x6B | VX, VEC0, esi, esi
+    call .tidy
+    mov esi, VEC0
+    cmp r14d, 1
+    je .avx_go
+    call .pack
+    mov r15d, 0x7E | VX
+    test r12d, r12d
+    jz .go
+    mov r15d, 0xD6 | VX
+    jmp .go
+.avx_8:
+    call .pack_op
+    mov r15d, ecx
+    VR3 r15d, VEC0, esi, esi
+    mov r15d, 0x11 | X0F
+    call .tidy
+    mov esi, VEC0
+.avx_go:
+    ; lebarnya separo: 16 byte kalo tadinya 32, 8 byte kalo tadinya 16
+    test r12d, r12d
+    jnz .go
+    mov r15d, 0xD6 | VX
+    jmp .go
+.tidy:
+    test r12d, r12d
+    jz .t_r
+    VRI 0x00 | X3A | XW | X66, VEC0, VEC0, 0x08
+    mov dword [v_len], 0
+.t_r:
+    ret
+; ecx = opcode pack 16 -> 8
+.pack_op:
     mov eax, [rbx + N_C]
     mov rcx, [av_range]
     cmp dword [rcx + rax * 8], 0
     mov ecx, 0x67 | VX
-    jge .pk
+    jge .po_r
     mov ecx, 0x63 | VX
-.pk:
+.po_r:
+    ret
+.pack:
+    call .pack_op
     push rcx
     push rcx
     mov ecx, VEC0
@@ -782,7 +1115,7 @@ FUNC v_store
     pop rcx
     pop rcx
     mov edx, VEC0
-    jmp ins
+    jmp vins
 
 ; register yang rusak pas node simd rbx dihitung
 v_info:
@@ -795,6 +1128,8 @@ v_info:
     jne .r
     test byte [rbx + N_FL], FL_L16
     jnz .r
+    cmp dword [v_avx], 0
+    jne .r
     mov eax, [rbx + N_A]
     mov ecx, [rbx + N_B]
     call v_small

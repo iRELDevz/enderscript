@@ -961,6 +961,8 @@ FUNC ra_run, 32
     je .keep_f
     cmp byte [rax + N_OP], O_LOADV
     je .keep_f
+    test byte [rax + N_FL], FL_VEC
+    jnz .keep_f
     test byte [rax + N_FL], FL_NEAR
     jz .keep_f
     and byte [rax + N_FL], ~(FL_NEAR | FL_FUSE) & 0xFF

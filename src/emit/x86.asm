@@ -31,6 +31,7 @@ CODE_AFTER_RODATA
 %define R_D 4
 %define R_ACD 7
 %define R_CALL (7 | 0x3E0000)       ; manggil runtime: eax ecx edx sama xmm1-5
+%define R_CALLY (7 | 0xFFFE0000)    ; sama, tapi separo atas ymm ikut ilang semua
 
 ; alamat kode / teks di program hasil dari posisi di file
 %define IMG_VA (P_BASE + T_RVA + T_OFF - P_HEAD)
@@ -42,6 +43,8 @@ m_idx   resd 1
 m_sc    resd 1
 m_disp  resd 1
 e_ilen  resd 1          ; byte angka di belakang operand memori
+v_src   resd 1          ; avx: register asal pertama, v_len: 1 = 32 byte
+v_len   resd 1
 e_keep  resd 1          ; 1 = flag lagi kepake, jangan pake xor buat ngosongin register
 end_lab resd 1
 data_va resd 1
@@ -53,6 +56,9 @@ CODE
 %define XW  0x200           ; operand 64-bit (x86: diabaikan)
 %define XBR 0x400           ; register di kolom reg itu 8-bit
 %define XBM 0x800           ; register di kolom r/m itu 8-bit
+%define X38 0x4000          ; peta 0F 38 (avx doang)
+%define X3A 0x8000          ; peta 0F 3A (avx doang)
+%define XV  0x1000          ; bentuk avx: register asal pertamanya di [v_src]
 %define X66 0x660000
 %define XF3 0xF30000
 %define XF2 0xF20000
@@ -92,6 +98,8 @@ FUNC ins
     mov dword [fl_node], 0
 .fl_ok:
     mov rdi, [o_ptr]
+    test ebx, XV
+    jnz .vex
     shr ecx, 16
     test ecx, ecx
     jz .no_pre
@@ -268,6 +276,86 @@ FUNC ins
     mov dword [e_ilen], 0
     mov [o_ptr], rdi
     ENDF
+; awalan avx: C5 R.vvvv.L.pp atau C4 RXB.peta W.vvvv.L.pp, bit register sama vvvv-nya dibalik
+.vex:
+    ; r8d = pp + L * 4 + vvvv * 8, r9d = RXB (1 = butuh)
+    shr ecx, 16
+    xor r8d, r8d
+    cmp ecx, 0x66
+    jb .vx_pp
+    inc r8d
+    cmp ecx, 0x66
+    je .vx_pp
+    add r8d, 2
+    cmp ecx, 0xF2
+    je .vx_pp
+    dec r8d
+.vx_pp:
+    mov eax, [v_len]
+    lea r8d, [r8 + rax * 4]
+    mov eax, [v_src]
+    xor eax, 15
+    and eax, 15
+    lea r8d, [r8 + rax * 8]
+    mov edx, esi
+    and edx, 8
+    shr edx, 1
+    mov r9d, edx
+    mov eax, [m_kind]
+    mov edx, [m_reg]
+    cmp eax, 1
+    je .vx_go
+    cmp eax, 2
+    je .vx_idx
+    and edx, 8
+    shr edx, 3
+    or r9d, edx
+    cmp eax, 4
+    jne .vx_go
+.vx_idx:
+    mov edx, [m_idx]
+    and edx, 8
+    shr edx, 2
+    or r9d, edx
+.vx_go:
+    mov eax, r9d
+    and eax, 3
+    mov ecx, ebx
+    and ecx, X38 | X3A | XW
+    or eax, ecx
+    test eax, eax
+    jnz .vx_3
+    mov byte [rdi], 0xC5
+    mov eax, r9d
+    shl eax, 5
+    xor eax, 0x80
+    or eax, r8d
+    mov [rdi + 1], al
+    add rdi, 2
+    jmp .op
+.vx_3:
+    mov byte [rdi], 0xC4
+    mov eax, r9d
+    shl eax, 5
+    xor eax, 0xE0
+    inc eax
+    test ebx, X38
+    jz .vx_m
+    inc eax
+.vx_m:
+    test ebx, X3A
+    jz .vx_put
+    add eax, 2
+.vx_put:
+    mov [rdi + 1], al
+    test ebx, XW
+    jz .vx_w
+    or r8d, 0x80
+.vx_w:
+    mov eax, r8d
+    mov [rdi + 2], al
+    add rdi, 3
+    jmp .op
 
 ; ---- ngisi r/m
 
@@ -537,6 +625,12 @@ neg_r:
 ; panggil fungsi runtime. rcx = labelnya di cetakan
 c_call:
     mov dword [fl_node], 0
+    cmp dword [v_avx], 0
+    je .go
+    push rcx
+    call v_done
+    pop rcx
+.go:
     mov eax, 0xE8
 c_rel:
     push rcx
@@ -1051,15 +1145,18 @@ cpu_info:
     je .strcpy
     cmp eax, O_PTEXT
     jb .r
+.call:
     mov dword [ci_late], R_CALL
+    cmp dword [v_avx], 0
+    je .r
+    mov dword [ci_late], R_CALLY
 .r:
     ret
 .vec:
     jmp v_info
 .input:
-    mov dword [ci_late], R_CALL
     mov dword [ci_out], 0
-    ret
+    jmp .call
 .div:
 %ifdef CPU_X64
     call mul_div

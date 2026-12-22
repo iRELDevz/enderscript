@@ -142,6 +142,11 @@ FUNC codegen, 16
     VTAB fw_idx
     VTAB fw_d
     VTAB fw_val
+%ifdef AVX2
+    VTAB vs_list
+    VTAB vs_lo
+    VTAB vs_hi
+%endif
     lea ecx, [rbx * 4 + 16]
     call mem_alloc
     mov [av_sz], rax
@@ -284,10 +289,83 @@ FUNC run_units, 16
 .end:
     ENDF
 
+%ifdef AVX2
+; jangkauan akhir variabel menurut versi sse2 unit yang lagi dibikin
+BSS
+vs_list resq 1
+vs_lo   resq 1
+vs_hi   resq 1
+vs_n    resd 1
+CODE
+vs_save:
+    xor ecx, ecx
+.l:
+    cmp ecx, [n_touch]
+    jae .r
+    mov rax, [v_touch]
+    mov edx, [rax + rcx * 4]
+    mov rax, [vs_list]
+    mov [rax + rcx * 4], edx
+    mov rax, [v_lo]
+    mov r8d, [rax + rdx * 4]
+    mov rax, [vs_lo]
+    mov [rax + rcx * 4], r8d
+    mov rax, [v_hi]
+    mov r8d, [rax + rdx * 4]
+    mov rax, [vs_hi]
+    mov [rax + rcx * 4], r8d
+    inc ecx
+    jmp .l
+.r:
+    mov [vs_n], ecx
+    ret
+vs_load:
+    xor ecx, ecx
+.l:
+    cmp ecx, [vs_n]
+    jae .r
+    mov rax, [vs_list]
+    mov edx, [rax + rcx * 4]
+    mov rax, [vs_lo]
+    mov r8d, [rax + rcx * 4]
+    mov rax, [v_lo]
+    mov [rax + rdx * 4], r8d
+    mov rax, [vs_hi]
+    mov r8d, [rax + rcx * 4]
+    mov rax, [v_hi]
+    mov [rax + rdx * 4], r8d
+    inc ecx
+    jmp .l
+.r:
+    ret
+; variabel ebx -> edx, r8d = jangkauannya. ga ada di daftar: tetep
+vs_find:
+    mov ecx, [vs_n]
+    mov rax, [vs_list]
+.l:
+    dec ecx
+    js .r
+    cmp [rax + rcx * 4], ebx
+    jne .l
+    mov rax, [vs_lo]
+    mov edx, [rax + rcx * 4]
+    mov rax, [vs_hi]
+    mov r8d, [rax + rcx * 4]
+.r:
+    ret
+%endif
+
 ; satu unit: statement ecx..edx
 FUNC do_unit
     mov esi, ecx
     mov edi, edx
+    mov dword [vec_max], 16
+%ifdef AVX2
+    mov dword [vs_n], 0
+    mov dword [v_avx], 0
+    xor r14d, r14d                  ; lompatan ke ujung, 0 = belum ada versi lain
+.version:
+%endif
     mov dword [vec_off], 0
 .fresh:
     call pt_reset
@@ -295,6 +373,7 @@ FUNC do_unit
     inc dword [pl_try]
     mov dword [pl_again], 0
     mov dword [pl_new], 0
+    mov dword [vec_any], 0
     mov dword [rf_top], 0
     mov dword [bl_path], 0
     call ir_reset
@@ -328,6 +407,19 @@ FUNC do_unit
 .built:
     push rsi
     push rdi
+%ifdef AVX2
+    ; yang disentuh versi sse2 kudu kesentuh juga di sini
+    xor esi, esi
+.same:
+    cmp esi, [vs_n]
+    jae .same_ok
+    mov rax, [vs_list]
+    mov ecx, [rax + rsi * 4]
+    call var_read
+    inc esi
+    jmp .same
+.same_ok:
+%endif
     ; simpan yang berubah
     mov ecx, [n_touch]
     shl ecx, 3
@@ -356,6 +448,15 @@ FUNC do_unit
     mov [r12 + rsi * 8 - 4], r8d
     mov r8d, [rcx + N_HI]
     mov [rax + rbx * 4], r8d
+%ifdef AVX2
+    ; unit sesudahnya percaya jangkauan dari versi sse2: yang di sana ga konstan harus disimpen
+    cmp dword [vec_max], 32
+    jne .s_own
+    mov edx, [r12 + rsi * 8 - 8]
+    mov r8d, [r12 + rsi * 8 - 4]
+    call vs_find
+.s_own:
+%endif
     cmp edx, r8d
     je .s
     mov eax, edi
@@ -386,10 +487,48 @@ FUNC do_unit
     je .fits
     ; register simd ga cukup: jangkauan dibalikin, terus ulang tanpa simd
     inc dword [vec_off]
-    xor ecx, ecx
+    call .back
+    jmp .fresh
+.fits:
+%ifdef AVX2
+    cmp dword [v_avx], 0
+    jne .avx
+    cmp dword [vec_any], 0
+    je .only
+    ; ada simdnya: versi sse2 dulu, terus versi avx2
+    call v_gate
+    mov r13, rax
+    call emit_unit
+    mov eax, 0xE9
+    call v_jump
+    mov r14, rax
+    mov rcx, r13
+    call v_land
+    call vs_save
+    call .back
+    mov dword [vec_max], 32
+    mov dword [v_avx], 1
+    jmp .version
+.avx:
+    call emit_unit
+    call v_done
+    mov dword [v_avx], 0
+    mov rcx, r14
+    call v_land
+    call .back
+    call vs_load
+    jmp .r
+.only:
+%endif
+    call emit_unit
+.r:
+    ENDF
+; jangkauan variabel dibalikin kayak sebelum unit ini
 .back:
+    xor ecx, ecx
+.b_l:
     cmp ecx, [n_touch]
-    jae .fresh
+    jae .b_r
     mov rax, [v_touch]
     mov ebx, [rax + rcx * 4]
     mov edx, [r12 + rcx * 8]
@@ -399,11 +538,9 @@ FUNC do_unit
     mov rax, [v_hi]
     mov [rax + rbx * 4], edx
     inc ecx
-    jmp .back
-.fits:
-    call emit_unit
-.r:
-    ENDF
+    jmp .b_l
+.b_r:
+    ret
 
 ; isi angka-angka di header
 FUNC finish_image

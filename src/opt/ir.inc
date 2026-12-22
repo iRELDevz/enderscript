@@ -112,6 +112,9 @@
 %else
 %define SCRATCH 0
 %define VEC0 16
+%ifndef NO_AVX2                 ; NO_AVX2: buat ngetes versi sse2-nya doang
+%define AVX2
+%endif
 %endif
 %define NREGS (VEC0 * 2)
 
@@ -176,6 +179,7 @@
 %define FL_BYTE 64      ; grup ini harus dapet register yang punya bentuk byte (x86)
 %define FL_GROUP 128    ; beberapa nilai berbagi satu tempat
 %define FL_NEAR 32      ; loadv: ga boleh dibaca langsung dari rumahnya
+%define FL_Y    32      ; simd: 32 byte (avx2), bukan 16
 
 ; lompat kalo register %1 nol / bukan nol
 %macro jz_ 2
