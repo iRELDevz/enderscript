@@ -530,6 +530,16 @@ alu_mi:
     pop rbx
     jmp o1
 .long:
+    mov edx, esi
+    call kr_find
+    cmp eax, -1
+    je .num
+    mov edx, eax
+    lea ecx, [rbx * 8 + 1]
+    pop rsi
+    pop rbx
+    jmp ins
+.num:
     mov eax, [m_kind]
     or eax, [m_reg]
     jnz .gen
@@ -2361,6 +2371,13 @@ rm_elem:
     mov ecx, SCRATCH
 .go:
     mov edx, esi
+    test edx, edx
+    jnz .scaled
+    ; skala 1 sama aja kayak basis, sebyte lebih pendek
+    mov edx, r8d
+    call rm_base
+    jmp .r
+.scaled:
     call rm_idx
 .r:
     pop rdi

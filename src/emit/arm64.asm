@@ -152,10 +152,21 @@ add_ri:
     pop rbx
     jmp o4
 .big:
-    mov edx, r8d
+    mov edi, r8d
+    mov edx, edi
+    call kr_find
+    mov r8d, eax
+    cmp eax, -1
+    jne .have
+    mov edx, edi
     mov ecx, X17
     call mov_ri
-    RRR 0x0B000000, ebx, esi, X17
+    mov r8d, X17
+.have:
+    mov ecx, ebx
+    mov edx, esi
+    mov eax, 0x0B000000
+    call o_rrr
     pop rdi
     pop rsi
     pop rbx
@@ -185,11 +196,18 @@ cmp_ri:
     jmp o4
 .big:
     push rcx
+    push rcx
+    call kr_find
+    mov r8d, eax
+    cmp eax, -1
+    jne .have
     mov ecx, X17
     call mov_ri
+    mov r8d, X17
+.have:
+    pop rdx
     pop rdx
     mov ecx, WZR
-    mov r8d, X17
     mov eax, 0x6B000000
     jmp o_rrr
 

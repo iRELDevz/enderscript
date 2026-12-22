@@ -1134,18 +1134,6 @@ p_number:
     align 16, db 0
 p_iota  db 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 ; nomor lajur simd
 %endif
-%ifdef OS_WINDOWS
-; loop pendek bisa beda 40% cuma gara-gara posisinya di blok 64 byte. sisa bagi panjang cetakannya dikunci,
-; jadi ngubah runtime ga ikut ngubah kecepatan program
-%ifdef CPU_X64
-%define P_SLOT 55
-%elifdef CPU_X86
-%define P_SLOT 57
-%else
-%define P_SLOT 16
-%endif
-    times (P_SLOT - ($ - tp_start)) & 63 db 0
-%endif
 tp_end:
 CODE_AFTER_RODATA
 %define IATP iat_

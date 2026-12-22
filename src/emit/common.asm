@@ -26,6 +26,17 @@ mv_tab   resq 1         ; salinan bersamaan: tujuan, asal
 mv_n     resd 1
 tl_fall  resd 1         ; ujung loop yang barusan ditulis masih nyambung ke kode sesudahnya
 e_line   resd 1
+; konstanta gede yang dipake di dalem loop disimpen di register yang nganggur sepanjang loopnya
+%define KR_RECS 128
+%define KR_MAX  64
+kr_rec   resd KR_RECS * 4       ; catatan: angka, loop, berapa kali
+kr_nrec  resd 1
+kr_tab   resd KR_MAX * 4        ; yang dapet tempat: angka, register, loop, lagi berlaku
+kr_n     resd 1
+kr_use   resd 1                 ; 0 = lagi nyatet, 1 = dipake
+kr_loop  resd 1                 ; loop yang lagi ditulis
+kr_seg   resd 1
+kr_sum   resd 1
 CODE
 
 ; ecx = variabel array -> eax = byte per elemen
@@ -180,6 +191,394 @@ stub_label:
     pop rbx
     ret
 
+; ---- konstanta di register
+
+; edx = angka -> eax = register yang isinya angka itu, -1 kalo ga ada
+kr_find:
+    mov eax, -1
+    cmp dword [kr_loop], 0
+    je .r
+    cmp dword [kr_use], 0
+    je .note
+    lea r8, [kr_tab]
+    mov r9d, [kr_n]
+.l:
+    test r9d, r9d
+    jz .r
+    cmp dword [r8 + 12], 0
+    je .n
+    cmp [r8], edx
+    je .hit
+.n:
+    add r8, 16
+    dec r9d
+    jmp .l
+.hit:
+    mov eax, [r8 + 4]
+.r:
+    ret
+.note:
+    push rcx
+    mov ecx, [kr_loop]
+    lea r8, [kr_rec]
+    mov r9d, [kr_nrec]
+.nl:
+    test r9d, r9d
+    jz .new
+    cmp [r8], edx
+    jne .nn
+    cmp [r8 + 4], ecx
+    je .old
+.nn:
+    add r8, 16
+    dec r9d
+    jmp .nl
+.new:
+    cmp dword [kr_nrec], KR_RECS
+    jae .full
+    inc dword [kr_nrec]
+    mov [r8], edx
+    mov [r8 + 4], ecx
+    mov dword [r8 + 8], 0
+.old:
+    inc dword [r8 + 8]
+.full:
+    pop rcx
+    ret
+
+; loop rbx mau ditulis: angka yang jatahnya di sini diisi
+FUNC kr_open
+    sub rbx, [ir]
+    mov [kr_loop], ebx
+    cmp dword [kr_use], 0
+    je .r
+    lea rsi, [kr_tab]
+    mov edi, [kr_n]
+.l:
+    test edi, edi
+    jz .r
+    cmp [rsi + 8], ebx
+    jne .n
+    mov dword [rsi + 12], 1
+    mov ecx, [rsi + 4]
+    mov edx, [rsi]
+    call mov_ri
+.n:
+    add rsi, 16
+    dec edi
+    jmp .l
+.r:
+    ENDF
+
+; loop ecx udah lewat
+kr_close:
+    lea r8, [kr_tab]
+    mov r9d, [kr_n]
+.l:
+    test r9d, r9d
+    jz .up
+    cmp [r8 + 8], ecx
+    jne .n
+    mov dword [r8 + 12], 0
+.n:
+    add r8, 16
+    dec r9d
+    jmp .l
+.up:
+    ; balik ke loop luarnya
+    add rcx, [ir]
+    mov ecx, [rcx + N_RG]
+.reg:
+    xor eax, eax
+    test ecx, ecx
+    jz .set
+    add rcx, [ir]
+    mov eax, [rcx + RG_LOOP]
+    mov ecx, [rcx + RG_PAR]
+    test eax, eax
+    jz .reg
+.set:
+    mov [kr_loop], eax
+    ret
+
+; node eax: hasil atau operandnya ada yang di memori? eax = 1 kalo ada
+kr_mem:
+    push rbx
+    push rsi
+    ND rbx, eax
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_ARG
+    jae .ops
+    call .loc
+    jnz .yes
+.ops:
+    movzx eax, byte [rbx + N_OP]
+    call op_uses
+    mov esi, eax
+    test esi, 1
+    jz .b
+    mov eax, [rbx + N_A]
+    call .one
+    jnz .yes
+.b:
+    test esi, 2
+    jz .c
+    mov eax, [rbx + N_B]
+    call .one
+    jnz .yes
+.c:
+    test esi, 4
+    jz .no
+    mov eax, [rbx + N_C]
+    call .one
+    jnz .yes
+.no:
+    xor eax, eax
+    jmp .r
+.yes:
+    mov eax, 1
+.r:
+    pop rsi
+    pop rbx
+    ret
+; satu operand, yang nempel ke pemakainya dilihat isinya juga
+.one:
+    test eax, eax
+    jz .o_r
+    push rbx
+    ND rbx, eax
+    test byte [rbx + N_FL], FL_FUSE
+    jz .o_loc
+    call kr_mem
+    jmp .o_t
+.o_loc:
+    call .loc
+.o_t:
+    pop rbx
+    test eax, eax
+.o_r:
+    ret
+; tempat node rbx -> eax = 1 kalo di memori
+.loc:
+    xor eax, eax
+    test byte [rbx + N_FL], FL_FUSE
+    jnz .l_t
+    cmp byte [rbx + N_OP], O_CONST
+    je .l_t
+    cmp dword [rbx + N_LOC], LOC_STACK
+    jb .l_t
+    cmp dword [rbx + N_LOC], LOC_NONE
+    je .l_t
+    inc eax
+.l_t:
+    test eax, eax
+    ret
+
+; dari catatan putaran pertama: tiap loop, mulai dari yang paling luar, ngasih register nganggur ke
+; angka yang paling sering dipake di dalemnya. yang udah kebagian di loop luarnya ga usah lagi
+FUNC kr_pick
+    mov ecx, N_SIZE + SG_SIZE
+    call ir_bytes
+    sub rax, [ir]
+    mov ebx, eax                    ; node bohongan yang hidupnya sepanjang loop
+    add rbx, [ir]
+    add eax, N_SIZE
+    mov [rbx + N_SEG], eax
+    mov [kr_seg], eax
+    mov esi, H_FIRST
+.node:
+    ND rdi, esi
+    mov esi, [rdi + N_NEXT]
+    cmp esi, H_LAST
+    je .done
+    ND rdi, esi
+    cmp byte [rdi + N_OP], O_LOOP
+    jne .node
+    mov r12d, [rdi + N_POS]
+    ND rax, [rdi + N_B]
+    mov r13d, [rax + N_POS]
+    ND rax, [kr_seg]
+    lea ecx, [r12 * 4]
+    mov [rax + SG_START], ecx
+    lea ecx, [r13 * 4 + 3]
+    mov [rax + SG_END], ecx
+    mov dword [rax + SG_PREV], 0
+.more:
+    cmp dword [kr_n], KR_MAX
+    jae .done
+    ; angka yang bobotnya paling gede: r14d = bobot, r15d = angkanya
+    xor r14d, r14d
+    xor edi, edi
+.cand:
+    cmp edi, [kr_nrec]
+    jae .best
+    mov ecx, edi
+    call .inside
+    jz .cand_n
+    mov edx, eax
+    call .weigh
+    cmp eax, r14d
+    jbe .cand_n
+    mov r14d, eax
+    mov r15d, edx
+.cand_n:
+    inc edi
+    jmp .cand
+.best:
+    test r14d, r14d
+    jz .node
+    ; register yang ga kepake sama sekali di loop ini
+    lea rdi, [reg_order]
+.reg:
+    movzx ecx, byte [rdi]
+    cmp ecx, 0xFF
+    je .node
+    inc rdi
+    cmp ecx, SCRATCH
+    jne .try
+    cmp dword [ra_tight], 0
+    je .try
+    ; register bantu boleh juga asal di loop ini ga ada nilai yang tempatnya di memori
+    call .in_mem
+    jnz .reg
+    mov ecx, SCRATCH
+.try:
+    push rcx
+    push rcx
+    call ra_fits
+    pop rcx
+    pop rcx
+    test eax, eax
+    jz .reg
+    mov eax, [kr_n]
+    inc dword [kr_n]
+    shl eax, 4
+    lea rdx, [kr_tab]
+    add rdx, rax
+    mov [rdx], r15d
+    mov [rdx + 4], ecx
+    mov [rdx + 8], esi
+    mov dword [rdx + 12], 0
+    call ra_take
+    jmp .more
+.done:
+    ENDF
+; ada node di loop esi yang nyentuh nilai di memori? nz kalo ada
+.in_mem:
+    push rbx
+    push rsi
+    mov eax, esi
+.im_l:
+    ND rbx, eax
+    mov esi, [rbx + N_NEXT]
+    ND rbx, esi
+    cmp [rbx + N_POS], r13d
+    jae .im_no
+    mov eax, esi
+    call kr_mem
+    test eax, eax
+    mov eax, esi
+    jz .im_l
+    mov eax, 1
+    jmp .im_r
+.im_no:
+    xor eax, eax
+.im_r:
+    pop rsi
+    pop rbx
+    test eax, eax
+    ret
+; catatan ecx ada di dalem loop r12d..r13d dan belum kebagian? nz kalo iya, eax = angkanya
+.inside:
+    shl ecx, 4
+    lea r8, [kr_rec]
+    add r8, rcx
+    mov ecx, [r8 + 4]
+    add rcx, [ir]
+    mov ecx, [rcx + N_POS]
+    cmp ecx, r12d
+    jb .in_no
+    cmp ecx, r13d
+    jae .in_no
+    lea r9, [kr_tab]
+    mov eax, [kr_n]
+.in_l:
+    test eax, eax
+    jz .in_yes
+    mov edx, [r9]
+    cmp edx, [r8]
+    jne .in_n
+    ; loop pemiliknya ngelilingin loop catatan ini?
+    mov edx, [r9 + 8]
+    add rdx, [ir]
+    cmp ecx, [rdx + N_POS]
+    jb .in_n
+    mov edx, [rdx + N_B]
+    add rdx, [ir]
+    cmp ecx, [rdx + N_POS]
+    jb .in_no
+.in_n:
+    add r9, 16
+    dec eax
+    jmp .in_l
+.in_yes:
+    mov eax, [r8]
+    mov ecx, 1
+    test ecx, ecx
+    ret
+.in_no:
+    xor ecx, ecx
+    test ecx, ecx
+    ret
+; edx = angka -> eax = jumlah pemakaiannya di loop ini, loop yang lebih dalem dihitung 8x per tingkat
+.weigh:
+    push rbx
+    push rdi
+    push rdx
+    mov ebx, edx
+    mov dword [kr_sum], 0
+    xor edi, edi
+.we_l:
+    cmp edi, [kr_nrec]
+    jae .we_done
+    mov ecx, edi
+    shl ecx, 4
+    lea r8, [kr_rec]
+    cmp [r8 + rcx], ebx
+    jne .we_n
+    mov ecx, edi
+    call .inside
+    jz .we_n
+    mov ecx, [r8 + 4]
+    call .depth
+    mov edx, eax
+    mov ecx, esi
+    call .depth
+    sub edx, eax
+    cmp edx, 6
+    jbe .we_ok
+    mov edx, 6
+.we_ok:
+    lea ecx, [rdx + rdx * 2]
+    mov eax, [r8 + 8]
+    shl eax, cl
+    add [kr_sum], eax
+.we_n:
+    inc edi
+    jmp .we_l
+.we_done:
+    mov eax, [kr_sum]
+    pop rdx
+    pop rdi
+    pop rbx
+    ret
+.depth:
+    add rcx, [ir]
+    mov ecx, [rcx + N_RG]
+    add rcx, [ir]
+    mov eax, [rcx + RG_DEP]
+    ret
+
 ; tulis kode satu unit
 FUNC emit_unit, 16
     mov eax, [ra_npos]
@@ -213,7 +612,11 @@ FUNC emit_unit, 16
     mov rax, [o_ptr]
     mov [L(8)], rax
     mov dword [o_pass], 0
+    mov dword [kr_use], 0
+    mov dword [kr_nrec], 0
+    mov dword [kr_n], 0
 .pass:
+    mov dword [kr_loop], 0
     mov dword [fl_node], 0
     mov dword [fl_val], 0
     mov dword [lab_new], 0
@@ -284,6 +687,19 @@ FUNC emit_unit, 16
 .no_stub:
     cmp dword [o_pass], 0
     jne .fix
+    cmp dword [kr_use], 0
+    jne .sized
+    mov dword [kr_use], 1
+    cmp dword [kr_nrec], 0
+    je .sized
+    call kr_pick
+    cmp dword [kr_n], 0
+    je .sized
+    ; ada yang pindah ke register: ukurannya berubah, ngukur sekali lagi
+    mov rax, [L(8)]
+    mov [o_ptr], rax
+    jmp .pass
+.sized:
     mov dword [o_pass], 1
     mov rax, [L(8)]
     mov [o_ptr], rax
@@ -605,7 +1021,7 @@ FUNC emit_node, 32
     cmp eax, O_ENDLOOP
     je .endloop
     cmp eax, O_EXIT
-    je .label_c
+    je .exit
     cmp eax, O_BLOCK
     je .block
     cmp eax, O_ENDBLK
@@ -670,6 +1086,9 @@ FUNC emit_node, 32
     call new_label
     mov [rbx + N_W], eax
     jmp .self
+.exit:
+    mov ecx, [rbx + N_B]
+    call kr_close
 .label_c:
     ; penutup: labelnya ada di pembukanya
     mov ecx, [rbx + N_B]
@@ -679,6 +1098,7 @@ FUNC emit_node, 32
     jmp .self
 
 .loop:
+    call kr_open
     call new_label
     mov [rbx + N_W], eax            ; label keluar
     call new_label
