@@ -951,7 +951,7 @@ FUNC cond_cost, 16
     cmp eax, VK_EXPR
     je .expr
     cmp eax, VK_ELEM
-    je .bad
+    je .elem
     xor eax, eax
     cmp byte [rbx + V_KIND], VK_VAR
     jne .r
@@ -964,13 +964,37 @@ FUNC cond_cost, 16
     mov ecx, [rbx + V_DATA]
     mov edx, esi
     call cond_cost
-    cmp eax, 100
-    jae .r
+    cmp eax, 12
+    ja .r
     mov edi, eax
     mov ecx, [rbx + V_DATA + 4]
     xor edx, edx
     call cond_cost
     lea eax, [rax + rdi + 1]
+    jmp .r
+.elem:
+    ; elemen array boleh dibaca duluan kalo indexnya udah pasti di dalam
+    test esi, esi
+    jnz .free
+    mov ecx, [rbx + V_DATA]
+    VARP rax, ecx
+    cmp word [rax + VR_TYPE], TY_STR
+    je .bad
+    mov r12d, [rax + VR_ALEN]
+    mov ecx, [rbx + V_DATA + 4]
+    xor edx, edx
+    call cond_cost
+    cmp eax, 12
+    ja .bad
+    mov edi, eax
+    mov ecx, [rbx + V_DATA + 4]
+    call b_expr
+    add rax, [ir]
+    cmp dword [rax + N_LO], 1
+    jl .bad
+    cmp [rax + N_HI], r12d
+    jg .bad
+    lea eax, [rdi + 2]
     jmp .r
 .cmp:
     test esi, esi
@@ -1519,15 +1543,41 @@ FUNC mk_store, 16
     mov r15d, r8d
     mov dword [L(0)], 0
     call index_fold
+    mov ecx, r13d
+    mov edx, ebx
+    mov r8d, r15d
+    mov r9d, [L(0)]
+    call store_new
+    ENDF
+
+; node simpan: ecx = index (0 = ga ada), edx = nilai, r8d = array, r9d = angka tambahan index
+FUNC store_new
+    mov ebx, ecx
+    mov esi, edx
+    mov edi, r8d
+    mov r12d, r9d
     mov ecx, O_STORE
     call nd_new
-    mov [rax + N_A], r13d
-    mov [rax + N_B], ebx
-    mov [rax + N_C], r15d
-    mov ecx, [L(0)]
-    mov [rax + N_D], ecx
-    mov ecx, r15d
+    mov [rax + N_A], ebx
+    mov [rax + N_B], esi
+    mov [rax + N_C], edi
+    mov [rax + N_D], r12d
+    mov ecx, edi
     call mem_bump
+    ; yang baca elemen ini sesudahnya langsung dapet nilainya
+    mov rdx, [fw_ver]
+    mov [rdx + rdi * 4], eax
+    mov rdx, [fw_val]
+    mov [rdx + rdi * 4], esi
+    mov rdx, [fw_d]
+    mov [rdx + rdi * 4], r12d
+    mov eax, ebx
+    test eax, eax
+    jz .idx
+    call strip
+.idx:
+    mov rdx, [fw_idx]
+    mov [rdx + rdi * 4], eax
     ENDF
 
 ; print / show / teks sebelum input: potongan statement r12

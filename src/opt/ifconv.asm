@@ -5,6 +5,9 @@
 
 BSS
 ifc_cost resd 1
+ifc_n    resd 1         ; simpanan ke array di dalam if-nya
+ifc_both resd 1         ; 1 = satu di tiap cabang, elemennya sama
+ifc_st   resb 4 * 24    ; node, cabang (1 = else), nilai lama, jangkauan
 CODE
 
 ; buang node rcx dari daftar
@@ -28,6 +31,8 @@ node_cost:
     je .zero
     cmp eax, O_PI
     je .zero
+    cmp eax, O_STORE
+    je .store
     cmp eax, O_PUREEND
     ja .no
     cmp eax, O_MUL
@@ -46,6 +51,7 @@ node_cost:
     xor eax, eax
     ret
 .mul:
+.store:
     mov eax, 2
     ret
 .div:
@@ -90,6 +96,230 @@ node_cost:
     mov eax, 100
     ret
 
+; if (marker ecx, endif edx) yang isinya nyimpen ke array: boleh jadi simpan tanpa syarat kalo
+; elemennya sama di dua cabang, atau nilai lamanya emang udah kebaca. eax = 0 kalo ga bisa
+FUNC if_stores, 8
+    mov r12d, ecx
+    mov r13d, edx
+    mov dword [ifc_n], 0
+    mov dword [ifc_both], 0
+    xor r14d, r14d                  ; 1 = lagi di else
+    mov ebx, ecx
+.l:
+    add rbx, [ir]
+    mov ebx, [rbx + N_NEXT]
+    cmp ebx, r13d
+    je .listed
+    mov esi, ebx
+    add rsi, [ir]
+    movzx eax, byte [rsi + N_OP]
+    cmp eax, O_ELSE
+    je .else
+    cmp eax, O_LOAD
+    je .load
+    cmp eax, O_STORE
+    jne .l
+    mov eax, [ifc_n]
+    cmp eax, 4
+    jae .no
+    inc dword [ifc_n]
+    imul eax, eax, 24
+    lea rdx, [ifc_st]
+    add rdx, rax
+    mov [rdx], ebx
+    mov [rdx + 4], r14d
+    mov dword [rdx + 8], 0
+    jmp .l
+.else:
+    mov r14d, 1
+    jmp .l
+.load:
+    ; baca array yang barusan diisi di cabang yang sama: urutannya penting
+    mov ecx, [ifc_n]
+    lea rdx, [ifc_st]
+.load_l:
+    test ecx, ecx
+    jz .l
+    cmp [rdx + 4], r14d
+    jne .load_n
+    mov eax, [rdx]
+    add rax, [ir]
+    mov eax, [rax + N_C]
+    cmp eax, [rsi + N_C]
+    je .no
+.load_n:
+    add rdx, 24
+    dec ecx
+    jmp .load_l
+.listed:
+    mov r15d, [ifc_n]
+    test r15d, r15d
+    jz .yes
+    ; dua cabang ngisi semua?
+    lea rdi, [ifc_st]
+    mov eax, r15d
+    dec eax
+    imul eax, eax, 24
+    mov eax, [rdi + rax + 4]
+    cmp eax, [rdi + 4]
+    je .one_arm
+    cmp r15d, 2
+    jne .no
+    mov esi, [rdi]
+    add rsi, [ir]
+    mov ebx, [rdi + 24]
+    add rbx, [ir]
+    call .same_el
+    jne .no
+    mov dword [ifc_both], 1
+    mov eax, [rbx + N_B]
+    mov [rdi + 8], eax
+    mov ecx, [rsi + N_B]
+    call .union
+    jmp .yes
+.one_arm:
+    mov esi, [rdi]
+    add rsi, [ir]
+    ; cari yang baca elemen itu, mundur dari endif
+    mov ebx, r13d
+    mov dword [L(0)], 100
+    xor r14d, r14d                  ; 1 = udah di luar if
+.back:
+    dec dword [L(0)]
+    jz .no
+    add rbx, [ir]
+    mov ebx, [rbx + N_PREV]
+    cmp ebx, r12d
+    jne .b1
+    mov r14d, 1
+.b1:
+    add rbx, [ir]
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_LOAD
+    je .b_load
+    cmp eax, O_LOOP
+    je .no
+    cmp eax, O_FILL
+    je .no
+    cmp eax, O_END
+    je .no
+    cmp eax, O_STORE
+    jne .b_next
+    test r14d, r14d
+    jz .b_next
+    mov eax, [rbx + N_C]
+    cmp eax, [rsi + N_C]
+    je .no
+.b_next:
+    sub rbx, [ir]
+    cmp ebx, H_FIRST
+    je .no
+    jmp .back
+.b_load:
+    test r14d, r14d
+    jz .b_same
+    mov eax, [rbx + N_RG]
+    add rax, [ir]
+    cmp byte [rax + RG_OPEN], 0
+    je .b_next
+.b_same:
+    call .same_el
+    jne .b_next
+    mov rax, rbx
+    sub rax, [ir]
+    mov [rdi + 8], eax
+    mov ecx, [rsi + N_B]
+    call .union
+    add rdi, 24
+    dec r15d
+    jnz .one_arm
+.yes:
+    mov eax, 1
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+; rsi, rbx = dua akses array. z kalo elemennya sama persis
+.same_el:
+    mov eax, [rsi + N_C]
+    cmp eax, [rbx + N_C]
+    jne .se_r
+    mov eax, [rsi + N_D]
+    cmp eax, [rbx + N_D]
+    jne .se_r
+    mov eax, [rbx + N_A]
+    test eax, eax
+    jz .se_a
+    call strip
+.se_a:
+    mov edx, eax
+    mov eax, [rsi + N_A]
+    test eax, eax
+    jz .se_b
+    push rdx
+    call strip
+    pop rdx
+.se_b:
+    cmp eax, edx
+.se_r:
+    ret
+; jangkauan gabungan node eax sama ecx -> catatan rdi
+.union:
+    add rax, [ir]
+    add rcx, [ir]
+    mov edx, [rax + N_LO]
+    cmp edx, [rcx + N_LO]
+    jle .u1
+    mov edx, [rcx + N_LO]
+.u1:
+    mov [rdi + 12], edx
+    mov edx, [rax + N_HI]
+    cmp edx, [rcx + N_HI]
+    jge .u2
+    mov edx, [rcx + N_HI]
+.u2:
+    mov [rdi + 16], edx
+    ret
+
+; simpanan yang tadi dicatat dipasang lagi tanpa syarat. ecx = kondisi if-nya
+FUNC put_stores
+    mov r12d, ecx
+    lea rdi, [ifc_st]
+    mov r13d, [ifc_n]
+    cmp dword [ifc_both], 0
+    je .l
+    mov r13d, 1
+.l:
+    test r13d, r13d
+    jz .r
+    mov ebx, [rdi]
+    add rbx, [ir]
+    mov eax, [rdi + 12]
+    mov [mk_lo], eax
+    mov eax, [rdi + 16]
+    mov [mk_hi], eax
+    mov r8d, [rbx + N_B]
+    mov r9d, [rdi + 8]
+    cmp dword [rdi + 4], 0
+    je .sel
+    mov r8d, [rdi + 8]
+    mov r9d, [rbx + N_B]
+.sel:
+    mov ecx, O_SEL
+    mov edx, r12d
+    call mk_r
+    mov ecx, [rbx + N_A]
+    mov edx, eax
+    mov r8d, [rbx + N_C]
+    mov r9d, [rbx + N_D]
+    call store_new
+    add rdi, 24
+    dec r13d
+    jmp .l
+.r:
+    ENDF
+
 ; if yang baru ditutup (frame rbx, endif esi) dilebur kalo murah. balik eax = 1 kalo jadi,
 ; framenya sekalian dibuang
 FUNC if_flat, 16
@@ -122,6 +352,11 @@ FUNC if_flat, 16
     mov ebx, [rbx + N_NEXT]
     jmp .cost
 .cost_ok:
+    mov ecx, [L(8)]
+    mov edx, r14d
+    call if_stores
+    test eax, eax
+    jz .no_frame
     ; jangkauan hasil tiap variabel dicatat dulu, soalnya sebentar lagi fakta kondisinya ilang
     mov rbx, [L(0)]
     mov ecx, [rbx + CF_N]
@@ -166,6 +401,8 @@ FUNC if_flat, 16
     cmp eax, O_ARG
     je .drop
     cmp eax, O_ELSE
+    je .drop
+    cmp eax, O_STORE
     je .drop
     mov ecx, [rg_cur]
     mov [rbx + N_RG], ecx
@@ -215,6 +452,10 @@ FUNC if_flat, 16
     inc esi
     jmp .sel
 .done:
+    mov ecx, [L(8)]
+    add rcx, [ir]
+    mov ecx, [rcx + N_A]
+    call put_stores
     sub qword [cf_top], CF_SIZE
     mov eax, 1
     jmp .r

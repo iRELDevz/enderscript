@@ -138,6 +138,10 @@ FUNC codegen, 16
     VTAB v_touch
     VTAB av_ver
     VTAB av_rg
+    VTAB fw_ver
+    VTAB fw_idx
+    VTAB fw_d
+    VTAB fw_val
     lea ecx, [rbx * 4 + 16]
     call mem_alloc
     mov [av_sz], rax
@@ -376,6 +380,7 @@ FUNC do_unit
     call arr_note
     jmp .r
 .emit:
+    call share_div
     call ra_run
     cmp dword [ra_vspill], 0
     je .fits

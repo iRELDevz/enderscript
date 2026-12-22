@@ -181,6 +181,176 @@ use_tab:
     times 64 - ($ - use_tab) db 0
 CODE_AFTER_RODATA
 
+; x / k sama x % k dengan k yang sama: baginya sekali aja, sisanya x - hasil * k.
+; daftarnya dibaca urut, jadi yang ketemu duluan pasti udah kehitung kalo regionnya masih seinduk
+SD_MAX equ 64
+BSS
+sd_tab resd SD_MAX * 2          ; node bagi / sisa bagi, node hasil baginya (0 = belum ada)
+CODE
+FUNC share_div, 8
+    mov esi, H_FIRST
+    xor edi, edi                    ; banyaknya yang udah lewat
+.l:
+    add rsi, [ir]
+    mov esi, [rsi + N_NEXT]
+    cmp esi, H_LAST
+    je .r
+    mov ebx, esi
+    add rbx, [ir]
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_DIV
+    je .div
+    cmp eax, O_MOD
+    jne .l
+.div:
+    test byte [rbx + N_FL], FL_VEC
+    jnz .l
+    mov eax, [rbx + N_B]
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .l
+    mov r12d, [rax + N_LO]
+    mov eax, [rbx + N_A]
+    call strip
+    mov r13d, eax
+    lea r14, [sd_tab]
+    mov r15d, edi
+    cmp r15d, SD_MAX
+    jbe .find
+    mov r15d, SD_MAX
+.find:
+    test r15d, r15d
+    jz .add
+    mov eax, [r14]
+    ND rcx, eax
+    mov eax, [rcx + N_B]
+    add rax, [ir]
+    cmp [rax + N_LO], r12d
+    jne .next
+    mov [L(0)], rcx
+    mov eax, [rcx + N_A]
+    call strip
+    cmp eax, r13d
+    jne .next
+    mov rcx, [L(0)]
+    ; satu bagi, satu sisa
+    movzx eax, byte [rcx + N_OP]
+    cmp al, [rbx + N_OP]
+    je .next
+    ; region yang dulu harus induknya region sekarang
+    mov edx, [rcx + N_RG]
+    mov eax, [rbx + N_RG]
+.up:
+    cmp eax, edx
+    je .hit
+    add rax, [ir]
+    mov eax, [rax + RG_PAR]
+    test eax, eax
+    jnz .up
+.next:
+    add r14, 8
+    dec r15d
+    jmp .find
+.add:
+    mov eax, edi
+    and eax, SD_MAX - 1
+    lea rcx, [sd_tab]
+    mov [rcx + rax * 8], esi
+    mov dword [rcx + rax * 8 + 4], 0
+    inc edi
+    jmp .l
+.hit:
+    mov eax, [r14 + 4]
+    test eax, eax
+    jnz .have
+    mov eax, [r14]
+    cmp byte [rcx + N_OP], O_DIV
+    je .have
+    ; sisa baginya duluan: baginya dibikin tepat sebelum dia, jangkauannya nyontek
+    call .new_div
+    mov ecx, [r14]
+    mov [L(0)], eax
+    add rcx, [ir]
+    mov r8d, eax
+    mov r9d, [r14]
+    call .to_sub
+    mov eax, [L(0)]
+.have:
+    mov [r14 + 4], eax
+    cmp byte [rbx + N_OP], O_DIV
+    jne .rem
+    ; pake hasil yang udah ada
+    mov byte [rbx + N_OP], O_PI
+    mov [rbx + N_A], eax
+    mov dword [rbx + N_B], 0
+    mov word [rbx + N_AUX], 0
+    jmp .l
+.rem:
+    mov rcx, rbx
+    mov r8d, eax
+    mov r9d, esi
+    call .to_sub
+    jmp .l
+.r:
+    ENDF
+
+; bikin node bagi sebelum node sisa bagi rcx -> eax
+.new_div:
+    push rbx
+    push rsi
+    mov rbx, rcx
+    mov rax, rcx
+    sub rax, [ir]
+    mov [ins_at], eax
+    mov ecx, O_DIV
+    call nd_raw
+    mov ecx, [rbx + N_A]
+    mov [rax + N_A], ecx
+    mov ecx, [rbx + N_B]
+    mov [rax + N_B], ecx
+    mov ecx, [rbx + N_RG]
+    mov [rax + N_RG], ecx
+    mov dword [rax + N_LO], INT_MIN
+    mov dword [rax + N_HI], INT_MAX
+    mov esi, edx
+    call nd_link
+    mov eax, esi
+    pop rsi
+    pop rbx
+    ret
+
+; node sisa bagi rcx (nomor r9d) jadi x + hasil * -k. r8d = node hasil baginya
+.to_sub:
+    push rbx
+    push rsi
+    mov rbx, rcx
+    mov esi, r8d
+    mov [ins_at], r9d
+    mov eax, [rbx + N_B]
+    add rax, [ir]
+    mov ecx, [rax + N_LO]
+    neg ecx
+    call mk_const
+    push rax
+    push rax
+    mov ecx, O_MUL
+    call nd_raw
+    pop rcx
+    pop rcx
+    mov [rax + N_B], ecx
+    mov [rax + N_A], esi
+    mov ecx, [rbx + N_RG]
+    mov [rax + N_RG], ecx
+    mov dword [rax + N_LO], INT_MIN
+    mov dword [rax + N_HI], INT_MAX
+    mov esi, edx
+    call nd_link
+    mov byte [rbx + N_OP], O_ADD
+    mov [rbx + N_B], esi
+    pop rsi
+    pop rbx
+    ret
+
 ; buang yang ga kepake dari daftar, gabung perbandingan ke pemakainya, kasih nomor posisi
 FUNC ra_clean
     mov esi, H_FIRST

@@ -21,6 +21,10 @@ ver_no  resd 1
 dead    resd 1          ; 1 = kode sesudah break / continue
 av_ver  resq 1          ; per variabel: versi isi array
 av_rg   resq 1          ; region tempat versi itu mulai
+fw_ver  resq 1          ; simpanan terakhir ke array itu: versi sesudahnya, index, angka, nilai
+fw_idx  resq 1
+fw_d    resq 1
+fw_val  resq 1
 av_sz   resq 1          ; byte per elemen
 hash    resd HASH_SIZE
 CODE
@@ -69,6 +73,10 @@ ir_reset:
     shl rdx, 2
     call mem_zero
     mov rcx, [av_rg]
+    mov rdx, [g_nvars]
+    shl rdx, 2
+    call mem_zero
+    mov rcx, [fw_ver]
     mov rdx, [g_nvars]
     shl rdx, 2
     call mem_zero
@@ -1037,6 +1045,24 @@ FUNC mk_r, 32
     xor r14d, r14d
     jmp .again
 .div_2:
+    cmp ecx, INT_MIN
+    jne .div_2n
+    mov r12d, O_CMP
+    mov ebx, C_EQ
+    jmp .again
+.div_2n:
+    test ecx, ecx
+    jns .div_pos
+    ; x / -d = -(x / d)
+    neg ecx
+    call mk_const
+    mov r14d, eax
+    IMK O_DIV, r13d, r14d, 0
+    mov r13d, eax
+    xor r14d, r14d
+    mov r12d, O_NEG
+    jmp .again
+.div_pos:
     ; pasti kelipatan 2^k: geser doang
     cmp byte [rsi + N_OP], O_PI
     jne .div_2p
@@ -1133,10 +1159,21 @@ FUNC mk_r, 32
     jns .mod_p
     ; tanda pembagi ga ngaruh
     cmp ecx, INT_MIN
-    je .gvn
+    je .mod_min
     neg ecx
     call mk_const
     mov r14d, eax
+    jmp .again
+.mod_min:
+    ; cuma -2147483648 sendiri yang habis
+    IMK O_CMP, r13d, r14d, 0, C_EQ
+    mov r15d, r13d
+    mov r13d, eax
+    xor ecx, ecx
+    call mk_const
+    mov r14d, eax
+    mov r12d, O_SEL
+    xor ebx, ebx
     jmp .again
 .mod_p:
     cmp ecx, 1
@@ -1703,6 +1740,28 @@ FUNC mk_r, 32
     mov ecx, r15d
     mov rax, [av_ver]
     mov r14d, [rax + rcx * 4]
+    ; barusan diisi? ga usah baca memori lagi
+    mov rax, [fw_ver]
+    cmp [rax + rcx * 4], r14d
+    jne .gvn
+    test r14d, r14d
+    jz .gvn
+    mov rax, [fw_d]
+    mov edx, [rax + rcx * 4]
+    cmp edx, [L(0)]
+    jne .gvn
+    mov eax, r13d
+    test eax, eax
+    jz .fw_idx
+    call strip
+.fw_idx:
+    mov ecx, r15d
+    mov rdx, [fw_idx]
+    cmp [rdx + rcx * 4], eax
+    jne .gvn
+    mov rax, [fw_val]
+    mov eax, [rax + rcx * 4]
+    jmp .wrap
 
 ; ---- cari yang kembar, kalo ga ada baru dibikin
 .gvn:

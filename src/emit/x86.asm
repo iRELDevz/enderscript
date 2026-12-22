@@ -1022,6 +1022,31 @@ cpu_info:
     mov dword [ci_out], 0
     ret
 .div:
+%ifdef CPU_X64
+    call mul_div
+    jz .div_old
+    ; perkalian 64-bit: register bantunya cuma kepake di bentuk yang susah
+    test byte [rbx + N_FL], FL_UNS
+    jz .div_sign
+    bt rax, 31
+    jnc .div_early
+    mov dword [ci_flag], CI_EARLY
+.div_tmp:
+    mov dword [ci_late], R_A | R_D
+.div_early:
+    cmp byte [rbx + N_OP], O_MOD
+    jne .r
+    mov dword [ci_flag], CI_EARLY
+    ret
+.div_sign:
+    cmp byte [rbx + N_OP], O_MOD
+    jne .div_tmp
+    ; x-nya masih dibaca lagi di ujung
+    mov dword [ci_first], R_A | R_D
+    mov dword [ci_flag], CI_EARLY
+    ret
+.div_old:
+%endif
     mov dword [ci_first], R_A | R_D
     call div_out
     mov [ci_out], eax
@@ -1099,6 +1124,211 @@ reg_ok:
 %endif
     mov eax, 1
     ret
+
+%ifdef CPU_X64
+; bagi node rbx (pembagi konstan) bisa jadi perkalian? z kalo ga. rax = pengali (di bawah 2^32),
+; edx = geseran total: x / d = x * rax >> edx buat semua x yang mungkin. dicari yang paling
+; kecil biar muat jadi angka langsung
+mul_div:
+    push rdi
+    push rsi
+    mov eax, [rbx + N_B]
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .no
+    mov edi, [rax + N_LO]
+    test edi, edi
+    jle .no
+    lea eax, [rdi - 1]
+    test edi, eax
+    jz .no
+    mov eax, [rbx + N_A]
+    add rax, [ir]
+    mov esi, [rax + N_HI]
+    mov eax, [rax + N_LO]
+    test eax, eax
+    jns .max
+    neg eax
+    test esi, esi
+    js .lo                          ; minus semua
+    cmp eax, esi
+    jbe .max
+.lo:
+    mov esi, eax
+.max:
+    mov ecx, 31
+.l:
+    inc ecx
+    mov r8d, 1
+    shl r8, cl
+    mov rax, r8
+    xor edx, edx
+    div rdi
+    inc rax
+    mov rdx, rax
+    imul rdx, rdi
+    sub rdx, r8
+    imul rdx, rsi
+    cmp rdx, r8
+    jae .l
+    mov edx, ecx
+    or ecx, 1
+.r:
+    pop rsi
+    pop rdi
+    ret
+.no:
+    xor eax, eax
+    jmp .r
+
+; bagi / sisa bagi lewat perkalian 64-bit, node rbx ke register r12d. rax, edx dari mul_div
+FUNC c_muldiv
+    mov r13d, eax
+    mov r15d, edx
+    mov esi, [rbx + N_A]
+    xor r14d, r14d                  ; register bantu: eax, atau edx kalo hasilnya di eax
+    test r12d, r12d
+    jnz .tmp
+    mov r14d, 2
+.tmp:
+    mov eax, esi
+    add rax, [ir]
+    mov edi, [rax + N_LOC]
+    test byte [rbx + N_FL], FL_UNS
+    jz .signed
+    test r13d, r13d
+    js .big
+    cmp edi, LOC_STACK
+    jb .u_reg
+    mov ecx, r12d
+    mov edx, esi
+    call mov_rn
+    mov edi, r12d
+.u_reg:
+    call .imul
+    jmp .u_shift
+.big:
+    ; pengalinya ga muat jadi angka langsung
+    cmp edi, LOC_STACK
+    jb .b_reg
+    mov ecx, r14d
+    mov edx, esi
+    call mov_rn
+    mov edi, r14d
+.b_reg:
+    mov ecx, r12d
+    mov edx, r13d
+    call mov_ri
+    mov ecx, edi
+    call rm_reg
+    mov edx, r12d
+    mov ecx, 0xAF | X0F | XW
+    call ins
+.u_shift:
+    mov ecx, r12d
+    mov edx, 5
+    call .shift
+    jmp .quot
+.signed:
+    mov edi, r12d
+    test r13d, r13d
+    jns .s_reg
+    mov edi, r14d
+.s_reg:
+    mov ecx, esi
+    call rm_node
+    mov edx, edi
+    mov ecx, 0x63 | XW
+    call ins
+    call .imul
+    test r13d, r13d
+    jns .s_sign
+    ; angka langsungnya kebaca minus: tambahin x * 2^32
+    mov ecx, r14d
+    call rm_reg
+    mov edx, 4
+    mov ecx, 0xC1 | XW
+    call ins
+    mov eax, 32
+    call o1
+    mov ecx, r12d
+    call rm_reg
+    mov edx, r14d
+    mov ecx, 0x01 | XW
+    call ins
+.s_sign:
+    ; + 1 kalo minus
+    mov ecx, r14d
+    call rm_reg
+    mov edx, r12d
+    mov ecx, 0x89 | XW
+    call ins
+    mov ecx, r14d
+    call rm_reg
+    mov edx, 5
+    mov ecx, 0xC1 | XW
+    call ins
+    mov eax, 63
+    call o1
+    mov ecx, r12d
+    mov edx, 7
+    call .shift
+    mov ecx, r12d
+    call rm_reg
+    mov edx, r14d
+    mov ecx, 0x01
+    call ins
+.quot:
+    mov eax, [rbx + N_B]
+    add rax, [ir]
+    mov edi, [rax + N_LO]
+    cmp byte [rbx + N_OP], O_DIV
+    je .r
+    ; x - q * d = q * -d + x
+    neg edi
+    mov ecx, r12d
+    call rm_reg
+    movsx_b eax, edi
+    cmp eax, edi
+    jne .rem_long
+    mov edx, r12d
+    mov ecx, 0x6B
+    call ins
+    mov eax, edi
+    call o1
+    jmp .rem_add
+.rem_long:
+    mov edx, r12d
+    mov ecx, 0x69
+    call ins
+    mov eax, edi
+    call o4
+.rem_add:
+    xor ecx, ecx
+    mov edx, r12d
+    mov r8d, esi
+    call alu_rn
+.r:
+    ENDF
+; r12 = register edi * r13d (bertanda, 64-bit)
+.imul:
+    mov ecx, edi
+    call rm_reg
+    mov edx, r12d
+    mov ecx, 0x69 | XW
+    call ins
+    mov eax, r13d
+    jmp o4
+; geser register ecx (64-bit) sebanyak r15d, edx = jenis
+.shift:
+    push rdx
+    call rm_reg
+    pop rdx
+    mov ecx, 0xC1 | XW
+    call ins
+    mov eax, r15d
+    jmp o1
+%endif
 
 ; hasil bagi node rbx keluar di mana -> eax
 div_out:
@@ -1778,6 +2008,13 @@ FUNC c_value, 16
     jmp .from_eax
 
 .div:
+%ifdef CPU_X64
+    call mul_div
+    jz .div_old
+    call c_muldiv
+    jmp .store
+.div_old:
+%endif
     call c_div
     jmp .store
 
