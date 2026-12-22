@@ -885,7 +885,30 @@ FUNC mk_r, 32
     mov r14d, [L(4)]
     jmp .again
 .add_v4:
-    jmp .gvn
+    ; (y - x) + x, x + (y - x)
+    cmp byte [rsi + N_OP], O_SUB
+    jne .add_v5
+    mov eax, r14d
+    call strip
+    mov edx, eax
+    mov eax, [rsi + N_B]
+    call strip
+    cmp eax, edx
+    jne .add_v5
+    mov r13d, [rsi + N_A]
+    TO_A
+.add_v5:
+    cmp byte [rdi + N_OP], O_SUB
+    jne .gvn
+    mov eax, r13d
+    call strip
+    mov edx, eax
+    mov eax, [rdi + N_B]
+    call strip
+    cmp eax, edx
+    jne .gvn
+    mov r13d, [rdi + N_A]
+    TO_A
 
 ; ---- kurang
 .sub:
@@ -958,6 +981,19 @@ FUNC mk_r, 32
     mov r12d, O_ADD
     jmp .add_pull
 .sub_v5:
+    ; x - (x - y)
+    cmp byte [rdi + N_OP], O_SUB
+    jne .sub_v6
+    mov eax, r13d
+    call strip
+    mov edx, eax
+    mov eax, [rdi + N_A]
+    call strip
+    cmp eax, edx
+    jne .sub_v6
+    mov r13d, [rdi + N_B]
+    TO_A
+.sub_v6:
     ; x - (y + k) = (x - y) - k
     cmp byte [rdi + N_OP], O_ADD
     jne .gvn
