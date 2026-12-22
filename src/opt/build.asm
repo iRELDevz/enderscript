@@ -1556,6 +1556,11 @@ FUNC store_new
     mov esi, edx
     mov edi, r8d
     mov r12d, r9d
+    ; pas ngitung jangkauan isi array semua simpanan harus kecatat
+    cmp dword [sweep], 0
+    jne .new
+    call .shadow
+.new:
     mov ecx, O_STORE
     call nd_new
     mov [rax + N_A], ebx
@@ -1565,6 +1570,7 @@ FUNC store_new
     mov ecx, edi
     call mem_bump
     ; yang baca elemen ini sesudahnya langsung dapet nilainya
+    mov eax, [ver_no]
     mov rdx, [fw_ver]
     mov [rdx + rdi * 4], eax
     mov rdx, [fw_val]
@@ -1579,6 +1585,53 @@ FUNC store_new
     mov rdx, [fw_idx]
     mov [rdx + rdi * 4], eax
     ENDF
+; simpanan sebelumnya ke elemen yang sama dibuang kalo di antaranya ga ada yang baca atau lompat
+.shadow:
+    xor eax, eax
+    test ebx, ebx
+    jz .sh_go
+    mov eax, ebx
+    call strip
+.sh_go:
+    mov r13d, eax
+    mov r14d, 32
+    ND rdx, [ins_at]
+.sh:
+    dec r14d
+    jz .sh_r
+    mov r8d, [rdx + N_PREV]
+    ND rdx, r8d
+    movzx eax, byte [rdx + N_OP]
+    cmp eax, O_CHECK
+    je .sh
+    cmp eax, O_DIVCHK
+    je .sh
+    cmp eax, O_LOAD
+    je .sh_mem
+    cmp eax, O_STORE
+    je .sh_mem
+    cmp eax, O_INPUT
+    jae .sh_r
+    test eax, eax
+    jnz .sh
+.sh_r:
+    ret
+.sh_mem:
+    cmp [rdx + N_C], edi
+    jne .sh
+    mov eax, [rdx + N_A]
+    test eax, eax
+    jz .sh_idx
+    call strip
+.sh_idx:
+    cmp eax, r13d
+    jne .sh_r
+    cmp [rdx + N_D], r12d
+    jne .sh
+    cmp byte [rdx + N_OP], O_STORE
+    jne .sh_r
+    mov rcx, rdx
+    jmp nd_unlink
 
 ; print / show / teks sebelum input: potongan statement r12
 FUNC b_out, 16

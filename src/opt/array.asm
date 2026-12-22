@@ -7,6 +7,7 @@
 BSS
 sweep    resd 1         ; 1 = lagi ngitung doang, ga ada kode yang ditulis
 av_chg   resd 1
+av_pass  resd 1
 CODE
 
 FUNC arr_scan
@@ -33,6 +34,7 @@ FUNC arr_scan
     xor ebx, ebx
 .pass:
     mov dword [av_chg], 0
+    mov [av_pass], ebx
     call run_units
     call .zero
     cmp dword [av_chg], 0
@@ -169,6 +171,16 @@ FUNC arr_note
     cmp dword [rdx + 4], 0
     je .hi_set
     mov dword [av_chg], 1
+    ; terus ke 2^k - 1 terdekat. kalo masih naik juga, langsung ke batas ukuran berikutnya
+    cmp dword [av_pass], 4
+    jae .hi_size
+    mov ecx, 1
+.hi_l:
+    lea ecx, [ecx + ecx + 1]
+    cmp ecx, eax
+    jb .hi_l
+    jmp .hi_up
+.hi_size:
     mov ecx, 127
     cmp eax, ecx
     jle .hi_up

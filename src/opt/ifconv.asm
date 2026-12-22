@@ -209,7 +209,19 @@ FUNC if_stores, 8
     jz .b_next
     mov eax, [rbx + N_C]
     cmp eax, [rsi + N_C]
+    jne .b_next
+    ; elemen yang sama persis: isinya ya yang disimpan itu. index sama beda angka: ga ngaruh
+    call .same_idx
+    jne .no
+    mov eax, [rsi + N_D]
+    cmp eax, [rbx + N_D]
+    jne .b_next
+    mov eax, [rbx + N_RG]
+    add rax, [ir]
+    cmp byte [rax + RG_OPEN], 0
     je .no
+    mov eax, [rbx + N_B]
+    jmp .b_found
 .b_next:
     sub rbx, [ir]
     cmp ebx, H_FIRST
@@ -227,6 +239,7 @@ FUNC if_stores, 8
     jne .b_next
     mov rax, rbx
     sub rax, [ir]
+.b_found:
     mov [rdi + 8], eax
     mov ecx, [rsi + N_B]
     call .union
@@ -248,6 +261,7 @@ FUNC if_stores, 8
     mov eax, [rsi + N_D]
     cmp eax, [rbx + N_D]
     jne .se_r
+.same_idx:
     mov eax, [rbx + N_A]
     test eax, eax
     jz .se_a
