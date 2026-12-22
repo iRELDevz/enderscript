@@ -1072,8 +1072,10 @@ FUNC loop_core, 144
     jne .exit
     cmp dword [rax + PT_SAFE], 2
     je .exit
-    cmp dword [pl_again], 0
-    jne .exit
+    mov ecx, [pl_again]
+    or ecx, [pl_hold]
+    test ecx, ecx
+    jnz .exit
     mov eax, [rbx + CF_MARK]
     mov [vx_mark], eax
     mov [vx_end], edi
@@ -1425,6 +1427,17 @@ FUNC loop_core, 144
     xor r9d, r9d
     call phi_check
 .ie_out:
+    mov eax, [rbx + CF_PHI]
+    add rax, [ir]
+    mov edx, [rbx + CF_N]
+    lea edx, [edx + edx * 2]
+    add edx, esi
+    mov edx, [rax + rdx * 4]
+    mov ecx, [L(24) + 8]
+    mov rax, [cur]
+    mov r8d, [rax + rcx * 4]
+    mov rcx, [L(52) + 8]
+    call nar_note
     mov edx, [L(20) + 8]
     call .iv_at
     mov ecx, [L(24) + 8]
