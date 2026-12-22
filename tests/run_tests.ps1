@@ -49,6 +49,8 @@ function Invoke-Native([string]$Exe, [string[]]$Arguments, [string]$WorkingDirec
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding $false
+    $psi.StandardErrorEncoding = $psi.StandardOutputEncoding
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardInput = $true
     $proc = [System.Diagnostics.Process]::Start($psi)
@@ -274,6 +276,36 @@ if (Test-Selected 'nodes_many') {
         ('expected: exit 0, stdout: 400'),
         ('actual: exit ' + $r.ExitCode + ', stdout: ' + (Show-Text $actual) + ', stderr: ' + (Normalize-Text $r.Stderr).Trim())
     )
+}
+
+# nama file di luar codepage windows. ditulis pake kode huruf soalnya powershell 5.1 salah baca kalo langsung
+if (Test-Selected 'file_name') {
+    $dir = Join-Path $PSScriptRoot 'out'
+    $names = [ordered]@{
+        japanese = -join [char[]](0x30C6, 0x30B9, 0x30C8)
+        kanji    = -join [char[]](0x8868, 0x8A08, 0x7B97, 0x30BD)
+        chinese  = -join [char[]](0x6D4B, 0x8BD5)
+        cyrillic = -join [char[]](0x43F, 0x440, 0x438, 0x432, 0x435, 0x442)
+        latin    = 'caf' + [char]0xE9
+        emoji    = [char]::ConvertFromUtf32(0x1F680) + ' roket'
+    }
+    foreach ($k in $names.Keys) {
+        $sub = Join-Path $dir $names[$k]
+        if (-not (Test-Path -LiteralPath $sub)) { New-Item -ItemType Directory -Path $sub | Out-Null }
+        $path = Join-Path $sub ($names[$k] + '.es')
+        [IO.File]::WriteAllText($path, "print>>""ok""`n")
+        $gone = 'x' + $names[$k] + '.es'
+        $got = @()
+        foreach ($cmd in @(@($path), @('run', $path), @('examine', $path), @($gone))) {
+            $r = Invoke-Native $compiler $cmd $dir
+            $got += ($r.ExitCode.ToString() + ' ' + ($r.Stdout + $r.Stderr).Trim())
+        }
+        $expected = @('0 ok', '0 ok', ('0 ok ' + $path), ("1 error: cannot read '" + $gone + "'")) -join "`n"
+        Write-Result ('run\file_name_' + $k) (($got -join "`n") -ceq $expected) @(
+            ('expected:' + "`n" + $expected),
+            ('actual:' + "`n" + ($got -join "`n"))
+        )
+    }
 }
 
 Write-Output ($script:passed.ToString() + ' passed, ' + $script:failed.ToString() + ' failed')
