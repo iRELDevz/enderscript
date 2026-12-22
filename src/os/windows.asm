@@ -3,6 +3,8 @@
 BSS
 g_hout resq 1
 g_herr resq 1
+CON_CAP equ 4096
+con_buf resw CON_CAP
 CODE
 
 FUNC sys_init
@@ -24,6 +26,159 @@ FUNC mem_alloc
     lea rcx, [s_oom]
     call fatal
 
+; ---- nama file: di dalem compiler semuanya utf-8, windows maunya utf-16. dituker pas mau manggil windows aja
+
+; rcx = teks utf-8, rdx = panjang, r8 = tujuan. balik rax = ujung tujuan. byte yang ngaco jadi U+FFFD
+FUNC utf8_16
+    mov rsi, rcx
+    mov rdi, rcx
+    add rdi, rdx
+    mov r12, r8
+.l:
+    cmp rsi, rdi
+    jae .done
+    movzx eax, byte [rsi]
+    inc rsi
+    cmp eax, 0x80
+    jb .put
+    ; ecx = byte lanjutannya ada berapa
+    mov ecx, 1
+    cmp eax, 0xC0
+    jb .bad
+    mov edx, 0x1F
+    cmp eax, 0xE0
+    jb .lead
+    inc ecx
+    mov edx, 0x0F
+    cmp eax, 0xF0
+    jb .lead
+    inc ecx
+    mov edx, 7
+    cmp eax, 0xF8
+    jae .bad
+.lead:
+    and eax, edx
+.more:
+    cmp rsi, rdi
+    jae .bad
+    movzx edx, byte [rsi]
+    mov ebx, edx
+    and ebx, 0xC0
+    cmp ebx, 0x80
+    jne .bad
+    inc rsi
+    and edx, 0x3F
+    shl eax, 6
+    or eax, edx
+    dec ecx
+    jnz .more
+    cmp eax, 0x10000
+    jb .put
+    cmp eax, 0x10FFFF
+    ja .bad
+    ; kegedean buat 16 bit: jadi dua
+    sub eax, 0x10000
+    mov edx, eax
+    shr edx, 10
+    add edx, 0xD800
+    mov [r12], dx
+    add r12, 2
+    and eax, 0x3FF
+    add eax, 0xDC00
+    jmp .put
+.bad:
+    mov eax, 0xFFFD
+.put:
+    mov [r12], ax
+    add r12, 2
+    jmp .l
+.done:
+    mov rax, r12
+    ENDF
+
+; rcx = teks utf-16 berakhiran nol, rdx = tujuan (3 byte per huruf cukup). pasangan yang kepisah
+; ditulis apa adanya biar pas dibalikin namanya tetep sama
+FUNC utf16_8
+    mov rsi, rcx
+    mov rdi, rdx
+.l:
+    movzx eax, word [rsi]
+    add rsi, 2
+    test eax, eax
+    jz .done
+    cmp eax, 0x80
+    jb .one
+    cmp eax, 0x800
+    jb .two
+    mov ecx, eax
+    and ecx, 0xFC00
+    cmp ecx, 0xD800
+    jne .three
+    movzx edx, word [rsi]
+    mov ecx, edx
+    and ecx, 0xFC00
+    cmp ecx, 0xDC00
+    jne .three
+    add rsi, 2
+    sub eax, 0xD800
+    shl eax, 10
+    add eax, edx
+    add eax, 0x10000 - 0xDC00
+    mov ecx, eax
+    shr ecx, 18
+    or ecx, 0xF0
+    mov [rdi], cl
+    inc rdi
+    mov ecx, eax
+    shr ecx, 12
+    and ecx, 0x3F
+    or ecx, 0x80
+    jmp .mid
+.three:
+    mov ecx, eax
+    shr ecx, 12
+    or ecx, 0xE0
+.mid:
+    mov [rdi], cl
+    inc rdi
+    mov ecx, eax
+    shr ecx, 6
+    and ecx, 0x3F
+    or ecx, 0x80
+    jmp .last
+.two:
+    mov ecx, eax
+    shr ecx, 6
+    or ecx, 0xC0
+.last:
+    mov [rdi], cl
+    inc rdi
+    and eax, 0x3F
+    or eax, 0x80
+.one:
+    mov [rdi], al
+    inc rdi
+    jmp .l
+.done:
+    mov byte [rdi], 0
+    ENDF
+
+; rcx = nama utf-8 berakhiran nol -> rax = salinannya di utf-16
+FUNC wide
+    mov rsi, rcx
+    call zlen
+    mov rdi, rax
+    lea rcx, [rax + 8]
+    add rcx, rcx
+    call mem_alloc
+    mov rbx, rax
+    mov rcx, rsi
+    mov rdx, rdi
+    mov r8, rbx
+    call utf8_16
+    mov rax, rbx
+    ENDF
+
 ; rax = handle, rcx = buf, rdx = len
 FUNC write_handle, 16
     mov r12, rax
@@ -31,6 +186,24 @@ FUNC write_handle, 16
     mov r14, rdx
     test r14, r14
     jz .done
+    ; langsung ke layar: dikirim sebagai utf-16 biar kebaca di codepage apapun
+    cmp r14, CON_CAP
+    ja .file
+    WIN GetConsoleMode, r12, &[L(8)]
+    test eax, eax
+    jz .file
+    mov rcx, r13
+    mov rdx, r14
+    lea r8, [con_buf]
+    call utf8_16
+    lea rcx, [con_buf]
+    sub rax, rcx
+    shr rax, 1
+    mov r14, rax
+    lea r13, [con_buf]
+    WIN WriteConsoleW, r12, r13, r14, &[L(0)], 0
+    jmp .done
+.file:
     WIN WriteFile, r12, r13, r14, &[L(0)], 0
 .done:
     ENDF
@@ -44,8 +217,9 @@ sys_exit:
 
 ; rcx = path. balik: rax = isi, rdx = panjang. gagal: rax = 0, rdx = 0. kegedean: rax = 0, rdx = 1
 FUNC read_file, 16
-    mov r12, rcx
-    WIN CreateFileA, r12, 0x80000000, 1, 0, 3, 0x80, 0
+    call wide
+    mov r12, rax
+    WIN CreateFileW, r12, 0x80000000, 1, 0, 3, 0x80, 0
     cmp rax, -1
     je .fail
     mov r13, rax
@@ -91,9 +265,10 @@ FUNC read_file, 16
 FUNC write_file, 16
     mov r12, rdx
     mov r13, r8
-    mov r14, rcx
-    WIN DeleteFileA, r14
-    WIN CreateFileA, r14, 0x40000000, 0, 0, 2, 0x80, 0
+    call wide
+    mov r14, rax
+    WIN DeleteFileW, r14
+    WIN CreateFileW, r14, 0x40000000, 0, 0, 2, 0x80, 0
     cmp rax, -1
     je .fail
     mov r14, rax
@@ -112,8 +287,9 @@ FUNC write_file, 16
     ENDF
 
 FUNC make_dir
-    mov r12, rcx
-    WIN CreateDirectoryA, r12, 0
+    call wide
+    mov r12, rax
+    WIN CreateDirectoryW, r12, 0
     ENDF
 
 ; rcx = path program. balik eax = exit code, atau -1 kalo ga bisa dijalanin
@@ -138,11 +314,14 @@ FUNC run_process, 176
     call mem_copy
     mov byte [rax], '"'
     mov byte [rax + 1], 0
+    mov rcx, r14
+    call wide
+    mov r14, rax
     lea rcx, [L(16)]
     mov edx, 144
     call mem_zero
     mov dword [L(16)], SI_SIZE
-    WIN CreateProcessA, 0, r14, 0, 0, 1, 0, 0, 0, &[L(16)], &[L(128)]
+    WIN CreateProcessW, 0, r14, 0, 0, 1, 0, 0, 0, &[L(16)], &[L(128)]
     test eax, eax
     jz .fail
     mov r12, [L(128)]
@@ -160,9 +339,15 @@ FUNC run_process, 176
 
 ; pecah command line jadi argv
 FUNC parse_args
-    WIN GetCommandLineA
+    WIN GetCommandLineW
+    mov rbx, rax
+    mov ecx, 32768 * 3              ; windows ga ngasih lebih dari 32767 huruf
+    call mem_alloc
     mov rsi, rax
-    mov rcx, rax
+    mov rcx, rbx
+    mov rdx, rsi
+    call utf16_8
+    mov rcx, rsi
     call zlen
     lea rcx, [rax + 64]
     call mem_alloc
@@ -270,5 +455,5 @@ imp_%1: dw 0
 %rotate 1
 %endrep
 %endmacro
-    IMPORTS GetCommandLineA, GetStdHandle, WriteFile, ReadFile, CreateFileA, GetFileSizeEx, CloseHandle, ExitProcess, CreateProcessA, WaitForSingleObject, GetExitCodeProcess, CreateDirectoryA, VirtualAlloc, DeleteFileA
+    IMPORTS GetCommandLineW, GetStdHandle, WriteFile, ReadFile, CreateFileW, GetFileSizeEx, CloseHandle, ExitProcess, CreateProcessW, WaitForSingleObject, GetExitCodeProcess, CreateDirectoryW, VirtualAlloc, DeleteFileW, GetConsoleMode, WriteConsoleW
 CODE_AFTER_RODATA
