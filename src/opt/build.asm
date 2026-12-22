@@ -1,25 +1,5 @@
 ; dari statement ke IR. variabel int/bool jadi nilai ssa, teks sama array tetep di memori
 
-%define CF_KIND  0      ; 1 = if, 2 = loop, 3 = block
-%define CF_RG    4
-%define CF_MARK  8      ; marker pembuka
-%define CF_N     12     ; banyak slot (nilai yang digabung di ujungnya)
-%define CF_SLOT  16     ; daftar slot: nomor variabel (build) atau phi lama (salin)
-%define CF_EDGE  20     ; lompatan yang masuk ke ujungnya
-%define CF_ETAIL 24
-%define CF_STMT  28
-%define CF_PHI   32     ; loop: phi tiap slot
-%define CF_SAVE  36     ; if: nilai sebelum cabang
-%define CF_MID   40     ; if: marker else
-%define CF_X     44
-%define CF_MEM   48     ; array yang diisi di dalamnya
-%define CF_SIZE  64
-%define MAX_CF   20000
-
-%define EG_NEXT  0
-%define EG_JUMP  4
-%define EG_VALS  8
-
 BSS
 cf_stack resq 1
 cf_top   resq 1         ; frame paling atas
@@ -31,6 +11,7 @@ v_touch  resq 1         ; daftar variabel yang dibaca / diisi unit ini
 n_touch  resd 1
 stamp    resd 1
 bl_line  resd 1
+bl_stmt  resd 1         ; nomor statement loop yang lagi dibangun
 av_range resq 1
 tmp_str  resd 1         ; tempat teks sementara yang lagi kepake
 tmp_max  resd 1
@@ -248,6 +229,8 @@ cf_push:
     mov [rax + CF_KIND], ecx
     mov [rax + CF_N], edx
     mov [rax + CF_SLOT], r8d
+    mov ecx, [rf_top]
+    mov [rax + CF_RF], ecx
     ret
 
 ; ---- isi variabel
@@ -405,7 +388,12 @@ b_edge:
     mov ecx, [rbx + CF_N]
     mov esi, [rbx + CF_SLOT]
     add rsi, [ir]
+    push rax
+    push rax
     call b_snap
+    pop rax
+    pop rax
+    call edge_keep
     pop rsi
     pop rbx
     ret
@@ -491,6 +479,9 @@ FUNC b_if
     xor ecx, ecx
     xor edx, edx
     call rg_open
+    mov ecx, esi
+    mov edx, 1
+    call refine
     mov rax, rbx
     ENDF
 
@@ -511,6 +502,8 @@ FUNC b_else
     call b_edge
 .dead:
     mov dword [dead], 0
+    mov rcx, rbx
+    call rf_restore
     call rg_close
     mov ecx, [rbx + CF_MARK]
     mov edx, esi
@@ -519,6 +512,11 @@ FUNC b_else
     add rdx, [ir]
     mov rcx, rbx
     call b_apply
+    mov ecx, [rbx + CF_MARK]
+    add rcx, [ir]
+    mov ecx, [rcx + N_A]
+    xor edx, edx
+    call refine
     ENDF
 
 ; tutup if, nilai kedua cabang digabung
@@ -536,8 +534,31 @@ FUNC b_endif
     mov edx, esi
     call b_edge
 .dead:
+    mov rcx, rbx
+    call rf_restore
     call rg_close
+    call if_flat
+    test eax, eax
+    jnz .r
     call b_pop
+    ; kalo cuma satu cabang yang nyampe sini, kondisinya tetep ketauan
+    mov eax, [rbx + CF_EDGE]
+    test eax, eax
+    jz .r
+    ND rcx, eax
+    cmp dword [rcx + EG_NEXT], 0
+    jne .r
+    xor edx, edx
+    mov eax, [rcx + EG_JUMP]
+    cmp eax, [rbx + CF_MID]
+    jne .known
+    inc edx
+.known:
+    mov ecx, [rbx + CF_MARK]
+    add rcx, [ir]
+    mov ecx, [rcx + N_A]
+    call refine
+.r:
     ENDF
 
 ; gabungin lompatan frame teratas (marker penutup esi), terus buang framenya
@@ -583,6 +604,8 @@ FUNC b_endblock
     mov edx, esi
     call b_edge
 .dead:
+    mov rcx, rbx
+    call rf_restore
     call rg_close
     call b_pop
     ENDF
@@ -629,7 +652,7 @@ b_br_if:
     ret
 
 ; loop dari statement r12 (for / loops). badan = ecx..edx, r8d = jumlah putaran (node)
-FUNC b_loop, 64
+FUNC b_loop, 72
     mov [L(0)], ecx
     mov [L(4)], edx
     mov r15d, r8d
@@ -698,9 +721,9 @@ FUNC b_loop, 64
     mov ecx, edx
     xor edx, edx
     call rg_open
-    ; phi buat tiap variabel yang berubah di dalam
+    ; phi buat tiap variabel yang berubah di dalam, sesudahnya nomor tebakan jangkauannya
     mov ecx, [rbx + CF_N]
-    lea ecx, [ecx * 4 + 4]
+    lea ecx, [ecx * 8 + 8]
     call ir_bytes
     mov rdi, rax
     sub rax, [ir]
@@ -729,7 +752,46 @@ FUNC b_loop, 64
     jne .phi_int
     mov dword [rdx + N_LO], 0
     mov dword [rdx + N_HI], 1
+    jmp .phi_set
 .phi_int:
+    mov ecx, [L(24)]
+    cmp ecx, r14d
+    je .phi_set
+    mov [L(52)], rdx
+    mov edx, ecx
+    mov ecx, [bl_stmt]
+    call pt_get
+    test rax, rax
+    jz .phi_none
+    mov ecx, [rbx + CF_N]
+    add ecx, esi
+    mov rdx, rax
+    sub rdx, [pt_tab]
+    mov [rdi + rcx * 4], edx
+    push rax
+    mov rcx, rax
+    mov rax, [cur]
+    mov edx, [L(24) + 8]
+    mov eax, [rax + rdx * 4]
+    add rax, [ir]
+    mov edx, [rax + N_LO]
+    mov r8d, [rax + N_HI]
+    call pt_union
+    pop rcx
+    mov rdx, [L(52)]
+    mov eax, [rcx + PT_LO]
+    mov [rdx + N_LO], eax
+    mov r8d, [rcx + PT_HI]
+    mov [rdx + N_HI], r8d
+    cmp eax, r8d
+    jne .phi_none
+    ; ditebak konstan
+    mov ecx, eax
+    call mk_const
+    jmp .phi_set
+.phi_none:
+    mov eax, [rdi + rsi * 4]
+.phi_set:
     mov ecx, [L(24)]
     mov rdx, [cur]
     mov [rdx + rcx * 4], eax
@@ -852,12 +914,29 @@ FUNC b_loop, 64
     mov ecx, [rax + rsi * 4]
     mov rax, [cur]
     mov ecx, [rax + rcx * 4]
+    mov [L(24)], ecx
     mov r8d, edi
     call arg_new
+    mov eax, [rbx + CF_PHI]
+    add rax, [ir]
+    mov edx, [rax + rsi * 4]
+    mov ecx, [rbx + CF_N]
+    add ecx, esi
+    mov r8d, [rax + rcx * 4]
+    test r8d, r8d
+    jz .latch_n
+    add r8, [pt_tab]
+    mov eax, r15d
+    add rax, [ir]
+    mov r9d, [rax + N_HI]
+    mov ecx, [L(24)]
+    call phi_check
 .latch_n:
     inc esi
     jmp .latch_l
 .exit:
+    mov rcx, rbx
+    call rf_restore
     call rg_close
     mov ecx, O_EXIT
     call nd_new
@@ -1608,6 +1687,7 @@ FUNC b_range, 32
     mov ecx, eax
     call b_expr
     mov r8d, eax
+    mov [bl_stmt], ebx
     lea ecx, [ebx + 1]
     mov ebx, [r12 + S_PIECES]
     mov edx, ebx

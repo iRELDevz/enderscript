@@ -1032,6 +1032,30 @@ FUNC mk_r, 32
     xor r14d, r14d
     jmp .again
 .div_2:
+    ; pasti kelipatan 2^k: geser doang
+    cmp byte [rsi + N_OP], O_PI
+    jne .div_2p
+    movzx edx, word [rsi + N_AUX]
+    test edx, edx
+    jz .div_2p
+    cmp ecx, 0
+    jle .div_2p
+    lea eax, [ecx - 1]
+    test eax, ecx
+    jnz .div_2p
+    push rdx
+    push rdx
+    call bit_no
+    pop rdx
+    pop rdx
+    cmp eax, edx
+    ja .div_2p
+    mov r15d, eax
+    xor r14d, r14d
+    mov r12d, O_SAR
+    jmp .again
+.div_2p:
+    mov ecx, [rdi + N_LO]
     ; positif dibagi 2^k = geser
     cmp dword [rsi + N_LO], 0
     jl .div_3
@@ -1769,6 +1793,13 @@ mk_narrow:
     mov ecx, [mk_hi]
     mov [rax + N_HI], ecx
     mov [rax + N_D], ecx
+    mov ecx, ebx
+    add rcx, [ir]
+    cmp byte [rcx + N_OP], O_PI
+    jne .no_tz
+    mov cx, [rcx + N_AUX]
+    mov [rax + N_AUX], cx
+.no_tz:
     push rax
     mov eax, ebx
     call strip

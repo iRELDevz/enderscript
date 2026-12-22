@@ -14,7 +14,7 @@
 %define N_NEXT  32
 %define N_PREV  36
 %define N_MAP   40
-%define N_USE   44
+%define N_USE   44      ; jumlah pemakai, habis itu dipake ra buat induk grupnya
 %define N_POS   48
 %define N_SEG   52
 %define N_LOC   56
@@ -161,6 +161,8 @@
 %define FL_UNS  4       ; bagi: dua-duanya pasti >= 0
 %define FL_M1   8       ; bagi: bisa ketemu -2147483648 / -1
 %define FL_VEC  16      ; 4 x 32 bit di register simd
+%define FL_BYTE 64      ; grup ini harus dapet register yang punya bentuk byte (x86)
+%define FL_GROUP 128    ; beberapa nilai berbagi satu tempat
 %define FL_NEAR 32      ; loadv: ga boleh dibaca langsung dari rumahnya
 
 ; lompat kalo register %1 nol / bukan nol
@@ -194,3 +196,24 @@
 %define LOC_NONE  0xFF
 %define LOC_STACK 0x100  ; di stack, N_W = jaraknya
 %define LOC_HOME  0x200  ; masih di variabelnya sendiri (O_LOADV)
+
+; frame yang lagi dibuka pas ngebangun
+%define CF_KIND  0      ; 1 = if, 2 = loop, 3 = block
+%define CF_RG    4
+%define CF_MARK  8      ; marker pembuka
+%define CF_N     12     ; banyak slot (nilai yang digabung di ujungnya)
+%define CF_SLOT  16     ; daftar slot: nomor variabel (build) atau phi lama (salin)
+%define CF_EDGE  20     ; lompatan yang masuk ke ujungnya
+%define CF_ETAIL 24
+%define CF_STMT  28
+%define CF_PHI   32     ; loop: phi tiap slot
+%define CF_SAVE  36     ; if: nilai sebelum cabang
+%define CF_MID   40     ; if: marker else
+%define CF_RF    44     ; tinggi tumpukan rf_tab pas frame dibuka
+%define CF_MEM   48     ; array yang diisi di dalamnya
+%define CF_SIZE  64
+%define MAX_CF   20000
+
+%define EG_NEXT  0
+%define EG_JUMP  4
+%define EG_VALS  8

@@ -1,0 +1,778 @@
+; tebak jangkauan nilai phi loop, buktiin pas loopnya kelar dibangun. kalo tebakannya salah,
+; tebakannya dilebarin terus unitnya dibangun ulang. sama fakta dari kondisi if.
+
+%define PT_STMT 0
+%define PT_VAR  4
+%define PT_PATH 8
+%define PT_LO   12
+%define PT_HI   16
+%define PT_CNT  20
+%define PT_NEXT 24
+%define PT_SIZE 32
+%define MAX_PT  8192
+%define MAX_RF  16384
+%define PT_HASH 1024
+
+BSS
+pt_tab   resq 1
+pt_n     resd 1         ; entri kepake (nomor 0 = ga ada)
+pt_head  resd PT_HASH
+pl_again resd 1         ; 1 = ada tebakan salah, bangun ulang
+pl_try   resd 1
+bl_path  resd 1         ; pembeda salinan loop yang sama
+rf_tab   resq 1         ; tumpukan variabel yang lagi dipersempit: nomor, nilai lama, nilai baru
+rf_top   resd 1
+dl_lo    resd 1
+dl_hi    resd 1
+dl_fuel  resd 1
+CODE
+
+; mulai unit baru: semua tebakan dilupain
+pt_reset:
+    mov dword [pt_n], 0
+    mov dword [pl_try], 0
+    lea rax, [pt_head]
+    mov ecx, PT_HASH
+.l:
+    mov dword [rax], 0
+    add rax, 4
+    dec ecx
+    jnz .l
+    ret
+
+; ecx = statement loop, edx = variabel -> rax = entri tebakannya, 0 kalo tabelnya penuh
+pt_get:
+    push rbx
+    push rsi
+    push rdi
+    mov esi, ecx
+    mov edi, edx
+    mov ebx, [bl_path]
+    imul ecx, ecx, 0x9E3779B1
+    add ecx, edx
+    imul ecx, ecx, 0x85EBCA6B
+    add ecx, ebx
+    imul ecx, ecx, 0xC2B2AE35
+    shr ecx, 22
+    lea r8, [pt_head]
+    lea r8, [r8 + rcx * 4]
+    mov eax, [r8]
+.find:
+    test eax, eax
+    jz .new
+    shl rax, 5
+    add rax, [pt_tab]
+    cmp [rax + PT_STMT], esi
+    jne .next
+    cmp [rax + PT_VAR], edi
+    jne .next
+    cmp [rax + PT_PATH], ebx
+    je .r
+.next:
+    mov eax, [rax + PT_NEXT]
+    jmp .find
+.full:
+    mov dword [rax + PT_LO], INT_MIN
+    mov dword [rax + PT_HI], INT_MAX
+    jmp .out
+.new:
+    mov eax, [pt_n]
+    inc eax
+    cmp eax, MAX_PT
+    jb .room
+    xor eax, eax
+    jmp .r
+.room:
+    mov [pt_n], eax
+    mov ecx, [r8]
+    mov [r8], eax
+    shl rax, 5
+    add rax, [pt_tab]
+    mov [rax + PT_NEXT], ecx
+    mov [rax + PT_STMT], esi
+    mov [rax + PT_VAR], edi
+    mov [rax + PT_PATH], ebx
+    mov dword [rax + PT_LO], INT_MAX
+    mov dword [rax + PT_HI], INT_MIN
+    mov dword [rax + PT_CNT], 0
+.r:
+    ; udah kelamaan nebak: nyerah, anggap bisa apa aja
+    test rax, rax
+    jz .out
+    cmp dword [pl_try], 25
+    ja .full
+.out:
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+
+; rcx = entri, edx = bawah, r8d = atas: dilebarin biar nutup jangkauan itu
+pt_union:
+    cmp edx, [rcx + PT_LO]
+    jge .1
+    mov [rcx + PT_LO], edx
+.1:
+    cmp r8d, [rcx + PT_HI]
+    jle .2
+    mov [rcx + PT_HI], r8d
+.2:
+    ret
+
+; tebakan phi edx dicek sama nilai yang balik dari ujung loop.
+; ecx = nilainya, r8 = entri (0 = ga ditebak), r9d = putaran paling banyak
+FUNC phi_check, 16
+    mov esi, ecx
+    mov edi, edx
+    mov r12, r8
+    mov r13d, r9d
+    test r12, r12
+    jz .r
+    ND rbx, edi
+    ND rcx, esi
+    mov eax, [rcx + N_LO]
+    cmp eax, [rbx + N_LO]
+    jl .delta
+    mov eax, [rcx + N_HI]
+    cmp eax, [rbx + N_HI]
+    jle .r
+.delta:
+    ; paling banyak nambah segini tiap putaran?
+    mov dword [dl_fuel], 400
+    mov ecx, esi
+    mov edx, edi
+    call delta_of
+    test eax, eax
+    jz .widen
+    mov eax, [rbx + N_A]
+    ND rcx, eax
+    mov eax, [rcx + N_A]
+    ND rcx, eax
+    mov r14d, [rcx + N_LO]
+    mov r15d, [rcx + N_HI]
+    lea r8d, [r13d - 1]
+    mov eax, [dl_lo]
+    test eax, eax
+    jns .d_hi
+    IMULO eax, r8d, .widen
+    add r14d, eax
+    jo .widen
+.d_hi:
+    mov eax, [dl_hi]
+    test eax, eax
+    jle .d_ok
+    IMULO eax, r8d, .widen
+    add r15d, eax
+    jo .widen
+.d_ok:
+    cmp r14d, [rbx + N_LO]
+    jl .d_set
+    cmp r15d, [rbx + N_HI]
+    jle .r
+.d_set:
+    mov dword [pl_again], 1
+    mov rcx, r12
+    mov edx, r14d
+    mov r8d, r15d
+    call pt_union
+    jmp .r
+.widen:
+    mov dword [pl_again], 1
+    ND rcx, esi
+    mov edx, [rcx + N_LO]
+    mov r8d, [rcx + N_HI]
+    mov rcx, r12
+    inc dword [rcx + PT_CNT]
+    cmp dword [rcx + PT_CNT], 3
+    jbe .union
+    ; kelamaan, langsung lompat ke batas yang gampang
+    cmp edx, [rcx + PT_LO]
+    jge .w_hi
+    test edx, edx
+    mov edx, 0
+    jns .w_hi
+    mov edx, INT_MIN
+.w_hi:
+    cmp r8d, [rcx + PT_HI]
+    jle .union
+    mov r8d, INT_MAX
+.union:
+    call pt_union
+.r:
+    ENDF
+
+; nilai ecx = phi edx + berapa? eax = 1 kalo ketauan, jangkauannya di dl_lo..dl_hi
+FUNC delta_of, 32
+    mov edi, edx
+    dec dword [dl_fuel]
+    js .no
+    mov eax, ecx
+    call strip
+    mov esi, eax
+    mov rbx, rcx
+    cmp esi, edi
+    jne .op
+    mov dword [dl_lo], 0
+    mov dword [dl_hi], 0
+    jmp .yes
+.op:
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_ADD
+    je .add
+    cmp eax, O_SUB
+    je .sub
+    cmp eax, O_PHI
+    je .phi
+    cmp eax, O_SEL
+    je .sel
+    jmp .no
+.add:
+    mov r12d, [rbx + N_B]
+    mov ecx, [rbx + N_A]
+    mov edx, edi
+    call delta_of
+    test eax, eax
+    jnz .add_rng
+    mov r12d, [rbx + N_A]
+    mov ecx, [rbx + N_B]
+    mov edx, edi
+    call delta_of
+    test eax, eax
+    jz .no
+.add_rng:
+    ND rcx, r12d
+    mov eax, [rcx + N_LO]
+    add [dl_lo], eax
+    jo .no
+    mov eax, [rcx + N_HI]
+    add [dl_hi], eax
+    jo .no
+    jmp .yes
+.sub:
+    mov ecx, [rbx + N_A]
+    mov edx, edi
+    call delta_of
+    test eax, eax
+    jz .no
+    mov eax, [rbx + N_B]
+    ND rcx, eax
+    mov eax, [dl_lo]
+    sub eax, [rcx + N_HI]
+    jo .no
+    mov [dl_lo], eax
+    mov eax, [dl_hi]
+    sub eax, [rcx + N_LO]
+    jo .no
+    mov [dl_hi], eax
+    jmp .yes
+.sel:
+    mov ecx, [rbx + N_B]
+    mov edx, edi
+    call delta_of
+    test eax, eax
+    jz .no
+    mov eax, [dl_lo]
+    mov [L(0)], eax
+    mov eax, [dl_hi]
+    mov [L(4)], eax
+    mov ecx, [rbx + N_C]
+    mov edx, edi
+    call delta_of
+    test eax, eax
+    jz .no
+    call .union
+    jmp .out
+.phi:
+    mov eax, [rbx + N_B]
+    ND r12, eax
+    ND rcx, edi
+    cmp eax, [rcx + N_B]
+    je .no
+    mov eax, [rbx + N_A]
+    test eax, eax
+    jz .no
+    ND r13, eax
+    cmp byte [r12 + N_OP], O_LOOP
+    je .loop
+    mov dword [L(0)], INT_MAX
+    mov dword [L(4)], INT_MIN
+.arg:
+    mov ecx, [r13 + N_A]
+    mov edx, edi
+    call delta_of
+    test eax, eax
+    jz .no
+    call .union
+    mov eax, [r13 + N_C]
+    test eax, eax
+    jz .out
+    ND r13, eax
+    jmp .arg
+.loop:
+    ; phi loop di dalam: awalnya + tambahan tiap putaran * putarannya
+    mov ecx, [r13 + N_A]
+    mov edx, edi
+    call delta_of
+    test eax, eax
+    jz .no
+    mov eax, [r13 + N_C]
+    test eax, eax
+    jz .yes
+    ND r13, eax
+    mov eax, [dl_lo]
+    mov [L(0)], eax
+    mov eax, [dl_hi]
+    mov [L(4)], eax
+    mov ecx, [r13 + N_A]
+    mov edx, esi
+    call delta_of
+    test eax, eax
+    jz .no
+    mov eax, [r12 + N_A]
+    ND rcx, eax
+    mov r8d, [rcx + N_HI]
+    dec r8d
+    mov eax, [dl_lo]
+    test eax, eax
+    jns .l_hi
+    IMULO eax, r8d, .no
+    add [L(0)], eax
+    jo .no
+.l_hi:
+    mov eax, [dl_hi]
+    test eax, eax
+    jle .out
+    IMULO eax, r8d, .no
+    add [L(4)], eax
+    jo .no
+.out:
+    mov eax, [L(0)]
+    mov [dl_lo], eax
+    mov eax, [L(4)]
+    mov [dl_hi], eax
+.yes:
+    mov eax, 1
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+.union:
+    mov eax, [dl_lo]
+    cmp eax, [L(0) + 8]
+    jge .u1
+    mov [L(0) + 8], eax
+.u1:
+    mov eax, [dl_hi]
+    cmp eax, [L(4) + 8]
+    jle .u2
+    mov [L(4) + 8], eax
+.u2:
+    ret
+
+; ---- fakta dari kondisi
+
+; kondisi ecx pasti bernilai edx (0/1) dari sini sampai region ini ditutup
+FUNC refine
+    mov r13d, edx
+    mov eax, ecx
+    call strip
+    mov rbx, rcx
+    movzx eax, byte [rbx + N_OP]
+    mov esi, [rbx + N_A]
+    mov edi, [rbx + N_B]
+    cmp eax, O_AND
+    je .and
+    cmp eax, O_OR
+    je .or
+    cmp eax, O_CMP
+    jne .r
+    movzx r12d, word [rbx + N_AUX]
+    test r13d, r13d
+    jnz .cmp
+    xor r12d, 1
+.cmp:
+    ; bool == 0 / != 0
+    cmp r12d, C_NE
+    ja .vals
+    ND rcx, edi
+    cmp byte [rcx + N_OP], O_CONST
+    jne .vals
+    cmp dword [rcx + N_LO], 0
+    jne .vals
+    mov eax, esi
+    call strip
+    movzx eax, byte [rcx + N_OP]
+    cmp eax, O_AND
+    je .mask
+.not_mask:
+    cmp eax, O_CMP
+    je .bool
+    cmp eax, O_AND
+    je .bool
+    cmp eax, O_OR
+    jne .vals
+.bool:
+    cmp dword [rcx + N_LO], 0
+    jne .vals
+    cmp dword [rcx + N_HI], 1
+    jne .vals
+    mov ecx, esi
+    mov edx, r12d
+    call refine
+    jmp .r
+.mask:
+    ; x & (2^k - 1) == 0: x kelipatan 2^k
+    cmp r12d, C_EQ
+    jne .not_mask
+    mov edx, [rcx + N_B]
+    ND rdx, edx
+    cmp byte [rdx + N_OP], O_CONST
+    jne .not_mask
+    mov edx, [rdx + N_LO]
+    lea r8d, [edx + 1]
+    test r8d, edx
+    jnz .not_mask
+    push rcx
+    push rcx
+    mov ecx, r8d
+    call bit_no
+    pop rcx
+    pop rcx
+    mov edx, eax
+    mov ecx, [rcx + N_A]
+    call refine_tz
+.vals:
+    mov ecx, esi
+    mov edx, r12d
+    mov r8d, edi
+    call refine_val
+    mov ecx, r12d
+    call cond_swap
+    mov ecx, edi
+    mov edx, eax
+    mov r8d, esi
+    call refine_val
+    jmp .r
+.and:
+    test r13d, r13d
+    jz .r
+    jmp .both
+.or:
+    test r13d, r13d
+    jnz .r
+.both:
+    ND rcx, esi
+    call .is_bool
+    jne .r
+    ND rcx, edi
+    call .is_bool
+    jne .r
+    mov ecx, esi
+    mov edx, r13d
+    call refine
+    mov ecx, edi
+    mov edx, r13d
+    call refine
+.r:
+    ENDF
+.is_bool:
+    cmp dword [rcx + N_LO], 0
+    jne .ib_r
+    cmp dword [rcx + N_HI], 1
+.ib_r:
+    ret
+
+; ecx = node a, edx = kondisi, r8d = node b: a kondisi b pasti benar
+refine_val:
+    push rbx
+    push rsi
+    ND rbx, ecx
+    ND rsi, r8d
+    mov r9d, [rbx + N_LO]           ; jangkauan baru
+    mov eax, [rbx + N_HI]
+    cmp edx, C_EQ
+    je .eq
+    cmp edx, C_NE
+    je .ne
+    cmp edx, C_LT
+    je .lt
+    cmp edx, C_LE
+    je .le
+    cmp edx, C_GE
+    je .ge
+    cmp edx, C_GT
+    je .gt
+    cmp edx, C_ULT
+    je .ult
+    cmp edx, C_ULE
+    jne .r
+    cmp dword [rsi + N_LO], 0
+    jl .r
+    call .pos
+    jmp .le
+.ult:
+    cmp dword [rsi + N_LO], 0
+    jl .r
+    call .pos
+.lt:
+    mov edx, [rsi + N_HI]
+    cmp edx, INT_MIN
+    je .r
+    dec edx
+    jmp .max
+.le:
+    mov edx, [rsi + N_HI]
+.max:
+    cmp edx, eax
+    jge .go
+    mov eax, edx
+    jmp .go
+.gt:
+    mov edx, [rsi + N_LO]
+    cmp edx, INT_MAX
+    je .r
+    inc edx
+    jmp .min
+.ge:
+    mov edx, [rsi + N_LO]
+.min:
+    cmp edx, r9d
+    jle .go
+    mov r9d, edx
+    jmp .go
+.eq:
+    mov edx, [rsi + N_LO]
+    cmp edx, r9d
+    jle .eq1
+    mov r9d, edx
+.eq1:
+    jmp .le
+.ne:
+    mov edx, [rsi + N_LO]
+    cmp edx, [rsi + N_HI]
+    jne .r
+    cmp edx, r9d
+    jne .ne1
+    inc r9d
+.ne1:
+    cmp edx, eax
+    jne .go
+    dec eax
+.go:
+    mov edx, r9d
+    mov r8d, eax
+    pop rsi
+    pop rbx
+    jmp refine_rng
+.pos:
+    test r9d, r9d
+    jns .pos_r
+    xor r9d, r9d
+.pos_r:
+    ret
+.r:
+    pop rsi
+    pop rbx
+    ret
+
+; node ecx pasti ada di [edx, r8d]: semua variabel yang isinya node itu ikut dipersempit
+FUNC refine_rng
+    mov r12d, edx
+    mov r13d, r8d
+    cmp r12d, r13d
+    jg .r
+    mov eax, ecx
+    call strip
+    mov esi, eax
+    mov rbx, rcx
+    cmp byte [rbx + N_OP], O_CONST
+    je .r
+    ; ada yang baru?
+    cmp r12d, [rbx + N_LO]
+    jg .new
+    cmp r13d, [rbx + N_HI]
+    jge .r
+.new:
+    xor edi, edi
+.v:
+    cmp edi, [n_touch]
+    jae .sum
+    mov rax, [v_touch]
+    mov r14d, [rax + rdi * 4]
+    inc edi
+    mov rax, [cur]
+    mov eax, [rax + r14 * 4]
+    test eax, eax
+    jz .v
+    mov r15d, eax
+    call strip
+    cmp eax, esi
+    jne .v
+    mov eax, [rf_top]
+    cmp eax, MAX_RF - 1
+    jae .r
+    mov ecx, r15d
+    mov edx, r12d
+    mov r8d, r13d
+    call mk_pi_range
+    mov ecx, r14d
+    mov edx, r15d
+    call rf_push
+    jmp .v
+.sum:
+    ; x + k yang ga muter: x-nya ikut ketauan
+    cmp byte [rbx + N_OP], O_ADD
+    jne .r
+    mov eax, [rbx + N_B]
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_CONST
+    jne .r
+    mov edx, [rcx + N_LO]
+    mov ecx, [rbx + N_A]
+    ND rax, ecx
+    mov r8d, [rax + N_LO]
+    add r8d, edx
+    jo .r
+    mov r8d, [rax + N_HI]
+    add r8d, edx
+    jo .r
+    mov r8d, r13d
+    sub r8d, edx
+    jo .r
+    mov eax, r12d
+    sub eax, edx
+    jo .r
+    mov edx, eax
+    call refine_rng
+.r:
+    ENDF
+
+; variabel ecx (nilai lamanya edx) sekarang isinya node eax
+rf_push:
+    mov r8d, [rf_top]
+    inc dword [rf_top]
+    shl r8, 4
+    add r8, [rf_tab]
+    mov [r8], ecx
+    mov [r8 + 4], edx
+    mov [r8 + 8], eax
+    mov rdx, [cur]
+    mov [rdx + rcx * 4], eax
+    ret
+
+; node ecx pasti kelipatan 2^edx
+FUNC refine_tz
+    mov r13d, edx
+    mov eax, ecx
+    call strip
+    mov esi, eax
+    xor edi, edi
+.v:
+    cmp edi, [n_touch]
+    jae .r
+    mov rax, [v_touch]
+    mov r14d, [rax + rdi * 4]
+    inc edi
+    mov rax, [cur]
+    mov eax, [rax + r14 * 4]
+    test eax, eax
+    jz .v
+    mov r15d, eax
+    call strip
+    cmp eax, esi
+    jne .v
+    cmp byte [rcx + N_OP], O_CONST
+    je .r
+    mov eax, [rf_top]
+    cmp eax, MAX_RF - 1
+    jae .r
+    mov ecx, O_PI
+    call nd_new
+    mov ebx, edx
+    mov [rax + N_A], esi
+    mov [rax + N_AUX], r13w
+    ND rcx, r15d
+    mov edx, [rcx + N_LO]
+    mov [rax + N_LO], edx
+    mov [rax + N_C], edx
+    mov edx, [rcx + N_HI]
+    mov [rax + N_HI], edx
+    mov [rax + N_D], edx
+    mov eax, ebx
+    mov ecx, r14d
+    mov edx, r15d
+    call rf_push
+    jmp .v
+.r:
+    ENDF
+
+; nilai yang keluar lewat lompatan (daftar rax punya frame rbx): kalo fakta kondisi bikin
+; variabelnya jadi angka pasti, tetep pakai nilai aslinya yang udah ada di register
+FUNC edge_keep
+    mov rdi, rax
+    cmp dword [rf_top], 0
+    je .r
+    xor esi, esi
+.l:
+    cmp esi, [rbx + CF_N]
+    jae .r
+    mov r12d, [rdi + rsi * 4]
+    test r12d, r12d
+    jz .n
+    ND rax, r12d
+    cmp byte [rax + N_OP], O_CONST
+    jne .n
+    mov eax, [rbx + CF_SLOT]
+    add rax, [ir]
+    mov r13d, [rax + rsi * 4]
+    mov ecx, [rf_top]
+.f:
+    dec ecx
+    js .n
+    mov eax, ecx
+    shl rax, 4
+    add rax, [rf_tab]
+    cmp [rax], r13d
+    jne .f
+    cmp [rax + 8], r12d
+    jne .n
+    mov r14d, [rax + 4]
+    mov ecx, O_PI
+    call nd_new
+    mov [rdi + rsi * 4], edx
+    push rax
+    mov eax, r14d
+    call strip
+    pop rcx
+    mov [rcx + N_A], eax
+    ND rax, r12d
+    mov eax, [rax + N_LO]
+    mov [rcx + N_LO], eax
+    mov [rcx + N_HI], eax
+    mov [rcx + N_C], eax
+    mov [rcx + N_D], eax
+.n:
+    inc esi
+    jmp .l
+.r:
+    ENDF
+
+; balikin variabel yang dipersempit sejak frame rcx dibuka
+rf_restore:
+    mov edx, [rcx + CF_RF]
+.l:
+    mov eax, [rf_top]
+    cmp eax, edx
+    jbe .r
+    dec eax
+    mov [rf_top], eax
+    shl rax, 4
+    add rax, [rf_tab]
+    mov ecx, [rax]
+    mov r8d, [rax + 4]
+    mov rax, [cur]
+    mov [rax + rcx * 4], r8d
+    jmp .l
+.r:
+    ret

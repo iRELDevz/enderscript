@@ -606,7 +606,7 @@ c_patch:
 c_end_unit:
     test ecx, ecx
     jz .after
-    cmp dword [stub_n], 0
+    cmp dword [stub_any], 0
     je .r
     call new_label
     mov [end_lab], eax
@@ -1161,6 +1161,28 @@ FUNC c_value, 16
 %endmacro
 
 .add:
+    mov eax, esi
+    add rax, [ir]
+    mov ecx, edi
+    add rcx, [ir]
+    movzx eax, byte [rax + N_FL]
+    or al, [rcx + N_FL]
+    test al, FL_FUSE
+    jz .add_plain
+    ; basis + index * skala + angka
+    mov dword [m_kind], 2
+    mov dword [m_idx], LOC_NONE
+    mov dword [m_disp], 0
+    mov ecx, esi
+    call .part
+    mov ecx, edi
+    call .part
+    cmp dword [m_idx], LOC_NONE
+    jne .lea
+    ; ga ada index: basis doang
+    mov dword [m_kind], 3
+    jmp .lea
+.add_plain:
     mov ecx, esi
     call loc_of
     mov r13d, eax
@@ -1215,6 +1237,66 @@ FUNC c_value, 16
     mov r8d, edi
     call alu_rn
     jmp .store
+
+; satu bagian alamat dari node ecx
+.part:
+    add rcx, [ir]
+    movzx eax, byte [rcx + N_OP]
+    cmp eax, O_CONST
+    jne .p_var
+    mov eax, [rcx + N_LO]
+    add [m_disp], eax
+    ret
+.p_var:
+    test byte [rcx + N_FL], FL_FUSE
+    jz .p_reg
+    cmp eax, O_ADD
+    je .p_add
+    cmp eax, O_MUL
+    je .p_mul
+    ; geseran
+    mov eax, [rcx + N_C]
+    mov [m_sc], eax
+    mov ecx, [rcx + N_A]
+    add rcx, [ir]
+    mov eax, [rcx + N_LOC]
+    mov [m_idx], eax
+    ret
+.p_add:
+    push rcx
+    mov ecx, [rcx + N_A]
+    call .part
+    pop rcx
+    mov ecx, [rcx + N_B]
+    jmp .part
+.p_mul:
+    mov eax, [rcx + N_B]
+    add rax, [ir]
+    mov eax, [rax + N_LO]
+    shr eax, 1
+    cmp eax, 4
+    jne .p_sc
+    dec eax
+.p_sc:
+    mov [m_sc], eax
+    mov ecx, [rcx + N_A]
+    add rcx, [ir]
+    mov eax, [rcx + N_LOC]
+    mov [m_idx], eax
+    mov [m_reg], eax
+    mov dword [m_kind], 4
+    ret
+.p_reg:
+    mov eax, [rcx + N_LOC]
+    cmp dword [m_kind], 4
+    je .p_idx
+    mov dword [m_kind], 4
+    mov [m_reg], eax
+    ret
+.p_idx:
+    mov [m_idx], eax
+    mov dword [m_sc], 0
+    ret
 
 .sub:
     mov ecx, edi

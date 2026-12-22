@@ -164,6 +164,11 @@ FUNC codegen, 16
     jmp .vars
 .vars_done:
     call layout
+    mov ecx, MAX_PT * PT_SIZE + MAX_RF * 16
+    call mem_alloc
+    mov [pt_tab], rax
+    add rax, MAX_PT * PT_SIZE
+    mov [rf_tab], rax
     mov ecx, MAX_CF * CF_SIZE
     call mem_alloc
     mov [cf_stack], rax
@@ -274,6 +279,12 @@ FUNC codegen, 16
 FUNC do_unit
     mov esi, ecx
     mov edi, edx
+    call pt_reset
+.try:
+    inc dword [pl_try]
+    mov dword [pl_again], 0
+    mov dword [rf_top], 0
+    mov dword [bl_path], 0
     call ir_reset
     mov rax, [cf_stack]
     mov [cf_top], rax
@@ -283,6 +294,20 @@ FUNC do_unit
     mov ecx, esi
     mov edx, edi
     call b_range
+    cmp dword [pl_again], 0
+    je .built
+    ; ada tebakan yang meleset: ulang dari awal
+    xor ebx, ebx
+.undo:
+    cmp ebx, [n_touch]
+    jae .try
+    mov rax, [v_touch]
+    mov ecx, [rax + rbx * 4]
+    mov rax, [cur]
+    mov dword [rax + rcx * 4], 0
+    inc ebx
+    jmp .undo
+.built:
     ; simpan yang berubah
     xor esi, esi
 .s:
