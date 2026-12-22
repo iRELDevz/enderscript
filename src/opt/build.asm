@@ -694,6 +694,7 @@ FUNC b_loop, 64
     mov [rbx + CF_MARK], edx
     mov [rax + N_A], r15d
     mov dword [rax + N_D], 1
+    mov dword [rax + N_HI], 0
     mov ecx, edx
     xor edx, edx
     call rg_open
@@ -1122,8 +1123,12 @@ FUNC b_leaf, 32
     je .left_mem
     test r8d, r8d
     jnz .two_const
-    xchg eax, [L(0)]
-    xchg edx, [L(4)]
+    mov ecx, [L(0)]
+    mov [L(0)], eax
+    mov eax, ecx
+    mov ecx, [L(4)]
+    mov [L(4)], edx
+    mov edx, ecx
     mov r8d, [L(8)]
 .left_mem:
     mov esi, eax

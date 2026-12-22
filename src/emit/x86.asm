@@ -1845,67 +1845,6 @@ two_addr:
 
 ; ---- bagi
 
-; angka ajaib buat bagi edi (bertanda): eax = pengali, edx = geseran
-FUNC magic, 16
-    mov eax, edi
-    test eax, eax
-    jns .abs
-    neg eax
-.abs:
-    mov r12d, eax                   ; |d|
-    mov eax, edi
-    shr eax, 31
-    add eax, 0x80000000
-    mov ebx, eax                    ; t
-    xor edx, edx
-    div r12d
-    mov eax, ebx
-    dec eax
-    sub eax, edx
-    mov r13d, eax                   ; anc
-    mov esi, 31
-    mov eax, 0x80000000
-    xor edx, edx
-    div r13d
-    mov r14d, eax                   ; q1
-    mov r15d, edx                   ; r1
-    mov eax, 0x80000000
-    xor edx, edx
-    div r12d
-    mov ebx, eax                    ; q2
-    mov ecx, edx                    ; r2
-.l:
-    inc esi
-    shl r14d, 1
-    shl r15d, 1
-    cmp r15d, r13d
-    jb .1
-    inc r14d
-    sub r15d, r13d
-.1:
-    shl ebx, 1
-    shl ecx, 1
-    cmp ecx, r12d
-    jb .2
-    inc ebx
-    sub ecx, r12d
-.2:
-    mov eax, r12d
-    sub eax, ecx
-    cmp r14d, eax
-    jb .l
-    jne .out
-    test r15d, r15d
-    jz .l
-.out:
-    lea eax, [rbx + 1]
-    test edi, edi
-    jns .pos
-    neg eax
-.pos:
-    lea edx, [rsi - 32]
-    ENDF
-
 ; bagi / sisa bagi node rbx, hasil ke register r12d (yang manggil yang nyimpen)
 FUNC c_div, 16
     mov esi, [rbx + N_A]

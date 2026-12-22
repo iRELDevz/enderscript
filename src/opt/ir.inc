@@ -163,6 +163,16 @@
 %define FL_VEC  16      ; 4 x 32 bit di register simd
 %define FL_NEAR 32      ; loadv: ga boleh dibaca langsung dari rumahnya
 
+; lompat kalo register %1 nol / bukan nol
+%macro jz_ 2
+    test %1, %1
+    jz %2
+%endmacro
+%macro jnz_ 2
+    test %1, %1
+    jnz %2
+%endmacro
+
 ; kosongin 8 byte di alamat %1 (di x86 mov qword cuma nulis 4)
 %macro ZERO8 1
 %ifdef CPU_X86

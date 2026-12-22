@@ -1654,7 +1654,12 @@ FUNC mk_r, 32
     mov ecx, [L(16)]
     mov [rdi + N_C], ecx
     push qword [ins_at]
-    mov [ins_at], esi
+    push rdx
+    mov ecx, esi
+    call before_loop
+    mov [ins_at], eax
+    pop rdx
+    mov rax, rdi
     mov ecx, esi
     add rcx, [ir]
     mov ecx, [rcx + N_RG]
@@ -1706,6 +1711,24 @@ FUNC mk_r, 32
     call mk_narrow
 .ret:
     ENDF
+
+; ecx = marker loop -> eax = tempat nyisipin sebelum loop itu (sebelum salinan awal phi-nya)
+before_loop:
+    add rcx, [ir]
+    mov eax, [rcx + N_HI]
+    test eax, eax
+    jnz .r
+    mov rdx, rcx
+.l:
+    mov eax, [rdx + N_PREV]
+    mov edx, eax
+    add rdx, [ir]
+    cmp byte [rdx + N_OP], O_ARG
+    je .l
+    mov eax, [rdx + N_NEXT]
+    mov [rcx + N_HI], eax
+.r:
+    ret
 
 ; eax = node, dibungkus PI kalo [mk_lo, mk_hi] lebih sempit dari jangkauannya
 mk_narrow:
@@ -2011,7 +2034,13 @@ find_home:
     mov ecx, [rcx + VR_ALEN]
     mov eax, [L(8) + 8]
     test eax, eax
-    jz .ok
+    jnz .load_var
+    mov edx, [L(0) + 8]
+    dec edx
+    cmp edx, ecx
+    jae .here
+    jmp .ok
+.load_var:
     add rax, [ir]
     mov edx, [rax + N_LO]
     add edx, [L(0) + 8]

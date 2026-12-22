@@ -128,7 +128,9 @@ A_REG 26, r15, r15d, r15w, r15b, 15
 %assign %%one 0
 %iftoken %2
 %ifid %2
+%ifdef A_%2
 %assign %%one 1
+%endif
 %endif
 %endif
 %if %%one
@@ -365,6 +367,13 @@ A_REG 26, r15, r15d, r15w, r15b, 15
     %else
         A_LOAD %1, %3, %2
         %assign AN %3
+    %endif
+%endmacro
+
+; operan %1 wajib register, biar salah pakai ketauan pas nasm
+%macro MUSTREG 1
+    %if K%1 != 1
+        %error operan harus register
     %endif
 %endmacro
 
@@ -657,16 +666,19 @@ A_REG 26, r15, r15d, r15w, r15b, 15
 
 %macro neg 1
     OPND a, %1
+    MUSTREG a
     dd 0x6B0003E0 | ASF(Za) | (Na << 16) | Na
 %endmacro
 %macro not 1
     OPND a, %1
+    MUSTREG a
     dd 0x2A2003E0 | ASF(Za) | (Na << 16) | Na
 %endmacro
 
 ; geser. %1 = 0 kiri, 1 kanan, 2 kanan bertanda
 %macro A_SHIFT 3
     OPND a, %2
+    MUSTREG a
     OPND b, %3
     %assign %%b Za * 8
     %if Kb == 1
@@ -691,12 +703,14 @@ A_REG 26, r15, r15d, r15w, r15b, 15
 %endmacro
 %macro ror 2
     OPND a, %1
+    MUSTREG a
     OPND b, %2
     dd 0x13800000 | ASF(Za) | ((Za >> 3) << 22) | (Na << 16) | (Vb << 10) | (Na << 5) | Na
 %endmacro
 
 %macro imul 2-3
     OPND a, %1
+    MUSTREG a
     OPND b, %2
     %if %0 == 3
         A_VAL b, Za, 17
@@ -729,12 +743,14 @@ A_REG 26, r15, r15d, r15w, r15b, 15
 ; bagi: rdx dianggap 0 (div) atau tanda rax (cdq/cqo + idiv)
 %macro div 1
     OPND a, %1
+    MUSTREG a
     dd 0x1AC00800 | ASF(Za) | (Na << 16) | (9 << 5) | 16
     dd 0x1B008000 | ASF(Za) | (Na << 16) | (9 << 10) | (16 << 5) | 11
     dd 0x2A1003E9 | ASF(Za)
 %endmacro
 %macro idiv 1
     OPND a, %1
+    MUSTREG a
     dd 0x1AC00C00 | ASF(Za) | (Na << 16) | (9 << 5) | 16
     dd 0x1B008000 | ASF(Za) | (Na << 16) | (9 << 10) | (16 << 5) | 11
     dd 0x2A1003E9 | ASF(Za)
@@ -749,6 +765,8 @@ A_REG 26, r15, r15d, r15w, r15b, 15
 %macro xchg 2
     OPND a, %1
     OPND b, %2
+    MUSTREG a
+    MUSTREG b
     dd 0x2A0003E0 | ASF(Za) | (Na << 16) | 17
     dd 0x2A0003E0 | ASF(Za) | (Nb << 16) | Na
     dd 0x2A0003E0 | ASF(Za) | (17 << 16) | Nb
@@ -761,6 +779,7 @@ A_REG 26, r15, r15d, r15w, r15b, 15
 %endmacro
 %macro pop 1
     OPND a, %1
+    MUSTREG a
     dd 0xF8400400 | (8 << 12) | (28 << 5) | Na
 %endmacro
 
@@ -793,10 +812,12 @@ A_REG 26, r15, r15d, r15w, r15b, 15
 %endmacro
 %macro A_SETCC 2
     OPND a, %2
+    MUSTREG a
     dd 0x1A9F07E0 | ((%1 ^ 1) << 12) | Na
 %endmacro
 %macro A_CMOV 3
     OPND a, %2
+    MUSTREG a
     OPND b, %3
     A_VAL b, Za, 17
     dd 0x1A800000 | ASF(Za) | (Na << 16) | (%1 << 12) | (AN << 5) | Na
