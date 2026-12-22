@@ -1080,6 +1080,10 @@ FUNC loop_core, 144
     mov eax, [L(44)]
     mov [vx_cmp], eax
     mov [vx_frame], rbx
+    cmp dword [L(124)], 0
+    jne .picked
+    call sel_load
+.picked:
     mov ecx, [L(92)]
     test ecx, ecx
     jz .plan
@@ -1872,6 +1876,214 @@ FUNC carry, 48
     jmp .l
 .r:
     ENDF
+
+; if a[j] < a[m]: m = j -> a[m] dibawa di register: tiap m ganti, isinya ya a[j] yang barusan dibaca.
+; loop region sekarang, vx_mark..vx_cmp..vx_end
+FUNC sel_load, 24
+    cmp dword [sweep], 0
+    jne .r
+    mov esi, [vx_mark]
+.l:
+    call vstep
+    je .r
+    cmp byte [rbx + N_OP], O_LOAD
+    jne .l
+    mov eax, [rbx + N_RG]
+    cmp eax, [rg_cur]
+    jne .l
+    mov eax, [rbx + N_D]
+    test eax, eax
+    jnz .l
+    mov eax, [rbx + N_A]
+    test eax, eax
+    jz .l
+    call strip
+    cmp byte [rcx + N_OP], O_PHI
+    jne .l
+    mov r12d, eax                   ; m
+    mov eax, [rcx + N_B]
+    cmp eax, [vx_mark]
+    jne .l
+    ND r13, [rcx + N_A]
+    mov eax, [r13 + N_C]
+    test eax, eax
+    jz .l
+    ND rcx, eax
+    mov eax, [rcx + N_A]
+    call strip
+    cmp byte [rcx + N_OP], O_SEL
+    jne .l
+    mov eax, [rcx + N_RG]
+    cmp eax, [rg_cur]
+    jne .l
+    mov rdi, rcx
+    ; sisi mana yang m lama?
+    mov eax, [rdi + N_C]
+    call strip
+    mov r14d, [rdi + N_B]
+    cmp eax, r12d
+    mov dword [L(0)], 0
+    je .side
+    mov eax, [rdi + N_B]
+    call strip
+    mov r14d, [rdi + N_C]
+    cmp eax, r12d
+    jne .l
+    mov dword [L(0)], 1
+.side:
+    ; m yang baru = r14d + r15d
+    mov eax, r14d
+    call strip
+    mov r14d, eax
+    xor r15d, r15d
+    cmp byte [rcx + N_OP], O_ADD
+    jne .plain
+    ND rdx, [rcx + N_B]
+    cmp byte [rdx + N_OP], O_CONST
+    jne .plain
+    mov r15d, [rdx + N_LO]
+    mov eax, [rcx + N_A]
+    call strip
+    mov r14d, eax
+.plain:
+    ; harus ada yang baca a[m baru] di putaran yang sama, dan arraynya ga diubah
+    mov [L(4)], esi
+    mov eax, [rbx + N_C]
+    mov [L(8)], eax
+    mov dword [L(12)], 0
+    mov esi, [vx_mark]
+.f:
+    call vstep
+    je .f_done
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_LOAD
+    je .f_mem
+    cmp eax, O_STORE
+    je .f_mem
+    cmp eax, O_FILL
+    jne .f
+.f_mem:
+    mov ecx, [rbx + N_C]
+    cmp ecx, [L(8)]
+    jne .f
+    cmp eax, O_LOAD
+    jne .no
+    cmp esi, [L(4)]
+    je .f
+    mov eax, [rbx + N_RG]
+    cmp eax, [rg_cur]
+    jne .f
+    mov eax, [rbx + N_D]
+    cmp eax, r15d
+    jne .f
+    mov eax, [rbx + N_A]
+    test eax, eax
+    jz .f
+    call strip
+    cmp eax, r14d
+    jne .f
+    mov [L(12)], esi
+    jmp .f
+.f_done:
+    cmp dword [L(12)], 0
+    je .no
+    ; m yang awal pasti ada di dalam array?
+    mov eax, [r13 + N_A]
+    ND rcx, eax
+    cmp dword [rcx + N_LO], 1
+    jl .no
+    mov ecx, [rcx + N_HI]
+    mov edx, [L(8)]
+    VARP rdx, edx
+    mov r15d, [rdx + VR_ALEN]
+    cmp ecx, r15d
+    jg .no
+    mov r9d, [L(8)]
+    MK O_LOAD, eax, 0, r9d
+    mov r14d, eax
+    push qword [ins_at]
+    push qword [ins_at]
+    ND rax, [vx_mark]
+    mov eax, [rax + N_NEXT]
+    mov [ins_at], eax
+    mov ecx, r14d
+    call phi_head
+    mov r13d, eax
+    mov r14, rdx
+    mov eax, [vx_cmp]
+    mov [ins_at], eax
+    mov ecx, O_SEL
+    call nd_new
+    mov ecx, [rdi + N_A]
+    mov [rax + N_A], ecx
+    mov ecx, [L(12) + 16]
+    mov r8d, r13d
+    cmp dword [L(0) + 16], 0
+    je .arms
+    xchg rcx, r8
+.arms:
+    mov [rax + N_B], ecx
+    mov [rax + N_C], r8d
+    pop rcx
+    pop rcx
+    mov [ins_at], ecx
+    ; ld-nya jadi phi itu
+    ND rbx, [L(4)]
+    mov ecx, [rbx + N_LO]
+    mov [rax + N_LO], ecx
+    mov [r14 + N_LO], ecx
+    mov ecx, [rbx + N_HI]
+    mov [rax + N_HI], ecx
+    mov [r14 + N_HI], ecx
+    mov byte [rbx + N_OP], O_PI
+    mov [rbx + N_A], r13d
+    xor eax, eax
+    mov [rbx + N_B], eax
+    mov [rbx + N_C], eax
+    mov [rbx + N_D], eax
+    mov [rbx + N_AUX], ax
+    mov ecx, edx
+    mov edx, r13d
+    mov r8d, [vx_end]
+    call arg_new
+    ; m ga usah dicek lagi: a[m baru] udah pasti dicek waktu dibaca
+    mov rcx, rdi
+    call .inside
+    ND rcx, r12d
+    call .inside
+    mov esi, [vx_mark]
+.c:
+    call vstep
+    je .no
+    cmp byte [rbx + N_OP], O_CHECK
+    jne .c
+    cmp [rbx + N_C], r15d
+    jne .c
+    mov eax, [rbx + N_A]
+    call strip
+    cmp eax, r12d
+    jne .c
+    mov edi, [rbx + N_PREV]
+    mov rcx, rbx
+    call nd_unlink
+    mov esi, edi
+    jmp .c
+.no:
+    mov esi, [L(4)]
+    jmp .l
+.r:
+    ENDF
+; node rcx pasti 1..r15d
+.inside:
+    cmp dword [rcx + N_LO], 1
+    jge .in_hi
+    mov dword [rcx + N_LO], 1
+.in_hi:
+    cmp [rcx + N_HI], r15d
+    jle .in_r
+    mov [rcx + N_HI], r15d
+.in_r:
+    ret
 
 ; node eax (udah dikupas) naik berapa tiap putaran -> edx. ecx = 0 kalo ga tetap
 FUNC carry_step
