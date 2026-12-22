@@ -819,6 +819,8 @@ FUNC c_value, 16
     je .vec
     cmp eax, O_VLAST
     je .vec
+    cmp eax, O_SQRT
+    je .vec
     test byte [rbx + N_FL], FL_VEC
     jz .plain
 .vec:

@@ -35,6 +35,11 @@ FUNC v_value, 16
     je .splat
     cmp eax, O_LOAD
     je .load
+    cmp eax, O_SQRT
+    jne .operands
+    test byte [rbx + N_FL], FL_VEC
+    jz .root
+.operands:
     mov ecx, [rbx + N_A]
     call v_loc
     mov esi, eax
@@ -91,7 +96,12 @@ FUNC v_value, 16
     je .dot
     cmp eax, O_VREV
     je .rev
-    jmp .last
+    cmp eax, O_SQRT
+    jne .last
+    RRR 0x4E21D800, r12d, esi, 0    ; scvtf
+    RRR 0x6EA1F800, r12d, r12d, 0   ; fsqrt
+    RRR 0x4EA1B800, r12d, r12d, 0   ; fcvtzs
+    jmp .r
 
 .mm:
     mov r14d, 0x4E206400
@@ -303,6 +313,16 @@ FUNC v_value, 16
     cmp dword [rbx + N_LO], 0
     jge .to_reg
     sub r14d, 0x1000
+    jmp .to_reg
+.root:
+    ; akar satu angka: lewat float, pasti pas kalo a = kuadrat
+    mov ecx, [rbx + N_A]
+    mov edx, SCRATCH
+    call reg_of
+    RRR 0x1E220000, V31, eax, 0     ; scvtf
+    RRR 0x1E21C000, V31, V31, 0     ; fsqrt
+    mov esi, V31
+    mov r14d, 0x1E380000            ; fcvtzs
 .to_reg:
     mov r13d, [rbx + N_LOC]
     cmp r13d, LOC_STACK

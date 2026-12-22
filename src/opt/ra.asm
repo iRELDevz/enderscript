@@ -175,7 +175,7 @@ use_tab:
     db 3, 3, 3, 3, 3, 3             ; add sub mul and or xor
     db 1, 1, 1, 1                   ; neg shl shr sar
     db 3, 3, 3, 7                   ; div mod cmp sel
-    db 1, 1, 0, 3, 3, 1, 1          ; load pi phi mulh vquo vsplat vsum
+    db 1, 1, 0, 3, 3, 1, 1, 1       ; load pi phi mulh vquo sqrt vsplat vsum
     db 0, 3, 1, 3, 3, 1, 7, 1       ; input streq vlast vacc vmm vrot vdot vrev
     db 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 ; arg if else endif loop endloop exit block endblk br
     db 1, 3, 1, 1                   ; storev store check divchk

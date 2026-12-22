@@ -231,8 +231,39 @@ range_of:
     je .neg
     cmp r12d, O_LOAD
     je .load
+    cmp r12d, O_SQRT
+    je .sqrt
 .full:
     FULL
+    ret
+.sqrt:
+    mov ecx, [rsi + N_LO]
+    test ecx, ecx
+    js .full
+    call .isqrt
+    push rdx
+    mov ecx, [rsi + N_HI]
+    call .isqrt
+    pop rax
+    inc edx
+    jmp .set
+.isqrt:
+    ; akar ecx -> edx, satu bit satu bit dari atas
+    xor edx, edx
+    mov r8d, 32768
+.sq_l:
+    lea r9d, [edx + r8d]
+    mov eax, r9d
+    imul eax, r9d
+    test eax, eax
+    js .sq_n
+    cmp eax, ecx
+    jg .sq_n
+    mov edx, r9d
+.sq_n:
+    shr r8d, 1
+    test r8d, r8d
+    jnz .sq_l
     ret
 .add:
     mov eax, [rsi + N_LO]
