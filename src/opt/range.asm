@@ -20,6 +20,9 @@ pt_n     resd 1         ; entri kepake (nomor 0 = ga ada)
 pt_head  resd PT_HASH
 pl_again resd 1         ; 1 = ada tebakan salah, bangun ulang
 pl_try   resd 1
+pl_no    resd 1         ; nomor bangunan
+pl_want  resd 1         ; 1 = ada loop yang bisa dibikin lebih kenceng kalo tebakannya udah bener semua
+pl_good  resd 1         ; 1 = bangunan sebelumnya semua tebakannya bener
 bl_path  resd 1         ; pembeda salinan loop yang sama
 rf_tab   resq 1         ; tumpukan variabel yang lagi dipersempit: nomor, nilai lama, nilai baru
 rf_top   resd 1

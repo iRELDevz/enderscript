@@ -37,6 +37,31 @@ FUNC wh_form
 .r:
     ENDF
 
+; statement ecx..edx dikit dan ga ada loopnya? nz kalo iya
+wh_small:
+    mov eax, edx
+    sub eax, ecx
+    cmp eax, 6
+    ja .no
+.l:
+    cmp ecx, edx
+    jae .yes
+    STMT rax, ecx
+    inc ecx
+    movzx eax, word [rax + S_KIND]
+    cmp eax, SK_FOR
+    je .no
+    cmp eax, SK_LOOPS
+    jne .l
+.no:
+    xor eax, eax
+    test eax, eax
+    ret
+.yes:
+    mov eax, 1
+    test eax, eax
+    ret
+
 ; loop vx_mark (region sekarang) masih bentuk biasa: kondisi break pertamanya -> eax, 0 kalo ga ketemu
 wh_first:
     push rbx
