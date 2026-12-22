@@ -14,6 +14,7 @@
 %define MAX_PT  8192
 %define MAX_RF  16384
 %define PT_HASH 1024
+%define NW_MAX  256
 
 BSS
 pt_tab   resq 1
@@ -30,12 +31,19 @@ rf_top   resd 1
 dl_lo    resd 1
 dl_hi    resd 1
 dl_fuel  resd 1
+pl_hold  resd 1         ; 1 = bangunan ini cuma buat ngerapetin tebakan, keputusan loop nanti dulu
+pl_chg   resd 1         ; 1 = barusan ada yang dirapetin, coba sekali lagi
+pl_round resd 1
+nw_n     resd 1
+nw_tab   resd NW_MAX * 4        ; entri tebakan, bawah, atas
 CODE
 
 ; mulai unit baru: semua tebakan dilupain
 pt_reset:
     mov dword [pt_n], 0
     mov dword [pl_try], 0
+    mov dword [pl_chg], 0
+    mov dword [pl_round], 0
     lea rax, [pt_head]
     mov ecx, PT_HASH
 .l:
@@ -115,6 +123,148 @@ pt_get:
     pop rbx
     ret
 
+; mau ngebangun: ada tebakan yang udah kelewat lebar? bangunan ini buat ngerapetin dulu
+nar_start:
+    mov dword [nw_n], 0
+    mov eax, [pl_chg]
+    mov [pl_hold], eax
+    mov rcx, [pt_tab]
+    mov edx, [pt_n]
+.l:
+    test edx, edx
+    jz .r
+    dec edx
+    add rcx, PT_SIZE
+    call .wide
+    jnz .l
+    mov dword [pl_hold], 1
+    mov dword [pl_round], 0
+.r:
+    ret
+; z kalo entri rcx tebakannya dilompatin ke batas dan belum pernah dirapetin
+.wide:
+    cmp dword [rcx + PT_VAR], -1
+    je .no
+    cmp dword [rcx + PT_CNT], 3
+    jbe .no
+    cmp dword [rcx + PT_CNT], 64
+    jae .no
+    xor eax, eax
+    test eax, eax
+    ret
+.no:
+    mov eax, 1
+    test eax, eax
+    ret
+
+; tebakan entri rcx muat: yang beneran masuk cuma node awal edx sama node ujung loop r8d
+nar_note:
+    cmp dword [pl_hold], 0
+    je .r
+    mov eax, [rcx + PT_CNT]
+    cmp eax, 4
+    jb .r
+    cmp eax, 128
+    jae .r
+    push rbx
+    push rsi
+    mov eax, edx
+    add rax, [ir]
+    mov edx, [rax + N_LO]
+    mov esi, [rax + N_HI]
+    mov eax, r8d
+    add rax, [ir]
+    cmp edx, [rax + N_LO]
+    jle .lo
+    mov edx, [rax + N_LO]
+.lo:
+    cmp esi, [rax + N_HI]
+    jge .hi
+    mov esi, [rax + N_HI]
+.hi:
+    sub rcx, [pt_tab]
+    lea rax, [nw_tab]
+    mov ebx, [nw_n]
+.find:
+    test ebx, ebx
+    jz .new
+    cmp [rax], ecx
+    je .old
+    add rax, 16
+    dec ebx
+    jmp .find
+.new:
+    cmp dword [nw_n], NW_MAX
+    jae .out
+    inc dword [nw_n]
+    mov [rax], ecx
+    mov [rax + 4], edx
+    mov [rax + 8], esi
+    jmp .out
+.old:
+    cmp edx, [rax + 4]
+    jge .old_hi
+    mov [rax + 4], edx
+.old_hi:
+    cmp esi, [rax + 8]
+    jle .out
+    mov [rax + 8], esi
+.out:
+    pop rsi
+    pop rbx
+.r:
+    ret
+
+; semua tebakan bangunan tadi bener: dirapetin ke yang kecatat, terus dibuktiin lagi di bangunan berikutnya
+nar_apply:
+    push rbx
+    push rsi
+    mov dword [pl_chg], 0
+    lea rcx, [nw_tab]
+    mov ebx, [nw_n]
+.l:
+    test ebx, ebx
+    jz .marks
+    dec ebx
+    mov eax, [rcx]
+    add rax, [pt_tab]
+    mov edx, [rcx + 4]
+    mov esi, [rcx + 8]
+    add rcx, 16
+    cmp edx, [rax + PT_LO]
+    jle .hi
+    mov [rax + PT_LO], edx
+    mov dword [pl_chg], 1
+.hi:
+    cmp esi, [rax + PT_HI]
+    jge .l
+    mov [rax + PT_HI], esi
+    mov dword [pl_chg], 1
+    jmp .l
+.marks:
+    mov rcx, [pt_tab]
+    mov ebx, [pt_n]
+.m:
+    test ebx, ebx
+    jz .done
+    dec ebx
+    add rcx, PT_SIZE
+    call nar_start.wide
+    jnz .m
+    mov dword [rcx + PT_CNT], 64
+    jmp .m
+.done:
+    inc dword [pl_round]
+    cmp dword [pl_round], 3
+    jb .r
+    mov dword [pl_chg], 0
+.r:
+    mov dword [pl_again], 1
+    mov dword [pl_try], 0
+    pop rsi
+    pop rbx
+    ret
+
 ; rcx = entri, edx = bawah, r8d = atas: dilebarin biar nutup jangkauan itu
 pt_union:
     cmp edx, [rcx + PT_LO]
@@ -143,7 +293,16 @@ FUNC phi_check, 16
     jl .delta
     mov eax, [rcx + N_HI]
     cmp eax, [rbx + N_HI]
-    jle .r
+    jg .delta
+    cmp byte [rbx + N_OP], O_PHI
+    jne .r
+    mov eax, [rbx + N_A]
+    add rax, [ir]
+    mov edx, [rax + N_A]
+    mov rcx, r12
+    mov r8d, esi
+    call nar_note
+    jmp .r
 .delta:
     cmp byte [rbx + N_OP], O_PHI
     jne .widen
@@ -233,6 +392,10 @@ FUNC phi_check, 16
     inc dword [rcx + PT_CNT]
     cmp dword [rcx + PT_CNT], 3
     jbe .union
+    cmp dword [rcx + PT_CNT], 64
+    jb .w_far
+    mov dword [rcx + PT_CNT], 128   ; dirapetin malah salah: jangan lagi
+.w_far:
     ; kelamaan, langsung lompat ke batas yang gampang
     cmp edx, [rcx + PT_LO]
     jge .w_hi

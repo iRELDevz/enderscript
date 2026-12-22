@@ -730,7 +730,24 @@ b_index:
     pop rdx
     mov ecx, eax
     mov r8d, [bl_line]
-    jmp mk_check
+    push rax
+    push rdx
+    call mk_check
+    pop rdx
+    pop rcx
+    cmp eax, ecx
+    je .r
+    ; lolos cek: variabel yang isinya index itu juga ketauan jangkauannya
+    push rax
+    push rax
+    VARP rax, edx
+    mov r8d, [rax + VR_ALEN]
+    mov edx, 1
+    call refine_rng
+    pop rax
+    pop rax
+.r:
+    ret
 
 ; ---- teks
 

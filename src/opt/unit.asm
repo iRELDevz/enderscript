@@ -391,6 +391,7 @@ FUNC do_unit
     inc dword [pl_try]
     mov dword [pl_again], 0
     mov dword [pl_new], 0
+    call nar_start
     mov dword [pl_simd], 0
     mov dword [ln_on], 0
     mov dword [ln_dirty], 0
@@ -407,6 +408,12 @@ FUNC do_unit
     mov edx, edi
     mov dword [b_top], 1
     call b_range
+    cmp dword [pl_hold], 0
+    je .held
+    cmp dword [pl_again], 0
+    jne .held
+    call nar_apply
+.held:
     mov eax, [pl_again]
     or eax, [pl_new]
     or eax, [pl_want]
