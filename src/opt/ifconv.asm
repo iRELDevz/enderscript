@@ -430,7 +430,19 @@ FUNC if_flat, 16
     jmp .move
 .moved:
     ND rcx, r14d
+    mov ebx, [rcx + N_NEXT]
     call nd_unlink
+    ; yang dibikin edge_keep adanya sesudah ENDIF: faktanya juga cuma berlaku di cabangnya
+.late:
+    cmp ebx, [ins_at]
+    je .late_ok
+    add rbx, [ir]
+    mov ecx, [rg_cur]
+    mov [rbx + N_RG], ecx
+    call nd_rerange
+    mov ebx, [rbx + N_NEXT]
+    jmp .late
+.late_ok:
     pop rdi
     pop rdi
     mov rbx, [L(0)]
