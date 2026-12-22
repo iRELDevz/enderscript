@@ -495,6 +495,21 @@ FUNC emit_node, 32
 
 .br:
     ; ujung frame tujuannya: labelnya disimpen di marker penutup
+    ; kalo tujuannya emang persis di belakang sini ga usah lompat
+    mov eax, [rbx + N_B]
+    add rax, [ir]
+    mov edx, [rax + N_B]
+    mov ecx, [rbx + N_NEXT]
+.br_near:
+    cmp ecx, edx
+    je .self
+    add rcx, [ir]
+    movzx eax, byte [rcx + N_OP]
+    mov ecx, [rcx + N_NEXT]
+    cmp eax, O_ENDBLK
+    je .br_near
+    cmp eax, O_ENDIF
+    je .br_near
     call .br_target
     call c_jmp
     jmp .self
@@ -522,11 +537,84 @@ FUNC emit_node, 32
     mov [rbx + N_W], eax            ; label keluar
     call new_label
     mov [rbx + N_LO], eax           ; label atas
+    call .latch
+    mov [rbx + N_HI], eax
+    test eax, eax
+    jnz .loop_top
     mov ecx, esi
     call c_align
     mov ecx, [rbx + N_LO]
     call put_label
     jmp .self
+.loop_top:
+    ; salinan ujung putaran ditaruh di atas dan dilewatin pas masuk pertama, jadi tiap putaran
+    ; cukup satu lompatan
+    call new_label
+    mov edi, eax
+    mov ecx, eax
+    call c_jmp
+    mov ecx, esi
+    call c_align
+    mov ecx, [rbx + N_LO]
+    call put_label
+    call do_moves
+    mov ecx, edi
+    call put_label
+    jmp .self
+
+; loop rbx (nomor esi) ujungnya "if c: keluar" terus ada salinan? eax = 1, salinannya di mv_tab
+.latch:
+    mov edx, [rbx + N_B]            ; exit, endloop-nya persis sebelum itu
+    add rdx, [ir]
+    mov edx, [rdx + N_PREV]
+    add rdx, [ir]
+    cmp byte [rdx + N_OP], O_ENDLOOP
+    jne .l_no
+    cmp word [rdx + N_AUX], 0
+    jne .l_no
+    mov ecx, [rdx + N_PREV]
+.l_arg:
+    mov eax, ecx
+    add rcx, [ir]
+    mov r8d, [rcx + N_PREV]
+    cmp byte [rcx + N_OP], O_ARG
+    jne .l_end
+    mov ecx, r8d
+    jmp .l_arg
+.l_end:
+    cmp byte [rcx + N_OP], O_ENDIF
+    jne .l_no
+    mov eax, [rcx + N_NEXT]         ; salinan pertama
+    mov ecx, r8d
+    add rcx, [ir]
+    cmp byte [rcx + N_OP], O_ELSE
+    jne .l_no
+    mov edx, [rcx + N_PREV]
+    add rdx, [ir]
+    cmp byte [rdx + N_OP], O_BR
+    jne .l_no
+    cmp [rdx + N_B], esi
+    jne .l_no
+.l_if:
+    mov edx, [rdx + N_PREV]
+    add rdx, [ir]
+    cmp byte [rdx + N_OP], O_ARG
+    je .l_if
+    cmp byte [rdx + N_OP], O_IF
+    jne .l_no
+    cmp [rdx + N_B], r8d
+    jne .l_no
+    mov ecx, eax
+    call gather
+    xor eax, eax
+    cmp dword [mv_n], 0
+    je .l_r
+    inc eax
+    ret
+.l_no:
+    xor eax, eax
+.l_r:
+    ret
 .endloop:
     cmp word [rbx + N_AUX], 0
     jne .self
@@ -590,8 +678,13 @@ FUNC emit_node, 32
     add rdx, [ir]
     mov edx, [rdx + N_LO]
     mov [L(16)], edx                ; label atas
+    mov eax, [r13 + N_B]
+    add rax, [ir]
+    cmp dword [rax + N_HI], 0
+    jne .tail_top                   ; salinannya udah di atas
     cmp dword [mv_n], 0
     jne .tail_moves
+.tail_top:
     mov ecx, edx
     mov eax, [L(8)]
     xor eax, 1
