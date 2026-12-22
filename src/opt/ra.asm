@@ -1538,6 +1538,14 @@ FUNC ra_join
     jz .l
     add rdi, [ir]
     mov r13, rdi
+    ; keluar loop: yang lewat break duluan, biar break-nya langsung lompat tanpa nyalin
+    mov eax, [rbx + N_B]
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_LOOP
+    je .args
+    mov edx, [r13 + N_A]
+    mov ecx, esi
+    call ra_union
 .args:
     mov edi, [rdi + N_C]
     test edi, edi
