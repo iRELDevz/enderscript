@@ -1,5 +1,5 @@
 ; loop jadi vektor: badan loopnya dibangun biasa dulu (satu putaran satu nilai), terus diubah di tempat
-; jadi 4, 8, atau 16 putaran sekaligus. loop luar juga bisa, asal loop dalamnya jalan bareng di semua lajur.
+; jadi 4, 8, 16, atau 32 putaran sekaligus. loop luar juga bisa, asal loop dalamnya jalan bareng di semua lajur.
 ;
 ; tiap nilai di badan loop punya kelas:
 ;   sama   = isinya sama di semua lajur, tetep dihitung sekali di register biasa
@@ -46,7 +46,11 @@ vx_out   resq 1                 ; nilai dari luar loop yang udah disebar: node, 
 vx_nout  resd 1
 vx_w     resd 1                 ; byte per lajur
 vx_vf    resd 1
+vx_size  resd 1                 ; byte per register simd loop ini
 vx_fl    resd 1                 ; bendera node simd selebar vx_w
+vx_fl4   resd 1                 ; sama, tapi lajurnya 32 bit
+vec_max  resd 1                 ; byte per register simd paling banyak: 32 buat versi avx2, 16 biasanya
+vec_any  resd 1                 ; 1 = unit ini ada simdnya
 vx_edge  resd 1
 vx_none  resd 4
 vx_past  resd 1                 ; yang lagi dibandingin letaknya sesudah simpanannya
@@ -313,13 +317,17 @@ FUNC dep_ok, 16
     or eax, r13d
     test eax, eax
     jz .yes
-    cmp r13d, -16
+    mov ecx, [vec_max]              ; lajurnya ga mungkin lebih banyak dari ini
+    neg ecx
+    cmp r13d, ecx
     jle .yes
 .far_up:
-    cmp r12d, 16
+    cmp r12d, [vec_max]
     jge .yes
 .far_down:
-    cmp r13d, -16
+    mov ecx, [vec_max]
+    neg ecx
+    cmp r13d, ecx
     jle .yes
 .range:
     ; elemen yang disentuh ga pernah ketemu
@@ -1621,9 +1629,17 @@ FUNC vec_apply, 16
     je .w_ok
     mov ecx, FL_VEC | FL_L8
 .w_ok:
+    mov edx, FL_VEC
+    cmp dword [vx_size], 32
+    jne .y_ok
+    or ecx, FL_Y
+    or edx, FL_Y
+.y_ok:
     mov [vx_fl], ecx
+    mov [vx_fl4], edx
+    mov dword [vec_any], 1
     mov ecx, eax
-    mov eax, 16
+    mov eax, [vx_size]
     xor edx, edx
     div ecx
     mov [vx_vf], eax
@@ -1882,7 +1898,8 @@ FUNC vec_apply, 16
     jmp .l
 .red:
     ; penampungnya selalu lajur 32 bit
-    or byte [rbx + N_FL], FL_VEC
+    mov ecx, [vx_fl4]
+    or [rbx + N_FL], cl
     cmp r12d, O_PHI
     je .red_phi
     mov eax, [rbx + N_B]
@@ -2575,7 +2592,8 @@ FUNC vec_exit, 16
     jmp .mm_u
 .mm_1:
     ; lajur atas digabung ke lajur bawah, separo-separo
-    mov r14d, 8
+    mov r14d, [vx_size]
+    shr r14d, 1
 .mm_l:
     cmp r14d, [vx_w]
     jb .mm_r
@@ -2611,7 +2629,8 @@ FUNC vec_exit, 16
     mov edx, [L(0)]
     jmp .sum
 .red:
-    or byte [rsi + N_FL], FL_VEC
+    mov ecx, [vx_fl4]
+    or [rsi + N_FL], cl
     ND rcx, [rsi + N_A]
     mov [rcx + N_A], r15d
     mov r14d, 1
@@ -2620,7 +2639,8 @@ FUNC vec_exit, 16
     jae .red_1
     mov ecx, O_ADD
     call .vec_new
-    mov byte [rax + N_FL], FL_VEC
+    mov ecx, [vx_fl4]
+    mov [rax + N_FL], cl
     mov dword [rax + N_LO], INT_MIN
     mov dword [rax + N_HI], INT_MAX
     mov [L(0)], edx
