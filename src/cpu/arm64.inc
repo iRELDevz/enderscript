@@ -902,7 +902,7 @@ A_REG 26, r15, r15d, r15w, r15b, 15
 %endmacro
 
 %macro WIN 1-*
-    %define %%f iat_%1
+    %define %%f %[IATP]%1
     %assign %%n %0 - 1
     %if %%n > 8
         dd 0xD10083FF

@@ -1,0 +1,386 @@
+; penggerak backend. program dipecah jadi unit: paling banyak satu loop luar per unit.
+; di antara unit, isi variabel ada di memori, tapi jangkauannya (atau nilai pastinya) tetep diinget.
+
+%define UNIT_MAX 400
+
+BSS
+g_image      resq 1
+g_image_size resq 1
+v_base   resq 1
+irs_size resq 1
+data_len resd 1
+tmp_va   resd 1
+u_from   resd 1
+CODE
+
+; statement ecx -> eax = statement sesudahnya, edx = 1 kalo ada loop di dalamnya
+stmt_end:
+    push rbx
+    mov ebx, ecx
+    STMT rax, ecx
+    movzx edx, word [rax + S_KIND]
+    cmp edx, SK_IF
+    je .if
+    cmp edx, SK_FOR
+    je .body
+    cmp edx, SK_LOOPS
+    je .body
+    cmp edx, SK_GROUP
+    je .body
+    lea eax, [rbx + 1]
+    xor edx, edx
+    pop rbx
+    ret
+.body:
+    mov eax, [rax + S_PIECES]
+    jmp .scan
+.if:
+    mov eax, [rax + S_PIECES]
+    cmp eax, dword [g_nstmt]
+    jae .scan
+    mov ecx, eax
+    STMT rcx, ecx
+    cmp word [rcx + S_KIND], SK_ELSE
+    jne .scan
+    cmp [rcx + S_VAR], ebx
+    jne .scan
+    mov eax, [rcx + S_PIECES]
+.scan:
+    xor edx, edx
+    mov ecx, ebx
+.l:
+    cmp ecx, eax
+    jae .r
+    mov r8d, ecx
+    shl r8, 5
+    add r8, [g_stmts]
+    movzx r8d, word [r8 + S_KIND]
+    inc ecx
+    cmp r8d, SK_FOR
+    je .yes
+    cmp r8d, SK_LOOPS
+    jne .l
+.yes:
+    mov edx, 1
+.r:
+    pop rbx
+    ret
+
+; tempat tiap variabel: skalar 4 byte dulu, terus teks, terus array (rata 64)
+FUNC layout
+    xor edi, edi                    ; posisi
+    xor r12d, r12d                  ; putaran
+.pass:
+    xor ebx, ebx
+.v:
+    cmp ebx, dword [g_nvars]
+    jae .next_pass
+    VARP rsi, ebx
+    inc ebx
+    ; golongan: 0 angka, 1 teks, 2 array
+    xor eax, eax
+    mov ecx, 4
+    movzx edx, word [rsi + VR_TYPE]
+    cmp edx, TY_STR
+    jne .kind
+    mov eax, 1
+    mov ecx, 16
+.kind:
+    mov edx, [rsi + VR_ALEN]
+    test edx, edx
+    jz .kind_ok
+    mov eax, 2
+    lea ecx, [rbx - 1]
+    push rdx
+    call el_size
+    pop rdx
+    mov ecx, eax
+    imul ecx, edx
+    mov eax, 2
+.kind_ok:
+    cmp eax, r12d
+    jne .v
+    mov [rsi + VR_OFF], edi
+    add edi, ecx
+    cmp r12d, 2
+    jne .v
+    add edi, 63
+    and edi, -64
+    jmp .v
+.next_pass:
+    add edi, 63
+    and edi, -64
+    inc r12d
+    cmp r12d, 3
+    jb .pass
+    mov [data_len], edi
+    ENDF
+
+FUNC codegen, 16
+    call pool_compact
+    ; catatan per variabel
+    mov ebx, dword [g_nvars]
+    lea ecx, [rbx + 4]
+    shl ecx, 3 + 3
+    call mem_alloc
+    mov [av_range], rax
+    lea edx, [rbx * 8 + 32]
+    add rax, rdx
+    lea edx, [rbx * 4 + 16]
+%macro VTAB 1
+    mov [%1], rax
+    add rax, rdx
+%endmacro
+    VTAB cur
+    VTAB v_lo
+    VTAB v_hi
+    VTAB v_mark
+    VTAB v_touch
+    VTAB av_ver
+    VTAB av_rg
+    lea ecx, [rbx * 4 + 16]
+    call mem_alloc
+    mov [av_sz], rax
+    xor esi, esi
+.vars:
+    cmp esi, ebx
+    jae .vars_done
+    mov rax, [av_range]
+    mov dword [rax + rsi * 8], INT_MIN
+    mov dword [rax + rsi * 8 + 4], INT_MAX
+    VARP rax, esi
+    movzx eax, word [rax + VR_TYPE]
+    mov ecx, 4
+    cmp eax, TY_INT
+    je .sz
+    mov ecx, 1
+    cmp eax, TY_BOOL
+    je .sz
+    mov ecx, 16
+.sz:
+    mov rax, [av_sz]
+    mov [rax + rsi * 4], ecx
+    inc esi
+    jmp .vars
+.vars_done:
+    call layout
+    mov ecx, MAX_CF * CF_SIZE
+    call mem_alloc
+    mov [cf_stack], rax
+    ; arena node
+    mov eax, dword [g_nstmt]
+    add eax, dword [g_nparts]
+    add eax, dword [g_npieces]
+    cmp eax, 0x60000
+    jbe .ir_ok
+    mov eax, 0x60000
+.ir_ok:
+    shl eax, 10
+    add eax, 0x800000
+    mov [ir_cap], rax
+    mov ecx, eax
+    call mem_alloc
+    mov [ir], rax
+    ; image: cetakan + teks + kode
+    mov eax, dword [g_nstmt]
+    add eax, dword [g_npieces]
+    lea eax, [rax + rax * 2]
+    add eax, dword [g_nparts]
+    cmp eax, 0x400000
+    jbe .code_ok
+    mov eax, 0x400000
+.code_ok:
+    shl eax, 6
+    add eax, 0x100000
+    mov esi, eax                    ; paling banyak segini kodenya
+    mov rcx, [g_pool_len]
+    lea edi, [rcx + 31]
+    add edi, tp_end - tp_start
+    and edi, -16                    ; kode mulai di sini
+    lea ecx, [rsi + rdi + 0x20000]
+    call mem_alloc
+    mov [g_image], rax
+    lea rcx, [rax + rdi]
+    mov [o_base], rcx
+    mov [o_ptr], rcx
+    lea rcx, [rcx + rsi]
+    mov [o_lim], rcx
+    ; alamat variabel: sesudah jatah kode
+    lea eax, [rsi + rdi + T_RVA + 0x2FFFF]
+    and eax, -0x10000
+%ifdef CPU_ARM64
+    mov [data_va], eax
+%else
+    add eax, P_BASE
+    mov [data_va], eax
+%endif
+    add eax, [data_len]
+    mov [tmp_va], eax
+    mov dword [pool_va], tp_end - tp_start + IMG_VA
+    mov rcx, [g_image]
+    lea rdx, [tp_start]
+    mov r8d, tp_end - tp_start
+    call mem_copy
+    mov rcx, rax
+    mov rdx, [g_pool]
+    mov r8, [g_pool_len]
+    call mem_copy
+    mov dword [frame_max], 0
+    mov ecx, 0
+    call c_start
+
+    ; unit demi unit
+    xor ebx, ebx
+.unit:
+    cmp ebx, dword [g_nstmt]
+    jae .end
+    mov [L(0)], ebx
+.grow:
+    mov ecx, ebx
+    call stmt_end
+    mov ebx, eax
+    test edx, edx
+    jnz .full
+    cmp eax, dword [g_nstmt]
+    jae .full
+    sub eax, [L(0)]
+    cmp eax, UNIT_MAX
+    jb .grow
+.full:
+    mov ecx, [L(0)]
+    mov edx, ebx
+    call do_unit
+    jmp .unit
+.end:
+    call c_stop
+    ; pembuka diisi ulang, sekarang ukuran stacknya udah ketauan
+    push qword [o_ptr]
+    push qword [o_ptr]
+    mov rax, [o_base]
+    mov [o_ptr], rax
+    mov ecx, [frame_max]
+    add ecx, 15
+    and ecx, -16
+    cmp ecx, MAX_FRAME
+    ja too_large
+    call c_start
+    pop rax
+    pop rax
+    mov [o_ptr], rax
+    call finish_image
+    ENDF
+
+; satu unit: statement ecx..edx
+FUNC do_unit
+    mov esi, ecx
+    mov edi, edx
+    call ir_reset
+    mov rax, [cf_stack]
+    mov [cf_top], rax
+    mov dword [rax + CF_KIND], 0
+    mov dword [rax + CF_STMT], 0
+    mov dword [n_touch], 0
+    mov ecx, esi
+    mov edx, edi
+    call b_range
+    ; simpan yang berubah
+    xor esi, esi
+.s:
+    cmp esi, [n_touch]
+    jae .stored
+    mov rax, [v_touch]
+    mov ebx, [rax + rsi * 4]
+    inc esi
+    mov rax, [cur]
+    lea rax, [rax + rbx * 4]
+    mov edi, [rax]
+    mov dword [rax], 0
+    mov ecx, edi
+    add rcx, [ir]
+    mov edx, [rcx + N_LO]
+    mov rax, [v_lo]
+    mov [rax + rbx * 4], edx
+    mov r8d, [rcx + N_HI]
+    mov rax, [v_hi]
+    mov [rax + rbx * 4], r8d
+    cmp edx, r8d
+    je .s
+    mov eax, edi
+    call strip
+    cmp byte [rcx + N_OP], O_LOADV
+    jne .store
+    cmp [rcx + N_C], ebx
+    je .s
+    ; isi variabel lain: rumahnya bisa keburu ditimpa
+    or byte [rcx + N_FL], FL_NEAR
+.store:
+    mov ecx, O_STOREV
+    call nd_new
+    mov [rax + N_A], edi
+    mov [rax + N_C], ebx
+    jmp .s
+.stored:
+    call ra_run
+    call emit_unit
+    ENDF
+
+; isi angka-angka di header
+FUNC finish_image
+    mov rax, [o_ptr]
+    sub rax, [g_image]
+%ifdef OS_WINDOWS
+    add eax, 511
+    and eax, -512
+%endif
+    mov [g_image_size], rax
+    mov esi, eax
+    mov ecx, [tmp_max]
+    shl ecx, 4
+    add ecx, [data_len]
+    add ecx, 16
+    mov edi, ecx                    ; byte variabel
+    mov rbx, [g_image]
+    mov r12d, [data_va]
+%macro HPUT 2
+    mov rcx, rbx
+    add rcx, %1 - tp_start
+    mov [rcx], %2
+%endmacro
+%ifdef OS_WINDOWS
+%ifndef CPU_ARM64
+    sub r12d, P_BASE
+%endif
+    mov rax, [o_base]
+    sub rax, rbx
+    add eax, T_RVA - P_HEAD
+    HPUT tp_entry, eax
+    lea eax, [rsi - P_HEAD]
+    HPUT tp_code_size, eax
+    HPUT tp_text_raw, eax
+    lea eax, [r12 - T_RVA]
+    HPUT tp_text_vsize, eax
+    HPUT tp_data_rva, r12d
+    HPUT tp_data_size, edi
+    lea eax, [r12 + rdi + 0xFFFF]
+    and eax, -0x10000
+    HPUT tp_image_size, eax
+%else
+%ifdef CPU_ARM64
+    add r12d, P_BASE
+%endif
+    mov rax, [o_base]
+    sub rax, rbx
+    add eax, P_BASE + T_RVA
+    HPUT tp_entry, eax
+    HPUT tp_text_vsize, esi
+    HPUT tp_data_rva, r12d
+    HPUT tp_data_size, edi
+%ifdef CPU_X86
+    HPUT tp_text_vsize + 4, esi
+    HPUT tp_data_rva + 4, r12d
+%else
+    HPUT tp_text_vsize + 8, esi
+    HPUT tp_data_rva + 8, r12d
+%endif
+%endif
+    ENDF

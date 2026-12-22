@@ -652,7 +652,7 @@ X_NAT bl, 1, 3
 
 ; stdcall: argumen ditulis ke area bawah frame, callee yang bersihin
 %macro WIN 1-*
-    %define %%f iat_%1
+    %define %%f %[IATP]%1
     %assign %%i 0
     %rep %0 - 1
         %rotate 1
@@ -705,7 +705,7 @@ X_NAT bl, 1, 3
 ; paling banyak satu argumen &[...] per panggilan
 %macro SYS 1-*
     %assign %%nr NR_%1
-    MOV [vsb], ebx
+    MOV [VSB], ebx
     %assign %%n %0 - 1
     %rep %%n
         %rotate 1
@@ -736,7 +736,7 @@ X_NAT bl, 1, 3
     %endrep
     MOV eax, %%nr
     INT 0x80
-    MOV ebx, [vsb]
+    MOV ebx, [VSB]
 %endmacro
 
 %macro ENTRY 0

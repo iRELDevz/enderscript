@@ -16,7 +16,10 @@ default rel
 %include "cpu/x64.inc"
 %endif
 
+%define IATP iat_
+%define VSB vsb
 %include "defs.inc"
+%include "opt/ir.inc"
 %include "os/image.inc"
 
 %ifdef CPU_X86
@@ -46,7 +49,17 @@ CODE
 %include "front/lexer.asm"
 %include "front/parser.asm"
 %include "front/sema.asm"
-%include "back/stub.asm"
+%include "rt/program.asm"
+%include "opt/ir.asm"
+%include "opt/build.asm"
+%include "opt/ra.asm"
+%include "emit/common.asm"
+%ifdef CPU_ARM64
+%include "emit/arm64.asm"
+%else
+%include "emit/x86.asm"
+%endif
+%include "opt/unit.asm"
 %include "front/main.asm"
 
     ALIGN_CODE
