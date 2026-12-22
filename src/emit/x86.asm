@@ -1885,6 +1885,19 @@ FUNC c_value, 16
     jmp .store
 
 .cmp:
+    ; kebalikan bool: x ^ 1
+    call cmp_flip
+    jz .cmp_neg
+    mov ecx, r12d
+    mov edx, esi
+    call mov_rn
+    mov ecx, r12d
+    call rm_reg
+    mov ecx, 6
+    mov edx, 1
+    call alu_mi
+    jmp .store
+.cmp_neg:
     ; x < 0: tinggal ambil bit tandanya
     cmp word [rbx + N_AUX], C_LT
     jne .cmp_set

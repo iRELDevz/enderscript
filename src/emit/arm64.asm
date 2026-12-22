@@ -999,6 +999,18 @@ FUNC c_value, 16
     jmp .store
 
 .cmp:
+    ; kebalikan bool: x ^ 1
+    call cmp_flip
+    jz .cmp_neg
+    mov ecx, esi
+    mov edx, SCRATCH
+    call reg_of
+    shl eax, 5
+    or eax, r12d
+    or eax, 0x52000000
+    call o4
+    jmp .store
+.cmp_neg:
     ; x < 0: tinggal ambil bit tandanya
     cmp word [rbx + N_AUX], C_LT
     jne .cmp_set

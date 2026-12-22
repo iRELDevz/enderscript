@@ -8,7 +8,7 @@
 %define PT_HI   16
 %define PT_CNT  20
 %define PT_NEXT 24
-%define PT_SAFE 28              ; 1 = cek batas arraynya dipindah ke sebelum loop
+%define PT_SAFE 28              ; 1 = cek batas arraynya dipindah ke sebelum loop, 2 = counternya dibuang
 %define PT_SIZE 32
 %define MAX_PT  8192
 %define MAX_RF  16384
