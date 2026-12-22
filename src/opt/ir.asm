@@ -1496,8 +1496,82 @@ FUNC mk_r, 32
     mov r12d, O_XOR
     jmp .again
 .sel_3:
-    ; x + y kalo benar, x kalo salah = x + (y atau 0)
+    cmp byte [rsi + N_OP], O_CMP
+    jne .sel_abs_no
+    ND rcx, [rsi + N_B]
+    cmp byte [rcx + N_OP], O_CONST
+    jne .sel_abs_no
+    cmp dword [rcx + N_LO], 0
+    jne .sel_abs_no
+    ; |v % m| = |v| % m, sisa negatifnya jadi ga usah diurus
+    mov edi, r14d
+    mov ebx, r15d
+    movzx eax, word [rsi + N_AUX]
+    cmp eax, C_LT
+    je .abs_1
+    cmp eax, C_LE
+    je .abs_1
+    cmp eax, C_GT
+    ja .sel_abs_no
+    cmp eax, C_GE
+    jb .sel_abs_no
+    xchg edi, ebx
+.abs_1:
+    mov eax, [rsi + N_A]
+    call strip
+    mov edx, eax
+    mov eax, ebx
+    call strip
+    cmp eax, edx
+    jne .sel_abs_no
+    cmp byte [rcx + N_OP], O_MOD
+    jne .sel_abs_no
+    mov ebx, [rcx + N_A]
+    ND rcx, [rcx + N_B]
+    cmp byte [rcx + N_OP], O_CONST
+    jne .sel_abs_no
+    mov r8d, [rcx + N_LO]
+    mov eax, edi
+    call strip
+    cmp byte [rcx + N_OP], O_NEG
+    jne .sel_abs_no
+    mov eax, [rcx + N_A]
+    call strip
+    cmp eax, edx
+    jne .sel_abs_no
+    cmp r8d, 0
+    jle .sel_abs_no
+    lea eax, [r8 - 1]
+    mov r12d, O_AND
+    test eax, r8d
+    jz .abs_2
+    ; -2147483648 ga punya kebalikan, cuma aman kalo m pangkat dua
+    ND rcx, ebx
+    cmp dword [rcx + N_LO], INT_MIN
+    je .sel_abs_no
+    mov eax, r8d
+    mov r12d, O_MOD
+.abs_2:
+    mov edi, eax
+    xor ecx, ecx
+    call mk_const
+    mov r14d, eax
+    IMK O_CMP, ebx, r14d, 0, C_LT
+    mov r14d, eax
+    IMK O_NEG, ebx, 0, 0
+    mov r15d, eax
+    IMK O_SEL, r14d, r15d, ebx
+    mov r13d, eax
+    mov ecx, edi
+    call mk_const
+    mov r14d, eax
+    xor r15d, r15d
+    xor ebx, ebx
+    jmp .again
+.sel_abs_no:
+    mov r12d, O_SEL
     BASE_B
+    ; x + y kalo benar, x kalo salah = x + (y atau 0)
     cmp byte [rdi + N_OP], O_ADD
     jne .sel_4
     mov eax, r15d
