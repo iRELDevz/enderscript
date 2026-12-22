@@ -17,6 +17,7 @@ lc_wide  resd 1         ; badan simdnya disalin berapa kali
 lc_vf    resd 1         ; putaran per salinan
 lc_while resd 1         ; akar kondisi keluarnya kalo loopnya jalan tanpa counter
 lc_more  resd 1         ; 1 = sisa putarannya dilanjutin salinan loop yang lain
+lc_trip  resd 1         ; kondisi keluar yang udah kehitung di jumlah putarannya (TR_*)
 lc_dep   resd 1         ; 1 = loop simdnya dibungkus if yang ngecek jarak
 lc_lane  resd 1         ; 1 = simd bertopeng: loop dalamnya boleh berenti beda-beda
 lc_fast  resd 1         ; 1 = cek batas array dipindah ke sebelum loop
@@ -29,14 +30,19 @@ ld_rec   resd 1
 CODE
 
 ; loop dari statement r12 (for / loops). badan = ecx..edx, r8d = jumlah putaran (node)
-FUNC b_loop, 80
+FUNC b_loop, 96
     mov eax, [fc_arm]
     mov [L(48)], eax
     mov dword [fc_arm], 0
+    mov eax, [b_trip]
+    mov [L(80)], eax
+    mov dword [b_trip], 0
     mov [L(0)], ecx
     mov [L(4)], edx
     mov r15d, r8d
     ; takedata
+    cmp dword [L(48)], 0
+    jne .no_take
     mov eax, [r12 + S_MODETOK]
     test eax, eax
     jz .no_take
@@ -63,6 +69,20 @@ FUNC b_loop, 80
     call scan_mod
     mov esi, eax
     mov edi, edx
+    ; kondisi keluarnya bisa dihitung duluan?
+    mov eax, [L(48)]
+    test eax, 3
+    jnz .no_trip
+    mov [tr_var], r14d
+    mov eax, [L(80)]
+    mov [tr_chain], eax
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    mov r8d, r15d
+    call tr_make
+    test eax, eax
+    jnz .trip
+.no_trip:
     ; udah diputusin mau diapain?
     mov r13d, 1
     xor ebx, ebx
@@ -102,6 +122,42 @@ FUNC b_loop, 80
     mov [lc_end], eax
     call loop_core
     jmp .ret
+
+.trip:
+    mov r13d, [bl_path]
+    mov eax, [tr_from]
+    mov [L(0)], eax
+    mov eax, [tr_blk]
+    mov [L(80)], eax
+    mov ecx, [tr_c0]
+    ND rax, ecx
+    cmp byte [rax + N_OP], O_CONST
+    jne .t_guard
+    cmp dword [rax + N_LO], 0
+    jne .ret
+    call .t_loop
+    jmp .t_done
+.t_guard:
+    mov edx, edi
+    mov r8d, esi
+    call b_if
+    call b_else
+    call .t_loop
+    call b_endif
+.t_done:
+    mov [bl_path], r13d
+    jmp .ret
+.t_loop:
+    call tr_trip
+    mov r8d, eax
+    lea eax, [r13d + 0x40000000]
+    mov [bl_path], eax
+    mov dword [fc_arm], 4
+    mov eax, [L(80) + 8]
+    mov [b_trip], eax
+    mov ecx, [L(0) + 8]
+    mov edx, [L(4) + 8]
+    jmp b_loop
 
 .while:
     ; terakhir kali udah kebukti, dan ga ada tebakan yang meleset: badannya boleh disalin dua kali
@@ -199,6 +255,22 @@ FUNC b_loop, 80
     mov ebx, [bl_path]
     lea eax, [rbx + rbx * 4 + 1]
     mov [bl_path], eax
+    ; putarannya bisa minus? dijadiin 0 dulu, bagi-baginya jadi geseran doang
+    ND rcx, r15d
+    cmp dword [rcx + N_LO], 0
+    jge .u_pos
+    xor ecx, ecx
+    call mk_const
+    mov [L(20)], eax
+    MK O_CMP, r15d, eax, 0, C_GT
+    MK O_SEL, eax, r15d, [L(20)]
+    ND rcx, r15d
+    mov r8d, [rcx + N_HI]
+    mov ecx, eax
+    xor edx, edx
+    call mk_pi_range
+    mov r15d, eax
+.u_pos:
     mov ecx, 1
     call mk_const
     mov [L(20)], eax
@@ -223,6 +295,8 @@ FUNC b_loop, 80
     mov [L(68)], eax
     mov eax, [dr_cnt]
     mov [L(72)], eax
+    mov eax, [dr_n]
+    mov [L(84)], eax
     call .hold
     mov [L(76)], edx
     mov ecx, edx
@@ -236,6 +310,7 @@ FUNC b_loop, 80
     xor eax, eax
     mov [dr_cond], eax
     mov [dr_cnt], eax
+    mov [dr_n], r15d
 .parts:
     mov r8d, r15d
     mov edx, [L(36)]
@@ -320,6 +395,8 @@ FUNC b_loop, 80
     mov [dr_cond], eax
     mov eax, [L(72)]
     mov [dr_cnt], eax
+    mov eax, [L(84)]
+    mov [dr_n], eax
     call b_else
     call b_endif
     call .stopped
@@ -456,6 +533,8 @@ FUNC b_loop, 80
 .version:
     push rax
     mov [fc_arm], eax
+    mov ecx, [L(80) + 16]
+    mov [b_trip], ecx
     lea ecx, [r13 + r13 * 4]
     add ecx, eax
     mov [bl_path], ecx
@@ -523,11 +602,15 @@ FUNC b_loop, 80
     mov [lc_hi], eax
     jmp loop_core
 .set2:
+    mov ecx, [L(80) + 32]
+    mov [lc_trip], ecx
     mov ecx, [L(0) + 32]
     mov edx, [L(4) + 32]
     mov eax, [L(48) + 32]
     jmp .set_go
 .set:
+    mov ecx, [L(80) + 8]
+    mov [lc_trip], ecx
     mov ecx, [L(0) + 8]
     mov edx, [L(4) + 8]
     mov eax, [L(48) + 8]
@@ -549,7 +632,9 @@ FUNC b_loop, 80
     ret
 
 ; satu loop beneran, isinya dari lc_*
-FUNC loop_core, 136
+FUNC loop_core, 144
+    mov eax, [lc_trip]
+    mov [L(136)], eax
     mov eax, [lc_more]
     mov [L(128)], eax
     mov eax, [lc_dep]
@@ -591,6 +676,7 @@ FUNC loop_core, 136
     mov r15d, [lc_count]
     mov r14d, [lc_var]
     mov dword [L(16)], 0
+    mov dword [L(140)], 0
     mov eax, r15d
     add rax, [ir]
     cmp dword [rax + N_HI], 1
@@ -605,6 +691,17 @@ FUNC loop_core, 136
     mov r8d, [L(8)]
     call b_if
     mov dword [L(16)], 1
+    ; ga ada break sama jumlahnya ga mungkin minus: rumus yang ngikutin counter kepake juga kalo loopnya dilewat
+    ND rax, r15d
+    cmp dword [rax + N_LO], 0
+    jl .guarded
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    mov r8d, SK_BREAK
+    call has_jump
+    xor eax, 1
+    mov [L(140)], eax
+.guarded:
     mov ecx, r15d
     mov edx, 1
     mov r8d, INT_MAX
@@ -621,6 +718,8 @@ FUNC loop_core, 136
     add rax, [ir]
     cmp dword [rax + N_HI], 1
     jne .real
+    cmp dword [L(136)], 0
+    jne .real
     mov ecx, [L(0)]
     mov edx, [L(4)]
     mov r8d, SK_BREAK
@@ -630,6 +729,7 @@ FUNC loop_core, 136
     mov eax, [L(64)]
     mov [L(32)], eax
     call .bodies
+    mov dword [L(140)], 0
     jmp .close
 .real:
     mov eax, [ver_no]
@@ -654,12 +754,18 @@ FUNC loop_core, 136
     xor edx, edx
     call rg_open
     ; phi buat tiap variabel yang berubah di dalam, sesudahnya nomor tebakan jangkauannya
+    ; (yang ngikutin counter ga butuh phi: phi-nya 0, terus nilai di kepala putaran sama nilai awalnya)
     mov ecx, [rbx + CF_N]
-    lea ecx, [ecx * 8 + 8]
+    shl ecx, 4
+    add ecx, 8
     call ir_bytes
     mov rdi, rax
     sub rax, [ir]
     mov [rbx + CF_PHI], eax
+    ND rcx, [rbx + CF_MARK]
+    mov edx, [rbx + CF_N]
+    lea eax, [rax + rdx * 4]
+    mov [rcx + N_LO], eax           ; tebakannya, buat ln_check
     xor esi, esi
 .phis:
     cmp esi, [rbx + CF_N]
@@ -676,6 +782,9 @@ FUNC loop_core, 136
 .phi_var:
     movzx eax, word [rax + VR_TYPE]
     mov [L(28)], eax
+    call .iv_slot
+    jnz .phi_next
+    mov ecx, [L(24)]
     mov rax, [cur]
     mov ecx, [rax + rcx * 4]
     call phi_head
@@ -745,6 +854,7 @@ FUNC loop_core, 136
     mov ecx, [rbx + CF_MARK]
     add rcx, [ir]
     mov [rcx + N_C], eax
+    call .iv_heads
     mov eax, [L(124)]
     add [ln_on], eax                ; isinya jangan diapa-apain dulu
     call .bodies
@@ -796,13 +906,23 @@ FUNC loop_core, 136
     cmp eax, [L(88)]
     jne .test_go
     mov dword [L(48)], 1
+    mov eax, [L(136)]
+    test eax, eax
+    jz .for_end
+    add rax, [ir]
+    mov eax, [rax + TR_LAST]
+    jmp .for_set
+.for_end:
     mov ecx, -1
     call mk_const
     MK O_ADD, [L(20)], eax, 0
+.for_set:
     mov ecx, r14d
     mov rdx, [cur]
     mov [rdx + rcx * 4], eax
 .test_go:
+    call .iv_ends
+    call .tr_check
     mov ecx, [L(44)]
     mov rdx, rbx
     call b_br_if
@@ -859,6 +979,7 @@ FUNC loop_core, 136
     mov r9d, [rax + N_HI]
     mov ecx, [L(24)]
     call phi_check
+    call .iv_find
 .latch_n:
     inc esi
     jmp .latch_l
@@ -970,7 +1091,10 @@ FUNC loop_core, 136
     jz .apply
     call ln_make
     test eax, eax
-    jz .no_simd
+    jnz .apply
+    cmp dword [pl_again], 0
+    jne .exit
+    jmp .no_simd
 .apply:
     mov eax, [L(132)]
     add eax, eax
@@ -1062,16 +1186,371 @@ FUNC loop_core, 136
     mov ecx, dword [g_nvars]
     mov edx, r12d
     call var_write
+    call .iv_stop
 .close:
     cmp dword [L(16)], 0
     je .ret
     call b_else
     call b_endif
+    cmp dword [L(140)], 0
+    je .ret
+    mov r12d, [L(20)]
+    call .iv_stop
 .ret:
     ; isinya bisa punya loop sendiri. salinan berikutnya tetep loop yang ini
     mov eax, [L(80)]
     mov [bl_stmt], eax
     ENDF
+
+; ---- variabel yang tiap putaran naik / turun satu (i = i + 1) itu cuma nama lain dari counter:
+; isinya nilai awal + counter - 1, jadi ga usah phi sendiri. ketauannya dari bangunan sebelumnya,
+; dibuktiin lagi di ujung putaran
+
+; slot esi (variabel L(24)) ngikutin counter? nz kalo iya, phi-nya ga usah
+.iv_slot:
+    cmp dword [L(28) + 8], TY_BOOL
+    je .iv_no
+    cmp dword [L(120) + 8], 0
+    jne .iv_no
+    mov edx, [L(24) + 8]
+    cmp edx, r14d
+    je .iv_no
+    mov ecx, [L(80) + 8]
+    call pt_get
+    test rax, rax
+    jz .iv_no
+    cmp dword [rax + PT_SAFE], 0
+    jne .iv_known
+    ; jumlah putarannya udah dihitung dari dia: ga usah nunggu ketauan lagi
+    mov edx, [L(24) + 8]
+    mov r8d, [L(136) + 8]
+    call tr_has
+    test ecx, ecx
+    jz .iv_no
+    mov [rax + PT_SAFE], ecx
+.iv_known:
+    mov ecx, [rax + PT_SAFE]
+    inc ecx
+    test ecx, 1
+    jnz .iv_no
+    mov rcx, rax
+    sub rcx, [pt_tab]
+    mov edx, [rbx + CF_N]
+    add edx, esi
+    mov [rdi + rdx * 4], ecx
+    add edx, [rbx + CF_N]
+    add edx, [rbx + CF_N]
+    push rax
+    push rax
+    mov ecx, [L(24) + 24]
+    push rdx
+    push rdx
+    call var_read
+    pop rdx
+    pop rdx
+    mov [rdi + rdx * 4], eax
+    pop rcx
+    pop rcx
+    add rax, [ir]
+    mov edx, [rax + N_LO]
+    mov r8d, [rax + N_HI]
+    call pt_union
+    mov eax, 1
+    test eax, eax
+    ret
+.iv_no:
+    xor eax, eax
+    test eax, eax
+    ret
+
+; slot esi: ngikutin counter? nz kalo iya, rcx = entrinya
+.iv_is:
+    mov eax, [rbx + CF_PHI]
+    add rax, [ir]
+    cmp dword [rax + rsi * 4], 0
+    jne .iv_no
+    mov ecx, [rbx + CF_N]
+    add ecx, esi
+    mov ecx, [rax + rcx * 4]
+    test ecx, ecx
+    jz .iv_no
+    add rcx, [pt_tab]
+    ret
+
+; nilainya di kepala putaran, counternya baru aja dibikin
+.iv_heads:
+    xor esi, esi
+.ih_l:
+    cmp esi, [rbx + CF_N]
+    jae .ih_r
+    call .iv_is
+    jz .ih_n
+    mov [L(52) + 8], rcx
+    mov edx, [L(32) + 8]
+    call .iv_at
+    mov rcx, [L(52) + 8]
+    ; jangkauan aslinya ga kegedean? pakai itu aja
+    ND rax, [L(28) + 8]
+    mov edx, [rax + N_LO]
+    mov r8d, [rax + N_HI]
+    cmp edx, INT_MIN
+    je .ih_guess
+    cmp r8d, INT_MAX
+    je .ih_guess
+    call pt_union
+    mov rcx, [L(52) + 8]
+.ih_guess:
+    mov edx, [rcx + PT_LO]
+    mov r8d, [rcx + PT_HI]
+    mov ecx, [L(28) + 8]
+    call mk_pi_range
+    mov edx, [rbx + CF_N]
+    add edx, edx
+    add edx, esi
+    mov [rdi + rdx * 4], eax
+    mov edx, eax
+    mov eax, [rbx + CF_SLOT]
+    add rax, [ir]
+    mov ecx, [rax + rsi * 4]
+    call var_write
+.ih_n:
+    inc esi
+    jmp .ih_l
+.ih_r:
+    ret
+
+; loopnya berenti pas counternya r12d: isi variabelnya juga dari situ
+.iv_stop:
+    xor esi, esi
+.is_l:
+    cmp esi, [rbx + CF_N]
+    jae .ih_r
+    call .iv_is
+    jz .is_n
+    mov [L(52) + 8], rcx
+    mov edx, r12d
+    call .iv_at
+    mov eax, [rbx + CF_SLOT]
+    add rax, [ir]
+    mov ecx, [rax + rsi * 4]
+    call var_write
+.is_n:
+    inc esi
+    jmp .is_l
+
+; isi slot esi (entrinya di L(52)) pas counternya node edx -> edx, dicatet juga di L(28)
+.iv_at:
+    push rdx
+    mov eax, [rbx + CF_PHI]
+    add rax, [ir]
+    mov edx, [rbx + CF_N]
+    lea edx, [edx + edx * 2]
+    add edx, esi
+    mov edx, [rax + rdx * 4]
+    mov rcx, [L(52) + 24]
+    cmp dword [rcx + PT_SAFE], 1
+    jne .ia_down
+    MK O_SUB, edx, [L(64) + 24], 0
+    pop r8
+    MK O_ADD, eax, r8d, 0
+    jmp .ia_r
+.ia_down:
+    MK O_ADD, edx, [L(64) + 24], 0
+    pop r8
+    MK O_SUB, eax, r8d, 0
+.ia_r:
+    mov [L(28) + 16], eax
+    mov edx, eax
+    ret
+
+; ujung putaran: beneran jadi nilai putaran berikutnya? yang keluar loop langsung dihitung dari ujungnya
+.iv_ends:
+    xor esi, esi
+.ie_l:
+    cmp esi, [rbx + CF_N]
+    jae .ih_r
+    call .iv_is
+    jz .ie_n
+    mov [L(52) + 8], rcx
+    mov edx, [rbx + CF_N]
+    add edx, edx
+    add edx, esi
+    mov edi, [rax + rdx * 4]
+    mov eax, [rbx + CF_SLOT]
+    add rax, [ir]
+    mov ecx, [rax + rsi * 4]
+    mov [L(24) + 8], ecx
+    mov rax, [cur]
+    mov ecx, [rax + rcx * 4]
+    mov edx, edi
+    call iv_diff
+    mov rcx, [L(52) + 8]
+    test eax, eax
+    jz .ie_bad
+    mov eax, [L(60) + 8]
+    imul eax, [rcx + PT_SAFE]
+    cmp eax, edx
+    jne .ie_bad
+    ; jangkauannya kalo dipersempit dari tebakan harus kebukti juga
+    ND rax, edi
+    cmp byte [rax + N_OP], O_CONST
+    je .ie_rng
+    cmp byte [rax + N_OP], O_PI
+    jne .ie_out
+    ; (dari rumusnya aja udah masuk tebakan: beres)
+    mov eax, edi
+    call strip
+    mov rax, rcx
+    mov rcx, [L(52) + 8]
+    call .ie_in
+    jz .ie_out
+.ie_rng:
+    mov edx, [L(24) + 8]
+    mov rax, [cur]
+    mov eax, [rax + rdx * 4]
+    add rax, [ir]
+    call .ie_in
+    jz .ie_out
+    mov r8, rcx
+    mov edx, [L(24) + 8]
+    mov rax, [cur]
+    mov ecx, [rax + rdx * 4]
+    mov edx, edi
+    xor r9d, r9d
+    call phi_check
+.ie_out:
+    mov edx, [L(20) + 8]
+    call .iv_at
+    mov ecx, [L(24) + 8]
+    call var_write
+    jmp .ie_n
+.ie_bad:
+    mov dword [rcx + PT_SAFE], 2
+    mov dword [pl_again], 1
+.ie_n:
+    inc esi
+    jmp .ie_l
+; jangkauan node rax masuk semua ke tebakan rcx? z kalo iya
+.ie_in:
+    mov edx, [rax + N_LO]
+    cmp edx, [rcx + PT_LO]
+    jl .ie_far
+    mov edx, [rax + N_HI]
+    cmp edx, [rcx + PT_HI]
+    jg .ie_far
+    xor eax, eax
+    test eax, eax
+.ie_far:
+    ret
+
+; jumlah putarannya dihitung dari variabel yang naik / turun rata: beneran rata?
+.tr_check:
+    mov eax, [L(136) + 8]
+    test eax, eax
+    jz .if_r
+    add rax, [ir]
+    mov r12, rax
+    mov eax, [r12 + TR_N]
+    mov [L(28) + 8], eax
+    lea r13, [r12 + TR_LIST]
+.tc_l:
+    dec dword [L(28) + 8]
+    js .tc_next
+    xor esi, esi
+.tc_slot:
+    cmp esi, [rbx + CF_N]
+    jae .tc_bad
+    mov eax, [rbx + CF_SLOT]
+    add rax, [ir]
+    mov eax, [rax + rsi * 4]
+    cmp eax, [r13]
+    je .tc_var
+    inc esi
+    jmp .tc_slot
+.tc_var:
+    call .iv_is
+    jz .tc_phi
+    mov eax, [rcx + PT_SAFE]
+    cmp eax, [r13 + 4]
+    je .tc_ok
+    jmp .tc_bad
+.tc_phi:
+    mov eax, [rbx + CF_PHI]
+    add rax, [ir]
+    mov edx, [rax + rsi * 4]
+    test edx, edx
+    jz .tc_bad
+    ; tebakannya masih konstan: badannya pakai angkanya
+    ND rcx, edx
+    mov ecx, [rcx + N_LO]
+    ND rax, edx
+    cmp ecx, [rax + N_HI]
+    jne .tc_diff
+    call mk_const
+    mov edx, eax
+.tc_diff:
+    mov ecx, [r13]
+    mov rax, [cur]
+    mov ecx, [rax + rcx * 4]
+    call iv_diff
+    test eax, eax
+    jz .tc_bad
+    mov eax, [L(60) + 8]
+    imul eax, [r13 + 4]
+    cmp eax, edx
+    je .tc_ok
+.tc_bad:
+    mov ecx, [r13 + 8]
+    add rcx, [pt_tab]
+    mov dword [rcx + PT_SAFE], 2
+    mov dword [pl_again], 1
+.tc_ok:
+    add r13, 12
+    jmp .tc_l
+.tc_next:
+    mov eax, [r12 + TR_NEXT]
+    test eax, eax
+    jz .if_r
+    add rax, [ir]
+    mov r12, rax
+    mov eax, [r12 + TR_N]
+    mov [L(28) + 8], eax
+    lea r13, [r12 + TR_LIST]
+    jmp .tc_l
+
+; phi slot esi (nilai putaran berikutnya L(24)) ternyata naik / turun bareng counter?
+.iv_find:
+    mov eax, [rbx + CF_PHI]
+    add rax, [ir]
+    mov edx, [rax + rsi * 4]
+    mov ecx, [rbx + CF_N]
+    add ecx, esi
+    mov ecx, [rax + rcx * 4]
+    add rcx, [pt_tab]
+    cmp dword [rcx + PT_SAFE], 0
+    jne .if_r
+    cmp dword [L(120) + 8], 0
+    jne .if_r
+    mov [L(52) + 8], rcx
+    mov ecx, [L(24) + 8]
+    call iv_diff
+    test eax, eax
+    jz .if_r
+    mov eax, 1
+    cmp edx, [L(60) + 8]
+    je .if_set
+    neg eax
+    neg edx
+    cmp edx, [L(60) + 8]
+    jne .if_r
+.if_set:
+    mov rcx, [L(52) + 8]
+    mov [rcx + PT_SAFE], eax
+    mov eax, 1
+    mov [pl_again], eax
+    mov [pl_new], eax
+.if_r:
+    ret
 
 ; variabel yang ga dibaca lagi sesudah loopnya: yang keluar nol aja
 .forget:
@@ -1086,10 +1565,23 @@ FUNC loop_core, 136
     VARP rax, ecx
     cmp dword [rax + VR_ALEN], 0
     jne .fg_l
+    cmp dword [L(124) + 8], 2
+    jne .fg_live
+    ; pencarian: yang ngikutin counter dihitung dari putaran terakhirnya (iv_stop)
+    push rcx
+    push rcx
+    dec esi
+    call .iv_is
+    lea esi, [esi + 1]
+    pop rcx
+    pop rcx
+    jnz .fg_zero
+.fg_live:
     mov edx, [L(80) + 8]
     mov r8d, [L(128) + 8]
     call lv_live
     jnz .fg_l
+.fg_zero:
     xor ecx, ecx
     call mk_const
     mov ecx, [rbx + CF_EDGE]
@@ -1137,6 +1629,21 @@ FUNC loop_core, 136
     mov eax, [L(88) + 32]
     call strip
     mov [L(88) + 32], eax
+    ; kondisi keluar yang udah kehitung pasti belum kena
+    mov esi, [L(136) + 32]
+.fact:
+    test esi, esi
+    jz .facts_ok
+    ND rax, esi
+    mov ecx, [rax + TR_LEAF]
+    call b_leaf
+    mov ecx, eax
+    ND rdx, esi
+    mov esi, [rdx + TR_NEXT]
+    mov edx, [rdx + TR_INV]
+    call refine
+    jmp .fact
+.facts_ok:
     cmp dword [L(36) + 32], 0
     je .body
     mov edx, [L(12) + 32]
@@ -1800,7 +2307,13 @@ FUNC loop_plan, 16
     mov ecx, r13d
     call ln_make
     test eax, eax
-    jz .r
+    jnz .lane_ok
+    cmp dword [pl_again], 0
+    je .r
+    mov [r12 + PT_LO], eax          ; belum jadi diputusin
+    mov [r12 + PT_CNT], eax
+    jmp .r
+.lane_ok:
     mov dword [pl_new], 1
     call vec_analyze
     mov ecx, eax

@@ -425,3 +425,635 @@ FUNC wh_ends, 40
     xor eax, eax
     test eax, eax
     ret
+
+; ---- selisih dua nilai
+
+IV_MAX equ 12
+BSS
+iv_n    resd 1
+iv_c    resd 1                  ; jumlah konstantanya
+iv_fuel resd 1
+iv_tab  resd IV_MAX * 2         ; node, dikali berapa
+CODE
+
+; node ecx sama edx bedanya cuma konstanta? eax = 1 kalo iya, edx = bedanya (ecx - edx)
+FUNC iv_diff
+    mov esi, edx
+    xor eax, eax
+    mov [iv_n], eax
+    mov [iv_c], eax
+    mov dword [iv_fuel], 40
+    mov edx, 1
+    call iv_term
+    mov ecx, esi
+    mov edx, -1
+    call iv_term
+    xor eax, eax
+    cmp dword [iv_fuel], 0
+    jle .r
+    mov edx, [iv_n]
+    lea rcx, [iv_tab]
+.l:
+    test edx, edx
+    jz .ok
+    cmp dword [rcx + 4], 0
+    jne .r
+    add rcx, 8
+    dec edx
+    jmp .l
+.ok:
+    mov eax, 1
+.r:
+    mov edx, [iv_c]
+    ENDF
+
+; tambahin node ecx dikali edx ke daftarnya
+iv_term:
+    push rbx
+    push rsi
+    mov esi, edx
+.next:
+    dec dword [iv_fuel]
+    jle .r
+    mov eax, ecx
+    call strip
+    mov rbx, rcx
+    movzx ecx, byte [rbx + N_OP]
+    cmp ecx, O_CONST
+    je .const
+    cmp ecx, O_ADD
+    je .add
+    cmp ecx, O_SUB
+    je .sub
+    cmp ecx, O_NEG
+    je .neg
+    lea rcx, [iv_tab]
+    mov edx, [iv_n]
+.find:
+    test edx, edx
+    jz .new
+    cmp [rcx], eax
+    je .found
+    add rcx, 8
+    dec edx
+    jmp .find
+.new:
+    cmp dword [iv_n], IV_MAX
+    jae .full
+    inc dword [iv_n]
+    mov [rcx], eax
+    mov dword [rcx + 4], 0
+.found:
+    add [rcx + 4], esi
+.r:
+    pop rsi
+    pop rbx
+    ret
+.full:
+    mov dword [iv_fuel], 0
+    jmp .r
+.const:
+    mov eax, [rbx + N_LO]
+    imul eax, esi
+    add [iv_c], eax
+    jmp .r
+.sub:
+    mov ecx, [rbx + N_B]
+    mov edx, esi
+    neg edx
+    call iv_term
+    mov ecx, [rbx + N_A]
+    jmp .next
+.add:
+    mov ecx, [rbx + N_B]
+    mov edx, esi
+    call iv_term
+    mov ecx, [rbx + N_A]
+    jmp .next
+.neg:
+    neg esi
+    mov ecx, [rbx + N_A]
+    jmp .next
+
+; ---- jumlah putaran dari kondisi keluarnya
+
+; loops(n) yang diawali 'if i > n: break' (atau isinya cuma if i <= n: ..), kalo i-nya naik / turun rata:
+; berapa putaran sampai keluarnya bisa dihitung duluan, jadi loopnya loop biasa tanpa break.
+; yang dianggap rata itu kata bangunan sebelumnya (PT_SAFE variabelnya), dibuktiin lagi sama loop_core
+%define TR_NEXT 0               ; kondisi lain yang udah dibuang dari loop yang sama
+%define TR_LEAF 4               ; perbandingannya (node ekspresi)
+%define TR_INV  8               ; 1 = keluarnya kalo salah
+%define TR_LAST 12              ; node: isi variabel for pas loopnya abis
+%define TR_N    16
+%define TR_LIST 20              ; variabel, naiknya, entri tebakannya
+%define TR_MAX  4
+%define TR_SIZE (TR_LIST + TR_MAX * 12)
+
+BSS
+b_trip   resd 1                 ; buat b_loop berikutnya: kondisi yang udah dibuang
+tr_chain resd 1
+tr_var   resd 1                 ; variabel for-nya
+tr_inv   resd 1
+tr_part  resd 1                 ; 1 = kondisinya cuma sebagian, if-nya tetep ada
+tr_leaf  resd 1
+tr_n     resd 1
+tr_list  resd TR_MAX * 3
+tr_a     resd 1                 ; sisi yang makin gede, sisi yang makin kecil: node ekspresi terus node nilainya
+tr_b     resd 1
+tr_sa    resd 1                 ; naiknya masing-masing
+tr_sb    resd 1
+tr_cc    resd 1
+tr_cnt   resd 1                 ; node: jumlah putaran aslinya
+tr_blk   resd 1
+tr_c0    resd 1                 ; node: langsung keluar di putaran pertama?
+tr_t     resd 1                 ; node: hasilnya
+tr_from  resd 1
+CODE
+
+; ekspresi ecx naik berapa tiap putaran -> edx. eax = 0 kalo ga ketauan
+FUNC tr_slope
+    PART rbx, ecx
+    xor edi, edi
+    movzx eax, byte [rbx + V_KIND]
+    cmp eax, VK_INT
+    je .yes
+    cmp eax, VK_VAR
+    je .var
+    cmp eax, VK_EXPR
+    jne .no
+    movzx r12d, byte [rbx + V_NEG]
+    mov ecx, [rbx + V_DATA]
+    call tr_slope
+    test eax, eax
+    jz .no
+    mov edi, edx
+    cmp r12d, OP_NEG
+    je .neg
+    mov ecx, [rbx + V_DATA + 4]
+    call tr_slope
+    test eax, eax
+    jz .no
+    mov esi, edx
+    cmp r12d, OP_ADD
+    je .add
+    cmp r12d, OP_SUB
+    je .sub
+    mov eax, esi
+    or eax, edi
+    cmp r12d, OP_MUL
+    je .mul
+    ; bagi: cuma kalo dua-duanya tetap, sama pembaginya angka
+    test eax, eax
+    jnz .no
+    mov ecx, [rbx + V_DATA + 4]
+    call .int
+    jz .no
+    jmp .yes
+.mul:
+    test eax, eax
+    jz .yes
+    mov ecx, [rbx + V_DATA + 4]
+    call .int
+    jnz .scale
+    mov edi, esi
+    mov ecx, [rbx + V_DATA]
+    call .int
+    jz .no
+.scale:
+    cmp eax, 1024
+    ja .no
+    imul edi, eax
+    jmp .lim
+.neg:
+    neg edi
+    jmp .yes
+.sub:
+    neg esi
+.add:
+    add edi, esi
+.lim:
+    cmp edi, 1024
+    jg .no
+    cmp edi, -1024
+    jl .no
+.yes:
+    mov edx, edi
+    mov eax, 1
+    jmp .r
+.var:
+    mov esi, [rbx + V_DATA]
+    VARP rax, esi
+    cmp word [rax + VR_TYPE], TY_INT
+    jne .no
+    mov rax, [v_mark]
+    mov eax, [rax + rsi * 4]
+    cmp eax, [stamp]
+    je .moves
+    cmp esi, [tr_var]
+    jne .yes
+    inc edi
+    jmp .yes
+.moves:
+    cmp esi, [tr_var]
+    je .no
+    mov ecx, [bl_stmt]
+    mov edx, esi
+    call pt_get
+    test rax, rax
+    jz .no
+    mov edi, [rax + PT_SAFE]
+    lea ecx, [edi + 1]
+    test ecx, 1
+    jnz .no
+    ; dicatet, soalnya harus dibuktiin
+    mov ecx, [tr_n]
+    cmp ecx, TR_MAX
+    jae .no
+    inc dword [tr_n]
+    lea ecx, [ecx + ecx * 2]
+    lea rdx, [tr_list]
+    lea rdx, [rdx + rcx * 4]
+    mov [rdx], esi
+    mov [rdx + 4], edi
+    sub rax, [pt_tab]
+    mov [rdx + 8], eax
+    jmp .yes
+.no:
+    xor eax, eax
+.r:
+    ENDF
+; node ekspresi ecx angka positif? nz kalo iya, eax = isinya
+.int:
+    PART rax, ecx
+    cmp byte [rax + V_KIND], VK_INT
+    mov eax, [rax + V_DATA]
+    jne .int_no
+    cmp eax, 0
+    jg .int_r
+.int_no:
+    xor eax, eax
+.int_r:
+    test eax, eax
+    ret
+
+; cari perbandingan yang rata di kondisi ecx. eax = 1 kalo ketemu
+FUNC tr_find
+    mov esi, ecx
+    PART rbx, ecx
+    movzx eax, byte [rbx + V_KIND]
+    cmp eax, VK_CMP
+    je .cmp
+    mov edx, VK_OR
+    cmp dword [tr_inv], 0
+    je .pair
+    mov edx, VK_AND
+.pair:
+    cmp eax, edx
+    jne .no
+    mov dword [tr_part], 1
+    mov ecx, [rbx + V_DATA]
+    call tr_find
+    test eax, eax
+    jnz .r
+    mov ecx, [rbx + V_DATA + 4]
+    call tr_find
+    jmp .r
+.cmp:
+    mov eax, [tr_chain]
+.c_l:
+    test eax, eax
+    jz .c_ok
+    add rax, [ir]
+    cmp [rax + TR_LEAF], esi
+    je .no
+    mov eax, [rax + TR_NEXT]
+    jmp .c_l
+.c_ok:
+    mov [tr_leaf], esi
+    mov dword [tr_n], 0
+    movzx eax, byte [rbx + V_NEG]
+    dec eax
+    lea rcx, [cmp_conds]
+    movzx edi, byte [rcx + rax]
+    xor edi, [tr_inv]
+    mov esi, [rbx + V_DATA]
+    mov ecx, esi
+    call tr_slope
+    test eax, eax
+    jz .no
+    mov r12d, edx
+    mov ebx, [rbx + V_DATA + 4]
+    mov ecx, ebx
+    call tr_slope
+    test eax, eax
+    jz .no
+    mov r13d, edx
+    ; yang kiri dibikin yang makin gede
+    mov eax, r12d
+    sub eax, r13d
+    jz .no
+    jns .sides
+    xchg r12d, r13d
+    xchg esi, ebx
+    mov ecx, edi
+    call cond_swap
+    mov edi, eax
+    mov eax, r12d
+    sub eax, r13d
+.sides:
+    cmp r12d, 0
+    jl .no
+    cmp r13d, 0
+    jg .no
+    lea ecx, [eax - 1]
+    test ecx, eax
+    jnz .no
+    cmp edi, C_GE
+    je .set
+    cmp edi, C_GT
+    je .set
+    cmp edi, C_EQ
+    jne .no
+    cmp eax, 1
+    jne .no
+.set:
+    mov [tr_a], esi
+    mov [tr_b], ebx
+    mov [tr_sa], r12d
+    mov [tr_sb], r13d
+    mov [tr_cc], edi
+    mov eax, 1
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+
+; variabel edx dipake buat ngitung jumlah putaran di r8d (TR_*)? ecx = naiknya, 0 = engga. rax tetep
+tr_has:
+    push rax
+    push rbx
+.l:
+    xor ecx, ecx
+    test r8d, r8d
+    jz .r
+    ND rbx, r8d
+    mov r8d, [rbx + TR_NEXT]
+    mov ecx, [rbx + TR_N]
+.f:
+    test ecx, ecx
+    jz .l
+    cmp [rbx + TR_LIST], edx
+    je .yes
+    add rbx, 12
+    dec ecx
+    jmp .f
+.yes:
+    mov ecx, [rbx + TR_LIST + 4]
+.r:
+    pop rbx
+    pop rax
+    ret
+
+; badan ecx..edx (r8d = jumlah putarannya, tr_var, tr_chain) bisa dihitung? eax = 0 kalo engga.
+; tr_c0 = langsung keluar?, tr_from = badan yang baru. jumlah putarannya dari tr_trip
+FUNC tr_make, 16
+    mov [L(0)], ecx
+    mov [L(4)], edx
+    mov [tr_cnt], r8d
+    ND rax, r8d
+    cmp dword [rax + N_HI], 2
+    jl .no
+    cmp dword [tr_var], -1
+    je .form
+    cmp dword [rax + N_LO], 1
+    jl .no
+.form:
+    call wh_form
+    test eax, eax
+    jz .no
+    mov ebx, eax
+    shr eax, 31
+    mov [tr_inv], eax
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    mov r8d, -1
+    call scan_mod
+    mov ecx, [tr_var]
+    cmp ecx, -1
+    je .find
+    mov rax, [v_mark]
+    mov eax, [rax + rcx * 4]
+    cmp eax, [stamp]
+    je .no
+.find:
+    mov dword [tr_part], 0
+    mov ecx, ebx
+    and ecx, 0x7FFFFFFF
+    call tr_find
+    test eax, eax
+    jz .no
+    ; nilai di putaran pertama
+    mov dword [L(8)], 0
+    mov ecx, [tr_var]
+    cmp ecx, -1
+    je .eval
+    call var_read
+    mov [L(8)], eax
+    mov ecx, 1
+    call mk_const
+    mov edx, eax
+    mov ecx, [tr_var]
+    call var_write
+.eval:
+    mov ecx, [tr_a]
+    call b_expr
+    mov [tr_a], eax
+    mov r12d, eax
+    mov ecx, [tr_b]
+    call b_expr
+    mov [tr_b], eax
+    mov r13d, eax
+    ; ga boleh muter balik sebelum keluar: paling jauh lewat dikit dari sisi satunya, atau sebanyak putarannya
+    ND rsi, r12d
+    ND rdi, r13d
+    ND rbx, [tr_cnt]
+    mov ebx, [rbx + N_HI]
+    mov ecx, [tr_sa]
+    test ecx, ecx
+    jz .down
+    call .past
+    add ecx, [rdi + N_HI]
+    jno .down
+    mov ecx, [tr_sa]
+    IMULO ecx, ebx, .undo
+    add ecx, [rsi + N_HI]
+    jo .undo
+.down:
+    mov ecx, [tr_sb]
+    neg ecx
+    jz .fits
+    call .past
+    neg ecx
+    add ecx, [rsi + N_LO]
+    jno .fits
+    mov ecx, [tr_sb]
+    IMULO ecx, ebx, .undo
+    add ecx, [rdi + N_LO]
+    jo .undo
+.fits:
+    mov ecx, [tr_cc]
+    shl ecx, 8
+    or ecx, O_CMP
+    mov edx, r12d
+    mov r8d, r13d
+    xor r9d, r9d
+    call mk
+    mov [tr_c0], eax
+    ND rcx, [tr_cnt]
+    cmp dword [rcx + N_LO], 1
+    jge .block
+    mov ecx, 1
+    call mk_const
+    MK O_CMP, [tr_cnt], eax, 0, C_LT
+    MK O_OR, [tr_c0], eax, 0
+    mov [tr_c0], eax
+.block:
+    mov ecx, TR_SIZE
+    call ir_bytes
+    mov rdi, rax
+    sub rax, [ir]
+    mov [tr_blk], eax
+    mov eax, [tr_chain]
+    mov [rdi + TR_NEXT], eax
+    mov eax, [tr_leaf]
+    mov [rdi + TR_LEAF], eax
+    mov eax, [tr_inv]
+    mov [rdi + TR_INV], eax
+    mov ecx, [tr_n]
+    mov [rdi + TR_N], ecx
+    lea ecx, [ecx + ecx * 2]
+    lea rsi, [tr_list]
+    lea rdi, [rdi + TR_LIST]
+.copy:
+    test ecx, ecx
+    jz .copied
+    mov eax, [rsi]
+    mov [rdi], eax
+    add rsi, 4
+    add rdi, 4
+    dec ecx
+    jmp .copy
+.copied:
+    mov eax, [L(0)]
+    cmp dword [tr_part], 0
+    jne .from
+    add eax, 2
+    sub eax, [tr_inv]
+.from:
+    mov [tr_from], eax
+    mov eax, 1
+    jmp .r
+.undo:
+    mov ecx, [tr_var]
+    cmp ecx, -1
+    je .no
+    mov edx, [L(8)]
+    call var_write
+.no:
+    xor eax, eax
+.r:
+    ENDF
+; pas keluar paling jauh lewat ecx - 1 (kalo > atau <: ecx) dari sisi satunya
+.past:
+    cmp dword [tr_cc], C_GT
+    je .past_r
+    dec ecx
+.past_r:
+    ret
+
+; jumlah putarannya (yang langsung keluar udah disingkirin) -> eax
+FUNC tr_trip, 8
+    ND rcx, [tr_cnt]
+    mov r8d, [rcx + N_HI]
+    mov ecx, [tr_cnt]
+    mov edx, 1
+    call mk_pi_range
+    mov r14d, eax
+    MK O_SUB, [tr_b], [tr_a], 0
+    mov ebx, eax
+    xor esi, esi
+    cmp dword [tr_cc], C_GT
+    je .gap
+    mov ecx, -1
+    call mk_const
+    MK O_ADD, ebx, eax, 0
+    mov ebx, eax
+    inc esi
+.gap:
+    ; bedanya pasti >= 0, muat di int?
+    xor edi, edi
+    cmp dword [tr_cc], C_EQ
+    je .sign
+    ND rcx, [tr_b]
+    mov r8d, [rcx + N_HI]
+    ND rcx, [tr_a]
+    mov eax, r8d
+    sub eax, [rcx + N_LO]
+    jo .sign
+    sub eax, esi
+    cmp eax, 0
+    jl .sign
+    mov ecx, ebx
+    xor edx, edx
+    mov r8d, eax
+    call mk_pi_range
+    mov ebx, eax
+.sign:
+    mov ecx, [tr_sa]
+    sub ecx, [tr_sb]
+    cmp ecx, 1
+    je .less
+    call bit_no
+    MK O_SHR, ebx, 0, eax
+    mov ebx, eax
+.less:
+    ND rcx, ebx
+    cmp dword [rcx + N_LO], 0
+    jl .uns
+    MK O_CMP, ebx, r14d, 0, C_LT
+    jmp .min
+.uns:
+    MK O_CMP, ebx, r14d, 0, C_ULT
+.min:
+    mov edi, eax
+    mov ecx, 1
+    call mk_const
+    mov [L(0)], eax
+    MK O_ADD, ebx, eax, 0
+    MK O_SEL, edi, eax, r14d
+    ND rcx, r14d
+    mov r8d, [rcx + N_HI]
+    mov ecx, eax
+    mov edx, 1
+    call mk_pi_range
+    mov ebx, eax
+    ; variabel for: yang bikin keluar itu putaran sesudahnya, kecuali emang udah abis
+    cmp dword [tr_var], -1
+    je .r
+    mov edi, r14d
+    mov eax, [tr_chain]
+    test eax, eax
+    jz .last
+    add rax, [ir]
+    mov edi, [rax + TR_LAST]
+.last:
+    MK O_CMP, ebx, r14d, 0, C_LT
+    mov esi, eax
+    MK O_ADD, ebx, [L(0)], 0
+    MK O_SEL, esi, eax, edi
+    ND rcx, [tr_blk]
+    mov [rcx + TR_LAST], eax
+.r:
+    mov eax, ebx
+    ENDF

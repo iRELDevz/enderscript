@@ -261,6 +261,7 @@ dr_if   resd 1                  ; if pembungkus loop simdnya, region isinya, kon
 dr_rg   resd 1
 dr_cond resd 1
 dr_cnt  resd 1
+dr_n     resd 1                 ; node: banyak putarannya
 dr_list resd DR_MAX
 CODE
 FUNC dep_run, 40
@@ -309,8 +310,13 @@ FUNC dep_run, 40
     call fc_slope
     test eax, eax
     jz .back
+    mov [L(20)], edx
     cmp edx, edi
-    jne .back
+    je .want
+    add edx, edi
+    test edx, edx
+    jnz .back
+.want:
     mov r15d, 1
     mov [dr_want], r15d
     cmp dword [dr_on], 1
@@ -330,6 +336,8 @@ FUNC dep_run, 40
     mov ecx, 1
     call mk_const
     mov r14d, eax
+    cmp edi, [L(20)]
+    jne .meet
     mov ecx, eax
     mov eax, [rbx + N_A]
     call fc_eval
@@ -369,6 +377,7 @@ FUNC dep_run, 40
     mov ecx, eax
     call mk_const
     MK O_CMP, r12d, eax, 0, C_GE
+.or:
     MK O_OR, r14d, eax, 0
     ND rcx, eax
     cmp byte [rcx + N_OP], O_CONST
@@ -400,6 +409,41 @@ FUNC dep_run, 40
     jmp .out
 .many:
     xor r15d, r15d
+    jmp .out
+    ; yang satu naik yang satu turun: aman kalo sampai putaran terakhir belum ketemu, atau dari awal udah saling ngejauh
+.meet:
+    cmp edi, 1
+    je .m_up
+    xchg rbx, rsi
+.m_up:
+    mov ecx, [dr_n]
+    call .m_two
+    MK O_CMP, r12d, eax, 0, C_LT
+    mov [L(24)], eax
+    mov ecx, r14d
+    call .m_two
+    MK O_CMP, r12d, eax, 0, C_GT
+    mov r14d, [L(24)]
+    jmp .or
+; index dua-duanya pas counternya ecx -> r12d, eax
+.m_two:
+    push rcx
+    mov rdx, rbx
+    call .m_at
+    mov r12d, eax
+    pop rcx
+    mov rdx, rsi
+.m_at:
+    push rdx
+    mov eax, [rdx + N_A]
+    call fc_eval
+    pop rdx
+    push rax
+    mov ecx, [rdx + N_D]
+    call mk_const
+    pop rdx
+    MK O_ADD, edx, eax, 0
+    ret
 .out:
     mov eax, [L(12)]
     mov [ins_at], eax

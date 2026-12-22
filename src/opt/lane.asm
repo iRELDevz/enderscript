@@ -252,6 +252,7 @@ FUNC ln_check, 24
     mov dword [L(4)], 0             ; 1 = tinggal ngecek
 .pass:
     xor eax, eax
+    mov [L(16)], eax
     mov [ln_fp], eax
     mov [ln_msk], eax
     mov r14d, eax                   ; loop di dalamnya
@@ -413,7 +414,26 @@ FUNC ln_check, 24
     mov ecx, [rbx + N_B]
     call ln_head
     test eax, eax
+    jnz .exit_n
+    ; ga ada phi-nya: ngikutin counter. tiap lajur keluarnya beda-beda, jadi harus balik jadi phi biasa
+    ND rcx, edi
+    mov ecx, [rcx + N_D]
+    ND rdx, [rbx + N_B]
+    mov edx, [rdx + N_LO]
+    cmp ecx, -1
+    je .no
+    cmp edx, INT_MIN
+    je .no
+    lea eax, [rdx + rcx * 4]
+    ND rcx, eax
+    mov ecx, [rcx]
+    test ecx, ecx
     jz .no
+    mov dword [L(16)], 1
+    cmp dword [L(4)], 2
+    jne .exit_n
+    add rcx, [pt_tab]
+    mov dword [rcx + PT_SAFE], 2
 .exit_n:
     ND rax, edi
     mov edi, [rax + N_NEXT]
@@ -642,6 +662,16 @@ FUNC ln_check, 24
     xor eax, eax
     jmp .r
 .yes:
+    cmp dword [L(16)], 0
+    je .ok
+    ; semuanya udah cocok kecuali yang ngikutin counter: dibatalin, unitnya diulang
+    mov eax, [L(4)]
+    mov dword [L(4)], 2
+    cmp eax, 2
+    jne .pass
+    mov dword [pl_again], 1
+    jmp .no
+.ok:
     mov eax, 1
 .r:
     ENDF
