@@ -20,8 +20,11 @@ s_too_deep    db "expression is nested more than 1000 levels deep", 0
 s_too_long    db "expression has more than 2000 values and operators", 0
 s_exp_colon   db "expected ':' after the if condition", 0
 s_exp_block   db "expected an indented block after 'if'", 0
+s_exp_colon_w db "expected ':' after the while condition", 0
+s_exp_blk_whl db "expected an indented block after 'while'", 0
 s_unexp_ind   db "unexpected indentation", 0
 s_exp_cmp     db "expected 'is', '==', 'isnot', '!=', '<', '>', '<=' or '>=' in the if condition", 0
+s_exp_cmp_w   db "expected 'is', '==', 'isnot', '!=', '<', '>', '<=' or '>=' in the while condition", 0
 s_elif_no_if  db "'elif' must follow an 'if' block", 0
 s_many_elif   db "more than 2000 'elif' in one chain", 0
 s_exp_start   db "expected 'start.", 0
@@ -105,6 +108,8 @@ pg_tok   resd 1
 pg_rhs   resd 1
 pg_rtok  resd 1         ; token awal sisi kanan, sama banyak panggilan sebelumnya
 pg_rcall resd 1
+ps_while resd 1         ; 1 = lagi baca kondisi while
+ps_ncall resd 1         ; banyak panggilan sebelum index elemennya
 ps_ret   resq 1         ; lompatan dari return yang langsung di badan fungsi
 
 CODE
@@ -201,6 +206,7 @@ FUNC parse
     mov qword [ps_vn], 0
     mov qword [ps_gn], 0
     mov qword [ps_ret], 0
+    mov dword [ps_while], 0
     mov r12, [g_tokens]
     xor r13d, r13d
     xor r15d, r15d
@@ -247,6 +253,8 @@ FUNC parse
     je .for_stmt
     cmp eax, TK_LOOPS
     je .loops_stmt
+    cmp eax, TK_WHILE
+    je .while_stmt
     cmp eax, TK_IDENT
     je .var_stmt
     cmp eax, TK_PRINT
@@ -278,6 +286,8 @@ FUNC parse
     je .kw_name
     cmp eax, TK_LBRACK
     je .kw_name
+    cmp eax, TK_ADDEQ
+    jae .kw_name
     cmp eax, TK_DOT
     jne .bukan_kw
     movzx eax, word [rcx + 2 * T_SIZE]
@@ -632,7 +642,35 @@ FUNC parse
     je .elem_stmt
     cmp eax, TK_LPAREN
     je .call_stmt
+    cmp eax, TK_ADDEQ
+    jae .op_assign
     SYNERR s_exp_after_n
+    ; "nama += nilai" itu "nama = nama + (nilai)"
+.op_assign:
+    mov word [r14 + S_KIND], SK_ASSIGN
+    mov rax, [g_nroots]
+    mov [r14 + S_PARTS], eax
+    mov dword [r14 + S_NPARTS], 1
+    mov ecx, VK_VAR
+    mov edx, [r14 + S_TOK]
+    call new_node
+    call .op_right
+    call push_root
+    jmp .end_line
+; r13 = token += -= *=, eax = node kirinya -> eax = hasilnya
+.op_right:
+    push rax
+    push r13
+    inc r13
+    call parse_value
+    mov r8d, eax
+    pop r11
+    mov rax, r11
+    shl rax, 4
+    movzx r9d, word [r12 + rax]
+    add r9d, OP_ADD - TK_ADDEQ
+    pop rax
+    jmp new_op
 .call_stmt:
     dec r13
     mov word [r14 + S_KIND], SK_CALL
@@ -795,6 +833,8 @@ FUNC parse
     mov [r14 + S_PARTS], eax
     mov dword [r14 + S_NPARTS], 1
     inc r13
+    mov eax, [g_ncall]
+    mov [ps_ncall], eax
     call parse_value
     call push_root
     CUR
@@ -806,7 +846,44 @@ FUNC parse
     CUR
     cmp eax, TK_EQ
     je .es_eq
+    cmp eax, TK_ADDEQ
+    jae .es_op
     SYNERR s_exp_eq_elem
+    ; "a[i] += nilai": node indexnya dipake berdua
+.es_op:
+    mov rax, [g_nroots]
+    mov rdx, [g_roots]
+    mov ebx, [rdx + rax * 4 - 4]
+    mov eax, [g_ncall]
+    cmp eax, [ps_ncall]
+    je .es_op_go
+    ; indexnya manggil fungsi: dititipin dulu, biar manggilnya tetep sekali
+    mov word [r14 + S_KIND], SK_KEEP
+    mov rsi, r14
+    sub rsi, [g_stmts]
+    shr rsi, 5
+    mov edx, [r14 + S_TOK]
+    add r14, S_SIZE
+    mov word [r14 + S_KIND], SK_ASET
+    mov word [r14 + S_MODE], 0
+    mov [r14 + S_TOK], edx
+    mov dword [r14 + S_PIECES], 0
+    mov rax, [g_nroots]
+    mov [r14 + S_PARTS], eax
+    mov ecx, VK_TAKE
+    call new_node
+    mov [r10 + V_DATA], esi
+    mov ebx, eax
+    call push_root
+.es_op_go:
+    mov ecx, VK_ELEM
+    mov edx, [r14 + S_TOK]
+    call new_node
+    mov [r10 + V_DATA + 4], ebx
+    call .op_right
+    call push_root
+    mov dword [r14 + S_NPARTS], 2
+    jmp .end_line
 .es_eq:
     inc r13
     CUR
@@ -1012,6 +1089,10 @@ FUNC parse
     sub rcx, [g_stmts]
     shr rcx, 5
     mov [rax + S_PIECES], ecx
+    cmp dword [rax + S_KIND], SK_WHILE
+    jne .dedent_r
+    mov [rax + S_SIZE + S_PIECES], ecx
+.dedent_r:
     inc r13
     jmp .stmt
 
@@ -1369,8 +1450,60 @@ FUNC parse
     shr rdx, 5
     mov [rcx + rax * 8], rdx
     inc qword [ps_depth]
+    mov eax, [r14 + S_KIND]
+    add r14, S_SIZE
+    cmp eax, SK_WHILE
+    jne .stmt
     add r14, S_SIZE
     jmp .stmt
+
+    ; loop tanpa batas yang isinya satu if. kondisinya salah = keluar, sama kayak yang ditandain wh_mark
+.while_stmt:
+    lea rax, [s_exp_blk_whl]
+    mov [pr_bmsg], rax
+    mov dword [r14 + S_KIND], SK_WHILE
+    mov dword [r14 + S_MODETOK], 0
+    mov dword [r14 + S_PIECES], 0
+    mov [r14 + S_TOK], r13d
+    mov rax, [g_nroots]
+    mov [r14 + S_PARTS], eax
+    mov dword [r14 + S_NPARTS], 1
+    mov ecx, VK_INT
+    mov edx, r13d
+    call new_node
+    call push_root
+    mov word [r14 + S_SIZE + S_KIND], SK_IF
+    mov word [r14 + S_SIZE + S_MODE], 1
+    mov dword [r14 + S_SIZE + S_PIECES], 0
+    mov [r14 + S_SIZE + S_TOK], r13d
+    mov rax, [g_nroots]
+    mov [r14 + S_SIZE + S_PARTS], eax
+    mov dword [r14 + S_SIZE + S_NPARTS], 1
+    inc r13
+    ; "while true:" boleh tanpa perbandingan
+    CUR
+    cmp eax, TK_TRUE
+    jne .while_cond
+    lea rax, [r13 + 1]
+    shl rax, 4
+    cmp word [r12 + rax], TK_COLON
+    jne .while_cond
+    mov ecx, VK_BOOL
+    mov edx, r13d
+    call new_node
+    mov dword [r10 + V_DATA], 1
+    inc r13
+    jmp .while_go
+.while_cond:
+    mov dword [ps_while], 1
+    call parse_cond
+    mov dword [ps_while], 0
+.while_go:
+    call push_root
+    CUR
+    cmp eax, TK_COLON
+    je .if_colon
+    SYNERR s_exp_colon_w
 
 .for_stmt:
     lea rax, [s_exp_blk_for]
@@ -2002,7 +2135,11 @@ parse_group:
     mov r9d, CMP_GE
     cmp eax, TK_GE
     je .have_op
+    cmp dword [ps_while], 0
+    jne .while_cmp
     SYNERR s_exp_cmp
+.while_cmp:
+    SYNERR s_exp_cmp_w
 .have_op:
     mov [pg_op], r9d
     mov [pg_tok], r13d

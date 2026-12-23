@@ -97,6 +97,11 @@ FUNC hoist
     call ho_loop
     jne .c_op
     inc r13d
+    ; bisa ga kelar-kelar: yang sebelumnya harus kejalan dulu
+    cmp eax, O_LOOP
+    jne .c_op
+    test word [rbx + N_AUX], 2
+    jnz .skip
 .c_op:
     call ho_pure
     test eax, eax

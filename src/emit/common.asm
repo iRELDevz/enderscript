@@ -1114,6 +1114,16 @@ FUNC emit_node, 32
     jmp .self
 
 .loop:
+    ; while paling luar yang belum tentu kelar: yang udah dicetak harus keliatan duluan
+    test word [rbx + N_AUX], 2
+    jz .loop_open
+    cmp dword [fu_id], 0
+    jne .loop_open
+    ND rax, [rbx + N_RG]
+    cmp dword [rax + RG_DEP], 0
+    jne .loop_open
+    call c_flush
+.loop_open:
     call kr_open
     call new_label
     mov [rbx + N_W], eax            ; label keluar

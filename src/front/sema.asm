@@ -419,6 +419,15 @@ FUNC check_expr
     lea rax, [op_chars]
     mov cl, [rax + r12]
     call msg_addc
+    ; dari +=, -=, *=
+    mov eax, [rbx + V_TOK]
+    shl rax, 4
+    add rax, [g_tokens]
+    cmp word [rax + T_KIND], TK_ADDEQ
+    jb .bad_plain
+    mov cl, '='
+    call msg_addc
+.bad_plain:
     lea rcx, [s_needs_bin]
     cmp r12d, OP_NEG
     jne .bad_msg
@@ -961,6 +970,8 @@ FUNC sema
     je .call_stmt
     cmp eax, SK_RET
     je .ret_stmt
+    cmp eax, SK_KEEP
+    je .keep_stmt
     jmp .out
 
     ; badannya diperiksa belakangan
@@ -973,6 +984,28 @@ FUNC sema
     call .first_value
     mov edx, 1
     call check_call
+    jmp .jump_stmt
+
+    ; index buat statement sesudahnya
+.keep_stmt:
+    mov ecx, [r12 + S_TOK]
+    call var_lookup
+    cmp eax, -1
+    je .assign
+    mov r14d, eax
+    VARP rax, eax
+    mov ecx, [r12 + S_TOK]
+    cmp dword [rax + VR_ALEN], 0
+    je err_not_array
+    call .first_value
+    mov edx, r14d
+    call check_index
+    mov ecx, [r12 + S_TOK]
+    mov edx, TY_INT
+    call var_anon
+    mov [r12 + S_VAR], eax
+    mov word [r12 + S_KIND], SK_ASSIGN
+    mov word [r12 + S_MODE], TY_INT
     jmp .jump_stmt
 
 .ret_stmt:
@@ -1447,7 +1480,12 @@ FUNC sema
     mov eax, [r12 + S_PIECES]
     mov [rdx + rcx * 8], rax
     lea rdx, [sm_bkind]
-    mov qword [rdx + rcx * 8], BK_IF
+    mov eax, BK_IF
+    cmp word [r12 + S_MODE], 0
+    je .if_push
+    mov eax, BK_LOOP                ; punya while
+.if_push:
+    mov [rdx + rcx * 8], rax
     inc qword [sm_bdepth]
     jmp .next
 
@@ -1470,6 +1508,11 @@ FUNC sema
     shl rcx, 4
     add rcx, [g_parts]
     mov rbx, rcx
+    cmp dword [r12 + S_KIND], SK_WHILE
+    jne .loop_count
+    mov byte [rbx + V_TYPE], TY_INT ; angkanya cuma pajangan
+    mov dword [rbx + V_DATA], INT_MAX
+.loop_count:
     call check_value
     mov r14d, eax
     mov rcx, rbx
@@ -2053,6 +2096,8 @@ FUNC check_cond
     je .or
     cmp byte [rbx + V_KIND], VK_AND
     je .and
+    cmp byte [rbx + V_KIND], VK_BOOL
+    je .bool
     movzx r12d, byte [rbx + V_NEG]
     mov ecx, [rbx + V_DATA]
     call node_ptr
@@ -2188,6 +2233,10 @@ FUNC check_cond
     movzx eax, al
     call make_bool_const
 .done:
+    ENDF
+    ; while true
+.bool:
+    mov byte [rbx + V_TYPE], TY_BOOL
     ENDF
 
 .or:
