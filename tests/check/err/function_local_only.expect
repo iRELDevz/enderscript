@@ -1,0 +1,1 @@
+function_local_only.es:4:8: semantic error: undefined variable 'z'

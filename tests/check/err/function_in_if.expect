@@ -1,0 +1,1 @@
+function_in_if.es:2:3: syntax error: a function can only be made at the top level, not inside a block

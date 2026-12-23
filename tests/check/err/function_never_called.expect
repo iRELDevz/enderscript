@@ -1,0 +1,1 @@
+function_never_called.es:2:10: semantic error: undefined variable 'zz'

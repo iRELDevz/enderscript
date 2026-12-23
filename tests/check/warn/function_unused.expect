@@ -1,0 +1,1 @@
+function_unused.es:1:5: warning: function 'f' is never called, so it was not checked
