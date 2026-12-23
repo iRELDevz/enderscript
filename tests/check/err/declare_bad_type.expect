@@ -1,0 +1,1 @@
+declare_bad_type.es:1:16: syntax error: unknown type 'string', expected int, str, or bool

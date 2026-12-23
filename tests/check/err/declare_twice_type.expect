@@ -1,0 +1,1 @@
+declare_twice_type.es:2:9: semantic error: variable 'a' is already declared as an int variable
