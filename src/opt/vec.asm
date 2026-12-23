@@ -858,7 +858,8 @@ FUNC vx_scan
     cmp eax, O_ARG
     jb .no
     cmp eax, O_BR
-    jbe .p1_ok
+    jb .p1_ok
+    je .p1_br
     cmp eax, O_STORE
     je .p1_ok
     cmp eax, O_CHECK
@@ -870,6 +871,15 @@ FUNC vx_scan
     call vent
     mov dword [rax], VF_IN
     jmp .p1
+.p1_br:
+    ; return bisa keluar lebih jauh dari loop ini, itu ga bisa
+    mov eax, [rbx + N_B]
+    cmp eax, [vx_mark]
+    je .p1_ok
+    call vent
+    test dword [rax], VF_IN
+    jnz .p1_ok
+    jmp .no
 .p1_done:
     ; counter dipake loopnya sendiri biarpun badannya ga butuh
     ND rcx, [vx_mark]
