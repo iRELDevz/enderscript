@@ -1682,6 +1682,65 @@ FUNC mk_r, 32
     mov r12d, O_ADD
     jmp .again
 .sel_4:
+    ; x * y kalo benar, x kalo salah = x * (y atau 1): milihnya jadi ga ikut ngantri di rantai x.
+    ; (x * y) % m juga, asal x-nya udah di bawah m
+    mov eax, r15d
+    call strip
+    mov edx, eax
+    mov rcx, rdi
+    mov dword [L(8)], 0
+    cmp byte [rcx + N_OP], O_MUL
+    je .sel_prod
+    cmp byte [rcx + N_OP], O_MOD
+    jne .sel_5
+    ND rax, [rcx + N_B]
+    cmp byte [rax + N_OP], O_CONST
+    jne .sel_5
+    mov eax, [rax + N_LO]
+    ND r8, r15d
+    cmp dword [r8 + N_LO], 0
+    jl .sel_5
+    cmp [r8 + N_HI], eax
+    jge .sel_5
+    mov eax, [rcx + N_B]
+    mov [L(8)], eax
+    mov eax, [rcx + N_A]
+    call strip
+    cmp byte [rcx + N_OP], O_MUL
+    jne .sel_5
+.sel_prod:
+    mov r8, rcx
+    mov eax, [r8 + N_A]
+    call strip
+    mov ebx, [r8 + N_B]
+    cmp eax, edx
+    je .sel_times
+    mov eax, [r8 + N_B]
+    call strip
+    mov ebx, [r8 + N_A]
+    cmp eax, edx
+    jne .sel_5
+.sel_times:
+    ND rcx, ebx
+    cmp byte [rcx + N_OP], O_CONST
+    je .sel_5
+    mov ecx, 1
+    call mk_const
+    mov r14d, eax
+    IMK O_SEL, r13d, ebx, r14d
+    mov r14d, eax
+    mov r13d, r15d
+    xor r15d, r15d
+    xor ebx, ebx
+    mov r12d, O_MUL
+    cmp dword [L(8)], 0
+    je .again
+    IMK O_MUL, r13d, r14d, 0
+    mov r13d, eax
+    mov r14d, [L(8)]
+    mov r12d, O_MOD
+    jmp .again
+.sel_5:
     ; m ? max(b, x) : b = max(b, m ? x : b paling kecil). b-nya jadi cuma lewat satu langkah, bisa simd
     xor ebx, ebx
     mov eax, r15d
