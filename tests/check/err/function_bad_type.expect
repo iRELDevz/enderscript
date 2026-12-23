@@ -1,0 +1,1 @@
+function_bad_type.es:1:7: syntax error: unknown type 'float', expected int, str, or bool

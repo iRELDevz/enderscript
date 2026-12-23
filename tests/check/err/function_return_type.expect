@@ -1,0 +1,1 @@
+function_return_type.es:4:10: type error: cannot return str, 'f' returns int
