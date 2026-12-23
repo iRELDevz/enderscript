@@ -328,15 +328,11 @@ FUNC wh_ends, 48
     mov edi, 2
     jmp .shrink
 .euclid:
-    ; x, y = y, x % y: tiap dua putaran y-nya jadi kurang dari separo
-    mov dword [L(4)], 1
-    mov edi, 2
+    ; x, y = y, x % y: y-nya makin deket ke nol, minus atau engga. n putaran butuh y paling dikit fibonacci(n + 1)
     mov eax, [rsi + N_B]
     call strip
     cmp eax, r14d
     jne .no
-    cmp dword [rcx + N_LO], 0
-    jl .no
     mov eax, [rsi + N_A]
     call strip
     cmp byte [rcx + N_OP], O_PHI
@@ -344,14 +340,13 @@ FUNC wh_ends, 48
     mov eax, [rcx + N_B]
     cmp eax, [vx_mark]
     jne .no
-    cmp dword [rcx + N_LO], 0
-    jl .no
     ND rcx, [rcx + N_A]
     ND rcx, [rcx + N_C]
     mov eax, [rcx + N_A]
     call strip
     cmp eax, r14d
     jne .no
+    mov dword [L(4)], 1
 .shrink:
     ; makin kecil sampe nol
     cmp r13d, C_LE
@@ -370,6 +365,8 @@ FUNC wh_ends, 48
     cmp dword [r12 + N_HI], 0
     jne .no
 .s_go:
+    cmp dword [L(4)], 0
+    jne .fib
     ; (yang mulainya minus langsung keluar, kecuali kalo yang ditunggu pas nol)
     xor r8d, r8d
     mov eax, [rbx + N_HI]
@@ -385,8 +382,33 @@ FUNC wh_ends, 48
     xor edx, edx
     div edi
     inc r8d
-    add r8d, [L(4)]
     jmp .s_l
+.fib:
+    ; y awal yang paling jauh dari nol
+    mov ecx, [rbx + N_HI]
+    test ecx, ecx
+    jns .f_hi
+    neg ecx
+.f_hi:
+    mov eax, [rbx + N_LO]
+    test eax, eax
+    jns .f_lo
+    neg eax
+.f_lo:
+    cmp ecx, eax
+    jae .f_max
+    mov ecx, eax
+.f_max:
+    xor r8d, r8d
+    mov eax, 1                      ; fibonacci r8d + 1, terus yang sesudahnya
+    mov edx, 1
+.f_l:
+    cmp edx, ecx
+    ja .count
+    inc r8d
+    add eax, edx
+    xchg eax, edx
+    jmp .f_l
 .add:
     mov edi, [rsi + N_B]
     mov eax, [rsi + N_A]

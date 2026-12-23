@@ -835,6 +835,8 @@ cpu_info:
     je .param
     cmp eax, O_VQUO
     je .quo
+    cmp eax, O_GCD
+    je .gcd
     cmp eax, O_INPUT
     je .out
     cmp eax, O_STREQ
@@ -855,6 +857,9 @@ cpu_info:
     cmp word [rbx + N_AUX], 0
     jne .r
     mov dword [ci_flag], CI_EARLY
+    ret
+.gcd:
+    mov dword [ci_late], 3 << 9
     ret
     ; modal yang lewat register: registernya jangan dipake dulu sebelum diambil
 .param:
@@ -929,6 +934,8 @@ FUNC c_value, 16
     je .input
     cmp r13d, O_STREQ
     je .streq
+    cmp r13d, O_GCD
+    je .gcd
     jmp .r
 
 .loadv:
@@ -1234,6 +1241,47 @@ FUNC c_value, 16
     mov eax, C_EQ
     jmp .cset
 
+    ; fpb: w16, w17 -> w17. caranya sama kayak GCD_CODE di x86.asm
+.gcd:
+    mov ecx, SCRATCH
+    mov edx, esi
+    call mov_rn
+    mov ecx, X17
+    mov edx, edi
+    call mov_rn
+    movzx r13d, byte [rbx + N_FL]
+    and r13d, FL_UNS
+    test r13d, r13d
+    jnz .g_go
+    mov eax, 0x2A110208             ; orr w8, w16, w17
+    call o4
+    mov eax, 0x37F80328             ; tbnz w8, 31, bagi
+    call o4
+.g_go:
+    lea rdi, [gcd_ops]
+    mov esi, 31
+.g_l:
+    mov eax, [rdi]
+    test r13d, r13d
+    jnz .g_put
+    ; bisa minus: baginya bertanda, muternya dari dua instruksi tadi
+    cmp eax, 0x1AD10A08
+    jne .g_back
+    or eax, 0x400
+.g_back:
+    cmp eax, 0x17FFFFE3
+    jne .g_put
+    sub eax, 2
+.g_put:
+    call o4
+    add rdi, 4
+    dec esi
+    jnz .g_l
+    mov ecx, r12d
+    mov edx, X17
+    call mov_rr
+    jmp .store
+
 .div:
     mov ecx, esi
     mov edx, SCRATCH
@@ -1384,6 +1432,24 @@ FUNC c_value, 16
 RODATA
     align 4, db 0
 bit_ops dd 0x0A000000, 0x2A000000, 0x4A000000
+gcd_ops:
+    dd 0x6B50163F, 0x540002E9       ; cmp w17, w16, lsr 5 / b.ls bagi
+    dd 0x6B51161F, 0x54000249       ; cmp w16, w17, lsr 5 / b.ls tuker
+    dd 0x2A110208, 0x5AC00108       ; orr w8, w16, w17 / rbit w8, w8
+    dd 0x5AC01109, 0x5AC00228       ; clz w9, w8 / rbit w8, w17
+    dd 0x5AC01108, 0x1AC82631       ; clz w8, w8 / lsr w17, w17, w8
+    dd 0x5AC00208, 0x5AC01108       ; rbit w8, w16 / clz w8, w8
+    dd 0x1AC82610, 0x6B11020A       ; ulang: lsr w16, w16, w8 / subs w10, w16, w17
+    dd 0x1A913211, 0x5AC00148       ; csel w17, w16, w17, lo / rbit w8, w10
+    dd 0x5A8A2550, 0x5AC01108       ; csneg w16, w10, w10, hs / clz w8, w8
+    dd 0x54FFFF41, 0x1AC92231       ; b.ne ulang / lsl w17, w17, w9
+    dd 0x1400000B                   ; b beres
+    dd 0x2A1003E8, 0x2A1103F0       ; tuker: w16 <-> w17
+    dd 0x2A0803F1
+    dd 0x340000D1, 0x1AD10A08       ; bagi: cbz w17, nol / udiv w8, w16, w17
+    dd 0x1B11C108, 0x2A1103F0       ; msub w8, w8, w17, w16 / mov w16, w17
+    dd 0x2A0803F1, 0x17FFFFE3       ; mov w17, w8 / b awal
+    dd 0x2A1003F1                   ; nol: mov w17, w16
 CODE_AFTER_RODATA
 
 ; elemen array node rbx (a = index, c = variabel, d = tambahan). ecx = register data, edx = 1 baca / 0 tulis

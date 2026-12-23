@@ -62,6 +62,7 @@ CODE
 %include "opt/hoist.asm"
 %include "opt/check.asm"
 %include "opt/closed.asm"
+%include "opt/gcd.asm"
 %include "opt/while.asm"
 %include "opt/skip.asm"
 %include "opt/live.asm"
