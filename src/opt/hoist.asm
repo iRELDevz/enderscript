@@ -21,7 +21,7 @@ FUNC hoist
     je .n_done
     inc r12d
     mov [rbx + N_POS], r12d
-    cmp byte [rbx + N_OP], O_LOOP
+    call ho_loop
     jne .n
     inc r13d
     jmp .n
@@ -53,7 +53,7 @@ FUNC hoist
     jne .l
     mov r14d, esi
     mov r15d, [rbx + N_B]
-    cmp eax, O_LOOP
+    call ho_loop
     je .loop
     cmp eax, O_IF
     jne .l
@@ -94,7 +94,7 @@ FUNC hoist
     cmp eax, O_BR
     ja .skip
     je .c_br
-    cmp eax, O_LOOP
+    call ho_loop
     jne .c_op
     inc r13d
 .c_op:
@@ -153,6 +153,16 @@ FUNC hoist
     jmp .l
 .r:
     ENDF
+
+; node rbx loop, atau blok bekas loop (sk_exit)? z kalo iya. eax tetep
+ho_loop:
+    cmp byte [rbx + N_OP], O_LOOP
+    je .r
+    cmp byte [rbx + N_OP], O_BLOCK
+    jne .r
+    cmp word [rbx + N_AUX], 1
+.r:
+    ret
 
 ; operand berikutnya node rbx, r12d = yang udah dilihat -> eax. z kalo abis
 ho_operand:

@@ -693,6 +693,7 @@ FUNC loop_core, 160
     mov [L(108)], eax
     mov dword [L(96)], 0
     mov dword [L(112)], 0
+    mov dword [L(152)], 0
     mov eax, [lc_while]
     mov [L(120)], eax
     mov eax, [lc_lane]
@@ -1052,6 +1053,10 @@ FUNC loop_core, 160
 .ends:
     mov rax, [L(72)]
     jz .wrong
+    call sk_test
+    mov [L(152)], eax
+    test eax, eax
+    jnz .leave
     mov ecx, [L(0)]
     mov edx, [L(4)]
     call wh_small
@@ -1081,14 +1086,14 @@ FUNC loop_core, 160
     ; counternya mubazir?
     mov rax, [L(72)]
     test rax, rax
-    jz .no_closed
+    jz .skip
     cmp r14d, -1
-    jne .no_closed
+    jne .skip
     mov ecx, [L(0)]
     mov edx, [L(4)]
     call wh_form
     test eax, eax
-    jz .no_closed
+    jz .skip
     ND rcx, r15d
     mov ecx, [rcx + N_LO]
     call wh_index
@@ -1096,14 +1101,14 @@ FUNC loop_core, 160
     jnz .useless
     call wh_first
     test eax, eax
-    jz .no_closed
+    jz .skip
     mov ecx, eax
     xor edx, edx
     ND rax, r15d
     mov r8d, [rax + N_LO]
     call wh_ends
     test eax, eax
-    jz .no_closed
+    jz .skip
 .useless:
     mov rax, [L(72)]
     mov dword [rax + PT_CNT], 1
@@ -1111,6 +1116,11 @@ FUNC loop_core, 160
     mov dword [rax + PT_HI], 0
     mov dword [rax + PT_SAFE], 2
     mov dword [pl_new], 1
+.skip:
+    call sk_test
+    mov [L(152)], eax
+    test eax, eax
+    jnz .leave
 .no_closed:
     mov ecx, [L(104)]
     call hoist
@@ -1218,6 +1228,11 @@ FUNC loop_core, 160
     call cl_exit
     jmp .close
 .not_closed:
+    cmp dword [L(152)], 0
+    je .not_skipped
+    call sk_exit
+    jmp .close
+.not_skipped:
     cmp dword [L(96)], 0
     je .close
     cmp dword [L(124)], 2
