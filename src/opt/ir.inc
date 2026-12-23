@@ -82,7 +82,7 @@
 %define O_ENDBLK  42    ; b = block
 %define O_BR      43    ; b = loop / block yang dikeluarin
 %define O_STOREV  44    ; a = nilai, c = variabel
-%define O_STORE   45    ; a = index, b = nilai, c = variabel, d = tambahan index
+%define O_STORE   45    ; a = index, b = nilai, c = variabel, d = tambahan index. x86, aux 1 / 2: isinya ditambah / dikurangin b
 %define O_CHECK   46    ; a = index, c = jumlah elemen, d = baris
 %define O_DIVCHK  47    ; a = pembagi, d = baris
 %define O_PTEXT   48    ; c = posisi pool, d = panjang
