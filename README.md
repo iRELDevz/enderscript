@@ -53,7 +53,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Small
 
-- The compiler is a single file: 130 KB for Windows x64, 183 KB for x86, and 170 KB for ARM64.
+- The compiler is a single file: 131 KB for Windows x64, 184 KB for x86, and 171 KB for ARM64.
 - The program `print>>"halo"` becomes a 4 KB exe.
 
 ### Easy to remember
@@ -178,6 +178,20 @@ k.int = b
 ```
 
 `b =` resets `b` to its default value. `k.int = b` copies the value of another variable of the same type. Declaring a variable again with the same type only gives a warning, and the last declaration wins. Declaring it again with a different type is an error.
+
+Variables can also be declared first with `declare.name = type`. After that only the name is needed:
+
+```
+declare.nama = str
+declare.umur = int
+declare.aktif = bool
+
+nama = "Ender"
+umur = 17
+aktif = true
+```
+
+`declare.umur = int` does the same as `umur.int =`, so both ways can be mixed. Until it gets a value, the variable holds the default of its type. Arrays are still declared with `name.type[N] =`.
 
 A variable name starts with a letter or `_`, followed by letters, digits, or `_`, up to 64 characters. Keywords cannot be used as names.
 
@@ -371,7 +385,7 @@ print>>nama[3]
 - One statement per line. Empty lines are ignored.
 - Comments start with `//` and run to the end of the line.
 - The program runs from the first line to the last, without a `main` function.
-- Keywords: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input`.
+- Keywords: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable`.
 
 ### Error messages
 
@@ -446,7 +460,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### kecil
 
-- compilernya cuma satu file: 130 KB buat windows x64, 183 KB buat x86, 170 KB buat arm64.
+- compilernya cuma satu file: 131 KB buat windows x64, 184 KB buat x86, 171 KB buat arm64.
 - program `print>>"halo"` jadinya exe 4 KB.
 
 ### gampang diinget
@@ -571,6 +585,20 @@ k.int = b
 ```
 
 `b =` mengembalikan `b` ke nilai default. `k.int = b` menyalin nilai dari variabel lain yang tipenya sama. Deklarasi ulang dengan tipe yang sama hanya memberi warning, dan deklarasi terakhir yang dipakai. Deklarasi ulang dengan tipe berbeda adalah error.
+
+Variabel juga bisa dideklarasikan dulu dengan `declare.nama = tipe`. Sesudah itu cukup tulis namanya:
+
+```
+declare.nama = str
+declare.umur = int
+declare.aktif = bool
+
+nama = "Ender"
+umur = 17
+aktif = true
+```
+
+`declare.umur = int` sama dengan `umur.int =`, jadi kedua cara boleh dicampur. Sebelum diisi, variabelnya memakai nilai default dari tipenya. Array tetap dideklarasikan dengan `nama.tipe[N] =`.
 
 Nama variabel diawali huruf atau `_`, lalu boleh diikuti huruf, angka, atau `_`, maksimal 64 karakter. Keyword tidak bisa dipakai sebagai nama.
 
@@ -764,7 +792,7 @@ print>>nama[3]
 - Satu statement per baris. Baris kosong diabaikan.
 - Komentar diawali `//` sampai akhir baris.
 - Program berjalan dari baris pertama sampai terakhir, tanpa fungsi `main`.
-- Keyword: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input`.
+- Keyword: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable`.
 
 ### Pesan error
 
@@ -839,7 +867,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 130 KB、x86 版 183 KB、ARM64 版 170 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 131 KB、x86 版 184 KB、ARM64 版 171 KB。
 - `print>>"halo"` のプログラムは 4 KB の exe になります。
 
 ### 覚えやすい構文
@@ -964,6 +992,20 @@ k.int = b
 ```
 
 `b =` は `b` をデフォルト値に戻します。`k.int = b` は同じ型の別の変数の値をコピーします。同じ型で再宣言すると警告のみで、最後の宣言が使われます。異なる型で再宣言するとエラーになります。
+
+`declare.名前 = 型` で先に宣言することもできます。その後は名前だけで代入できます:
+
+```
+declare.nama = str
+declare.umur = int
+declare.aktif = bool
+
+nama = "Ender"
+umur = 17
+aktif = true
+```
+
+`declare.umur = int` は `umur.int =` と同じなので、両方の書き方を混ぜて使えます。値を入れるまでは、型のデフォルト値になります。配列は今までどおり `名前.型[N] =` で宣言します。
 
 変数名は英字または `_` で始まり、その後に英字、数字、`_` を続けられます。最大 64 文字です。キーワードは名前に使えません。
 
@@ -1157,7 +1199,7 @@ print>>nama[3]
 - 1 行に 1 文です。空行は無視されます。
 - コメントは `//` から行末までです。
 - プログラムは `main` 関数なしで、最初の行から最後の行まで実行されます。
-- キーワード: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input`。
+- キーワード: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable`。
 
 ### エラーメッセージ
 
@@ -1232,7 +1274,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 130 KB，x86 版 183 KB，ARM64 版 170 KB。
+- 编译器只有一个文件: Windows x64 版 131 KB，x86 版 184 KB，ARM64 版 171 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 4 KB。
 
 ### 语法好记
@@ -1357,6 +1399,20 @@ k.int = b
 ```
 
 `b =` 将 `b` 恢复为默认值。`k.int = b` 复制另一个同类型变量的值。用相同类型重复声明只会产生警告，并使用最后一次声明。用不同类型重复声明是错误。
+
+也可以先用 `declare.名称 = 类型` 声明变量，之后只写名称即可:
+
+```
+declare.nama = str
+declare.umur = int
+declare.aktif = bool
+
+nama = "Ender"
+umur = 17
+aktif = true
+```
+
+`declare.umur = int` 与 `umur.int =` 作用相同，两种写法可以混用。赋值之前，变量的值是该类型的默认值。数组仍然用 `名称.类型[N] =` 声明。
 
 变量名以字母或 `_` 开头，后面可以跟字母、数字或 `_`，最长 64 个字符。关键字不能用作名称。
 
@@ -1550,7 +1606,7 @@ print>>nama[3]
 - 每行一条语句。空行会被忽略。
 - 注释以 `//` 开头，直到行尾。
 - 程序从第一行运行到最后一行，不需要 `main` 函数。
-- 关键字: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input`。
+- 关键字: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable`。
 
 ### 错误信息
 
