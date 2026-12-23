@@ -39,7 +39,7 @@ rk_lim  resd 1
 rv_lim  resd 1
 rt_lim  resd 1
 rf_old  resq 1                  ; fungsi sebelum diubah
-rc_bad  resd 1                  ; 1 = kegedean, batal
+rc_top0 resq 3                  ; kalo tempatnya penuh: balik ke rc_func yang ini
 rc_fn   resd 1                  ; fungsi aslinya yang lagi ditulis
 rc_own  resd 1                  ; hasilnya jadi fungsi nomor berapa
 rc_c0   resd 1                  ; panggilannya mulai dari sini
@@ -108,18 +108,18 @@ CODE
     add %1, [rs_base]
 %endmacro
 
-; ---- tempat baru. kalo kepenuhan: rc_bad, terus yang terakhir ditimpa
+; ---- tempat baru
+
+; tempatnya penuh. ga usah diterusin dari sini: langsung balik ke rc_func, fungsinya dipake apa adanya
+rc_full:
+    FRAME_BACK rc_top0
+    jmp rc_func.full
 
 rc_pnew:
     mov eax, dword [g_nparts]
     cmp eax, [rp_lim]
-    jb .ok
-    mov dword [rc_bad], 1
-    dec eax
-    jmp .r
-.ok:
+    jae rc_full
     inc dword [g_nparts]
-.r:
     PART rdx, eax
     ret
 
@@ -127,10 +127,7 @@ rc_pnew:
 rc_root:
     mov eax, dword [g_nroots]
     cmp eax, [rr_lim]
-    jb .ok
-    mov dword [rc_bad], 1
-    ret
-.ok:
+    jae rc_full
     inc dword [g_nroots]
     mov rdx, [g_roots]
     mov [rdx + rax * 4], ecx
@@ -140,11 +137,7 @@ rc_root:
 rc_vnew:
     mov eax, dword [g_nvars]
     cmp eax, [rv_lim]
-    jb .ok
-    mov dword [rc_bad], 1
-    dec eax
-    ret
-.ok:
+    jae rc_full
     inc dword [g_nvars]
     VARP rdx, eax
     ZERO8 rdx
@@ -162,13 +155,8 @@ rc_put:
     mov r9d, edx
     mov eax, [rs_n]
     cmp eax, [rs_lim]
-    jb .ok
-    mov dword [rc_bad], 1
-    dec eax
-    jmp .r
-.ok:
+    jae rc_full
     inc dword [rs_n]
-.r:
     RST rdx, eax
     ZERO8 rdx
     ZERO8 rdx + 8
@@ -183,10 +171,7 @@ rc_put:
 rc_note:
     mov eax, [rl_n]
     cmp eax, [rl_lim]
-    jb .ok
-    mov dword [rc_bad], 1
-    ret
-.ok:
+    jae rc_full
     inc dword [rl_n]
     mov r9d, eax
     shl r9, 4
@@ -744,10 +729,7 @@ FUNC rc_copy, 48
     dec r15d
     mov eax, dword [g_npieces]
     cmp eax, [rk_lim]
-    jb .p_ok
-    mov dword [rc_bad], 1
-    jmp .r
-.p_ok:
+    jae rc_full
     inc dword [g_npieces]
     shl rax, 4
     add rax, [g_pieces]
@@ -1501,15 +1483,13 @@ rc_touch:
     jz .r
     mov eax, [g_nfvl]
     cmp eax, [rt_lim]
-    jae .bad
+    jae rc_full
     inc dword [g_nfvl]
     mov r9d, [r8 + rdx * 4]
     mov [r8 + rax * 4], r9d
     inc edx
     dec ecx
     jmp .l
-.bad:
-    mov dword [rc_bad], 1
 .r:
     ret
 
@@ -3260,10 +3240,7 @@ FUNC rc_note_fn, 16
     mov [rdx + VR_TOK], r14d
     mov ecx, [g_nfvl]
     cmp ecx, [rt_lim]
-    jb .touch
-    mov dword [rc_bad], 1
-    jmp .r
-.touch:
+    jae rc_full
     inc dword [g_nfvl]
     mov rdx, [g_fvl]
     mov [rdx + rcx * 4], eax
@@ -3620,7 +3597,6 @@ FUNC rc_func, RM_SIZE + 8
     mov [rc_fn], ebx
     mov [rc_own], ebx
     FNO r12, ebx
-    mov dword [rc_bad], 0
     test dword [r12 + FN_FLAG], FF_SEEN
     jz .plain
     mov eax, [r12 + FN_CLO]
@@ -3632,6 +3608,9 @@ FUNC rc_func, RM_SIZE + 8
     jz .plain
     lea rcx, [L(0)]
     call rc_save
+    mov eax, dword [g_nfn]
+    mov [rc_n0], eax
+    FRAME_SAVE rc_top0
     ; coba dulu: butuh apa aja
     mov ecx, ebx
     xor edx, edx
@@ -3649,8 +3628,6 @@ FUNC rc_func, RM_SIZE + 8
     mov r13d, [rc_ops]
     mov r14d, [rc_self]
     call rc_undo
-    cmp dword [rc_bad], 0
-    jne .plain
     mov eax, [rc_back]
     test eax, eax
     jnz .loops
@@ -3736,7 +3713,7 @@ FUNC rc_func, RM_SIZE + 8
     call rc_guard
 .far:
     cmp dword [rc_memo], 2
-    jne .made
+    jne .r
     call rc_born
     mov ebx, [rc_own]
     FNP rax, ebx
@@ -3750,16 +3727,13 @@ FUNC rc_func, RM_SIZE + 8
     mov [rc_ward], eax
     mov [rc_ops], r13d
     mov [rc_loop], r15d
-    call .lists
+    call .start
     test r14d, r14d
     jnz .write_go
     call rc_write
     call rc_fill
-    jmp .made
+    jmp .r
 .start:
-    mov eax, dword [g_nfn]
-    mov [rc_n0], eax
-.lists:
     mov eax, [rl_n]
     mov [rc_c0], eax
     mov eax, [g_nfvl]
@@ -3772,7 +3746,7 @@ FUNC rc_func, RM_SIZE + 8
     call rc_write
     call rc_fill
     cmp dword [rc_ward], 0
-    je .made
+    je .r
     ; tinggal manggil dirinya di satu tempat, terus badannya kecil: sekalian ditempel selapis
     mov eax, [rc_self]
     dec eax
@@ -3800,11 +3774,14 @@ FUNC rc_func, RM_SIZE + 8
 .guard:
     mov ecx, ebx
     call rc_guard
-.made:
-    mov ebx, [rc_fn]
-    cmp dword [rc_bad], 0
-    je .r
+    jmp .r
+.full:
     ; ga muat: balik kayak semula
+    mov ebx, [rc_fn]
+    FNO r12, ebx
+    mov esi, [r12 + FN_STMT]
+    STMT rax, esi
+    mov edi, [rax + S_PIECES]
     mov eax, [rc_n0]
     mov dword [g_nfn], eax
     FNP r13, ebx
@@ -3814,7 +3791,6 @@ FUNC rc_func, RM_SIZE + 8
     mov eax, [r12 + rcx]
     mov [r13 + rcx], eax
     jnz .old
-.undo:
     lea rcx, [L(0)]
     call rc_undo
 .plain:

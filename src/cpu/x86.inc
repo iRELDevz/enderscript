@@ -649,6 +649,17 @@ X_NAT bl, 1, 3
     X_POP4 ebx, esi, edi, [vr12], [vr13], [vr14], [vr15], [vfp]
     RET
 %endmacro
+; posisi FUNC yang lagi jalan disimpen di %1 (24 byte) / dibalikin dari fungsi sedalem apa pun. rax ketimpa
+%macro FRAME_SAVE 1
+    MOV [%1], esp
+    MOV eax, [vfp]
+    MOV [%1 + 8], eax
+%endmacro
+%macro FRAME_BACK 1
+    MOV esp, [%1]
+    MOV eax, [%1 + 8]
+    MOV [vfp], eax
+%endmacro
 
 ; stdcall: argumen ditulis ke area bawah frame, callee yang bersihin
 %macro WIN 1-*

@@ -899,6 +899,21 @@ A_REG 26, r15, r15d, r15w, r15b, 15
     dd 0x91000000 | (64 << 10) | (28 << 5) | 28
     dd 0xD65F03C0
 %endmacro
+; posisi FUNC yang lagi jalan disimpen di %1 (24 byte) / dibalikin dari fungsi sedalem apa pun. rax ketimpa
+%macro FRAME_SAVE 1
+    mov [%1], rsp
+    mov [%1 + 8], rbp
+    OPND a, rax
+    dd 0xAA0003E0 | (30 << 16) | Na
+    mov [%1 + 16], rax
+%endmacro
+%macro FRAME_BACK 1
+    mov rsp, [%1]
+    mov rbp, [%1 + 8]
+    mov rax, [%1 + 16]
+    OPND a, rax
+    dd 0xAA0003E0 | (Na << 16) | 30
+%endmacro
 
 ; argumen OS ke x%1. %2 = register, angka, atau &[alamat]
 %macro A_ARG 2
