@@ -54,7 +54,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Small
 
-- The compiler is a single file: 172 KB for Windows x64, 243 KB for x86, and 226 KB for ARM64.
+- The compiler is a single file: 176 KB for Windows x64, 250 KB for x86, and 232 KB for ARM64.
 - The program `print>>"halo"` becomes a 4 KB exe.
 
 ### Easy to remember
@@ -227,10 +227,14 @@ b.int = (a - 4) * -2
 a = a + 1
 c.int = a / 2 % 3
 print>>"hasil : "{a * b}
+a += 10
+a -= 1
+a *= 2
 ```
 
 - Operators `+ - * / %`, unary minus, and parentheses. `* / %` are evaluated before `+ -`.
 - All operands must be `int`. Results beyond the 32-bit range wrap around.
+- `a += 10` is short for `a = a + 10`. `-=` and `*=` work the same way. They also change array elements, such as `nilai[2] += 5`.
 - `/` and `%` truncate toward zero: `-10 / 3` is `-3` and `-10 % 3` is `-1`.
 - Division by zero found at compile time is an error. If it happens while the program runs, the program prints `runtime error: division by zero on line N` and exits with code 1.
 - Decimal numbers are not supported yet.
@@ -276,11 +280,18 @@ for i in range(10):
 
 loops(3):
   print>>"ulang"
+
+declare.air = int
+air = 0
+while air < 100:
+  air += 30
+  print>>"isi gelas : "{air}
 ```
 
 - `for v in range(n):` runs the block with `v` = 1, 2, up to n. When the loop finishes, `v` holds n. At the top level, `v` is created as an `int` automatically.
 - `loops(n):` runs the block n times without a variable.
-- `n` is evaluated once at the start. If n ≤ 0, the block does not run.
+- `while condition:` repeats the block for as long as the condition is true. The condition is written like the one in `if` and is checked before every round, so the block may never run. `while true:` repeats until `break`.
+- `n` in `range(n)` and `loops(n)` is evaluated once at the start. If n ≤ 0, the block does not run.
 - Loops and `if` can be nested.
 
 ### Staged loops
@@ -316,7 +327,7 @@ for j in range(10):
   print>>j
 ```
 
-- `break` stops the innermost loop, and `continue` jumps straight to the next iteration. Both work in `for`, `loops`, and `N(` blocks.
+- `break` stops the innermost loop, and `continue` jumps straight to the next iteration. Both work in `for`, `loops`, `while`, and `N(` blocks.
 - After `break` in a `for` loop, the loop variable holds the value it had when the loop stopped.
 - In a staged loop, `break` only stops the running `N(` block. `break.name` stops the whole staged loop `name`.
 
@@ -418,7 +429,7 @@ x.int = tambah(1, 2) * 10
 - One statement per line. Empty lines are ignored.
 - Comments start with `//` and run to the end of the line.
 - The program runs from the first line to the last, without a `main` function.
-- Keywords: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable def return`.
+- Keywords: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable def return while`.
 
 ### Error messages
 
@@ -494,7 +505,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### kecil
 
-- compilernya cuma satu file: 172 KB buat windows x64, 243 KB buat x86, 226 KB buat arm64.
+- compilernya cuma satu file: 176 KB buat windows x64, 250 KB buat x86, 232 KB buat arm64.
 - program `print>>"halo"` jadinya exe 4 KB.
 
 ### gampang diinget
@@ -667,10 +678,14 @@ b.int = (a - 4) * -2
 a = a + 1
 c.int = a / 2 % 3
 print>>"hasil : "{a * b}
+a += 10
+a -= 1
+a *= 2
 ```
 
 - Operator `+ - * / %`, minus unary, dan kurung. `* / %` dihitung lebih dulu daripada `+ -`.
 - Semua operand harus `int`. Hasil yang melewati batas 32-bit akan wrap.
+- `a += 10` itu singkatan dari `a = a + 10`. `-=` dan `*=` juga sama. Elemen array juga bisa, misalnya `nilai[2] += 5`.
 - `/` dan `%` memotong ke arah nol: `-10 / 3` adalah `-3` dan `-10 % 3` adalah `-1`.
 - Pembagian dengan nol yang ketahuan saat compile adalah error. Kalau terjadi saat program jalan, program mencetak `runtime error: division by zero on line N` lalu keluar dengan exit code 1.
 - Bilangan pecahan belum didukung.
@@ -716,11 +731,18 @@ for i in range(10):
 
 loops(3):
   print>>"ulang"
+
+declare.air = int
+air = 0
+while air < 100:
+  air += 30
+  print>>"isi gelas : "{air}
 ```
 
 - `for v in range(n):` menjalankan blok dengan `v` = 1, 2, sampai n. Setelah loop selesai, `v` berisi n. Di tingkat atas, `v` otomatis dibuat sebagai `int`.
 - `loops(n):` menjalankan blok n kali tanpa variabel.
-- `n` dihitung sekali di awal. Kalau n ≤ 0, blok tidak dijalankan.
+- `while kondisi:` mengulang blok selama kondisinya benar. Kondisinya ditulis seperti di `if` dan dicek sebelum setiap putaran, jadi bloknya bisa saja tidak pernah jalan. `while true:` mengulang sampai ketemu `break`.
+- `n` di `range(n)` dan `loops(n)` dihitung sekali di awal. Kalau n ≤ 0, blok tidak dijalankan.
 - Loop dan `if` boleh bersarang.
 
 ### Loop bertahap
@@ -756,7 +778,7 @@ for j in range(10):
   print>>j
 ```
 
-- `break` menghentikan loop terdalam, sedangkan `continue` langsung lompat ke putaran berikutnya. Keduanya berlaku untuk `for`, `loops`, dan blok `N(`.
+- `break` menghentikan loop terdalam, sedangkan `continue` langsung lompat ke putaran berikutnya. Keduanya berlaku untuk `for`, `loops`, `while`, dan blok `N(`.
 - Setelah `break` di `for`, variabel loop berisi nilai saat loop dihentikan.
 - Di loop bertahap, `break` hanya menghentikan blok `N(` yang sedang jalan. `break.nama` menghentikan seluruh loop bertahap `nama`.
 
@@ -858,7 +880,7 @@ x.int = tambah(1, 2) * 10
 - Satu statement per baris. Baris kosong diabaikan.
 - Komentar diawali `//` sampai akhir baris.
 - Program berjalan dari baris pertama sampai terakhir, tanpa fungsi `main`.
-- Keyword: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable def return`.
+- Keyword: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable def return while`.
 
 ### Pesan error
 
@@ -934,7 +956,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 172 KB、x86 版 243 KB、ARM64 版 226 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 176 KB、x86 版 250 KB、ARM64 版 232 KB。
 - `print>>"halo"` のプログラムは 4 KB の exe になります。
 
 ### 覚えやすい構文
@@ -1107,10 +1129,14 @@ b.int = (a - 4) * -2
 a = a + 1
 c.int = a / 2 % 3
 print>>"hasil : "{a * b}
+a += 10
+a -= 1
+a *= 2
 ```
 
 - 演算子 `+ - * / %`、単項マイナス、括弧が使えます。`* / %` は `+ -` より先に計算されます。
 - すべてのオペランドは `int` でなければなりません。32 ビットの範囲を超えた結果はラップアラウンドします。
+- `a += 10` は `a = a + 10` の短い書き方です。`-=` と `*=` も同じです。`nilai[2] += 5` のように配列の要素にも使えます。
 - `/` と `%` はゼロ方向に切り捨てます: `-10 / 3` は `-3`、`-10 % 3` は `-1` です。
 - コンパイル時に判明したゼロ除算はエラーです。実行中に発生した場合、プログラムは `runtime error: division by zero on line N` を表示して終了コード 1 で終了します。
 - 小数はまだサポートされていません。
@@ -1156,11 +1182,18 @@ for i in range(10):
 
 loops(3):
   print>>"ulang"
+
+declare.air = int
+air = 0
+while air < 100:
+  air += 30
+  print>>"isi gelas : "{air}
 ```
 
 - `for v in range(n):` は `v` = 1、2、…、n でブロックを実行します。ループが終わると `v` は n になります。トップレベルでは `v` は自動的に `int` として作成されます。
 - `loops(n):` は変数なしでブロックを n 回実行します。
-- `n` は最初に 1 回だけ評価されます。n ≤ 0 の場合、ブロックは実行されません。
+- `while 条件:` は条件が真である間、ブロックを繰り返します。条件の書き方は `if` と同じで、毎回の実行前に評価されるため、ブロックが 1 回も実行されないこともあります。`while true:` は `break` まで繰り返します。
+- `range(n)` と `loops(n)` の `n` は最初に 1 回だけ評価されます。n ≤ 0 の場合、ブロックは実行されません。
 - ループと `if` は入れ子にできます。
 
 ### 段階ループ
@@ -1196,7 +1229,7 @@ for j in range(10):
   print>>j
 ```
 
-- `break` は最も内側のループを終了し、`continue` はすぐに次の繰り返しへ進みます。どちらも `for`、`loops`、`N(` ブロックで使えます。
+- `break` は最も内側のループを終了し、`continue` はすぐに次の繰り返しへ進みます。どちらも `for`、`loops`、`while`、`N(` ブロックで使えます。
 - `for` で `break` した後、ループ変数は終了した時点の値を保持します。
 - 段階ループでは、`break` は実行中の `N(` ブロックだけを終了します。`break.名前` は段階ループ `名前` 全体を終了します。
 
@@ -1298,7 +1331,7 @@ x.int = tambah(1, 2) * 10
 - 1 行に 1 文です。空行は無視されます。
 - コメントは `//` から行末までです。
 - プログラムは `main` 関数なしで、最初の行から最後の行まで実行されます。
-- キーワード: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable def return`。
+- キーワード: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable def return while`。
 
 ### エラーメッセージ
 
@@ -1374,7 +1407,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 172 KB，x86 版 243 KB，ARM64 版 226 KB。
+- 编译器只有一个文件: Windows x64 版 176 KB，x86 版 250 KB，ARM64 版 232 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 4 KB。
 
 ### 语法好记
@@ -1547,10 +1580,14 @@ b.int = (a - 4) * -2
 a = a + 1
 c.int = a / 2 % 3
 print>>"hasil : "{a * b}
+a += 10
+a -= 1
+a *= 2
 ```
 
 - 运算符 `+ - * / %`、一元负号和括号。`* / %` 先于 `+ -` 计算。
 - 所有操作数必须是 `int`。超出 32 位范围的结果会回绕。
+- `a += 10` 是 `a = a + 10` 的简写，`-=` 和 `*=` 同理。也可用于数组元素，例如 `nilai[2] += 5`。
 - `/` 和 `%` 向零截断: `-10 / 3` 为 `-3`，`-10 % 3` 为 `-1`。
 - 编译时发现的除以零是错误。如果在程序运行时发生，程序会输出 `runtime error: division by zero on line N` 并以退出码 1 结束。
 - 暂不支持小数。
@@ -1596,11 +1633,18 @@ for i in range(10):
 
 loops(3):
   print>>"ulang"
+
+declare.air = int
+air = 0
+while air < 100:
+  air += 30
+  print>>"isi gelas : "{air}
 ```
 
 - `for v in range(n):` 以 `v` = 1、2、…、n 运行代码块。循环结束后，`v` 的值为 n。在顶层，`v` 会自动创建为 `int`。
 - `loops(n):` 不使用变量，运行代码块 n 次。
-- `n` 只在开始时计算一次。如果 n ≤ 0，代码块不会运行。
+- `while 条件:` 在条件为真时重复运行代码块。条件的写法与 `if` 相同，每次运行前都会检查，因此代码块可能一次也不运行。`while true:` 会一直重复，直到 `break`。
+- `range(n)` 和 `loops(n)` 中的 `n` 只在开始时计算一次。如果 n ≤ 0，代码块不会运行。
 - 循环和 `if` 可以嵌套。
 
 ### 分段循环
@@ -1636,7 +1680,7 @@ for j in range(10):
   print>>j
 ```
 
-- `break` 结束最内层的循环，`continue` 直接跳到下一次迭代。两者都可用于 `for`、`loops` 和 `N(` 代码块。
+- `break` 结束最内层的循环，`continue` 直接跳到下一次迭代。两者都可用于 `for`、`loops`、`while` 和 `N(` 代码块。
 - 在 `for` 中 `break` 之后，循环变量保留循环结束时的值。
 - 在分段循环中，`break` 只结束正在运行的 `N(` 代码块。`break.名称` 结束整个分段循环 `名称`。
 
@@ -1738,7 +1782,7 @@ x.int = tambah(1, 2) * 10
 - 每行一条语句。空行会被忽略。
 - 注释以 `//` 开头，直到行尾。
 - 程序从第一行运行到最后一行，不需要 `main` 函数。
-- 关键字: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable def return`。
+- 关键字: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable def return while`。
 
 ### 错误信息
 
