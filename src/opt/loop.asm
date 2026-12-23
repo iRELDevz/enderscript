@@ -2157,9 +2157,29 @@ FUNC down, 32
     mov [L(12)], esi
     call .address
     mov esi, [L(12)]
-    ND rbx, esi
     test eax, eax
     jz .l
+    ; yang dipake angkanya yang paling gede. sisanya tinggal dikurangin, jadi pas alamatnya
+    ; kepake penghitungnya ga mungkin minus
+    mov esi, [vx_mark]
+.max:
+    call vstep
+    je .max_ok
+    call .split
+    test ecx, ecx
+    jz .max
+    cmp eax, [L(4)]
+    jne .max
+    mov ecx, edx
+    sub ecx, [L(8)]
+    jo .max
+    cmp ecx, 0
+    jle .max
+    cmp ecx, FOLD_MAX               ; kejauhan: bukan tetangganya
+    ja .max
+    mov [L(8)], edx
+    jmp .max
+.max_ok:
     ; isinya di putaran pertama
     mov ecx, [L(8)]
     call mk_const
@@ -2179,10 +2199,30 @@ FUNC down, 32
     mov ecx, r13d
     call phi_head
     mov r13d, eax
-    mov ecx, [rbx + N_LO]
-    mov [rdx + N_LO], ecx
-    mov ecx, [rbx + N_HI]
-    mov [rdx + N_HI], ecx
+    ; jangkauannya: dasar + angka - counter
+    mov rbx, rdx
+    mov ecx, [L(8) + 16]
+    mov edx, ecx
+    mov eax, [L(4) + 16]
+    test eax, eax
+    jz .rng_cnt
+    add rax, [ir]
+    add ecx, [rax + N_LO]
+    jo .rng_all
+    add edx, [rax + N_HI]
+    jo .rng_all
+.rng_cnt:
+    ND rax, r12d
+    sub ecx, [rax + N_HI]
+    jo .rng_all
+    sub edx, [rax + N_LO]
+    jno .rng_put
+.rng_all:
+    mov ecx, INT_MIN
+    mov edx, INT_MAX
+.rng_put:
+    mov [rbx + N_LO], ecx
+    mov [rbx + N_HI], edx
     mov eax, [L(24) + 16]
     mov [ins_at], eax
     mov ecx, [L(16) + 16]
@@ -2254,8 +2294,26 @@ FUNC down, 32
     call strip
     cmp eax, r13d
     jne .m
+    add r15d, [rbx + N_D]
+%ifndef CPU_X86
+    ; alamat 64-bit: angkanya harus kecil, penghitungnya ga boleh minus. index mulai dari 1, jadi
+    ; aman kalo ga ditambah lebih dari 1
+    lea eax, [r15d + FOLD_MAX]
+    cmp eax, FOLD_MAX * 2
+    ja .m
+    cmp r15d, 1
+    jle .m_ok
+    ND rax, r13d
+    mov ecx, [rax + N_LO]
+    test ecx, ecx
+    js .m
+    mov ecx, [rax + N_HI]
+    add ecx, r15d
+    jo .m
+.m_ok:
+%endif
     mov [rbx + N_A], r13d
-    add [rbx + N_D], r15d
+    mov [rbx + N_D], r15d
     jmp .m
 .next:
     mov esi, [L(12)]
