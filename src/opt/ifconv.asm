@@ -251,6 +251,8 @@ node_cost:
     je .load
     cmp eax, O_PHI
     je .no
+    cmp eax, O_GCD
+    je .no
     mov eax, 1
     ret
 .zero:

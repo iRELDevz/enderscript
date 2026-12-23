@@ -53,44 +53,45 @@
 %define O_MULH    20    ; simd: separo atas a * b (tanpa tanda). aux 1: lajur 32 bit tapi isinya muat 16
 %define O_VQUO    21    ; simd: a / b, dua-duanya isinya bebas. aux 1: semuanya di bawah 2^24, cukup float
 %define O_SQRT    22    ; akar a yang ga minus, dibuletin (bisa kelebihan satu). aux 1: pengali 64-bit buat bagi a
-%define O_PUREEND 22    ; op biasa sampai sini
-%define O_VSPLAT  23    ; a disebar ke semua lajur, aux 1: + 0 1 2 3 .., aux 2: - 0 1 2 3 ..
-%define O_VSUM    24    ; jumlah semua lajur 32 bit a
-%define O_INPUT   25    ; d = baris. aux 2 + 256 * n: manggil fungsi d, n modal di a b c
-%define O_STREQ   26    ; a,c = kiri, b,d = kanan (aux 1: kanan teks konstan d,w ; aux 2: kanan null)
+%define O_GCD     23    ; ujungnya x, y = y, x % y sampai y nol. x = a, y = b
+%define O_PUREEND 23    ; op biasa sampai sini
+%define O_VSPLAT  24    ; a disebar ke semua lajur, aux 1: + 0 1 2 3 .., aux 2: - 0 1 2 3 ..
+%define O_VSUM    25    ; jumlah semua lajur 32 bit a
+%define O_INPUT   26    ; d = baris. aux 2 + 256 * n: manggil fungsi d, n modal di a b c
+%define O_STREQ   27    ; a,c = kiri, b,d = kanan (aux 1: kanan teks konstan d,w ; aux 2: kanan null)
 ; efek
-%define O_VLAST   27    ; lajur terakhir a, aux 1: lajur pertama
-%define O_VACC    28    ; a (lajur 32 bit) + jumlah tetangga lajur sempit b. aux 1: dikurangin
-%define O_VMM     29    ; tiap lajur yang lebih gede dari a sama b. aux + 1: yang lebih kecil,
+%define O_VLAST   28    ; lajur terakhir a, aux 1: lajur pertama
+%define O_VACC    29    ; a (lajur 32 bit) + jumlah tetangga lajur sempit b. aux 1: dikurangin
+%define O_VMM     30    ; tiap lajur yang lebih gede dari a sama b. aux + 1: yang lebih kecil,
                         ; + 2: bisa negatif, + 4: muat 16 bit bertanda, + 8: urutannya sama kayak float
-%define O_VROT    30    ; a digeser turun aux byte (yang kepake cuma lajur bawahnya)
-%define O_VDOT    31    ; a (lajur 32 bit) + jumlah tetangga b * c (lajur 16 bit). aux 1: dikurangin
-%define O_VREV    32    ; urutan lajur a dibalik
+%define O_VROT    31    ; a digeser turun aux byte (yang kepake cuma lajur bawahnya)
+%define O_VDOT    32    ; a (lajur 32 bit) + jumlah tetangga b * c (lajur 16 bit). aux 1: dikurangin
+%define O_VREV    33    ; urutan lajur a dibalik
 
-%define O_ARG     33    ; a = nilai, b = phi, c = arg berikutnya dari phi yang sama
-%define O_IF      34    ; a = kondisi, b = else
-%define O_ELSE    35    ; b = endif
-%define O_ENDIF   36
-%define O_LOOP    37    ; a = nilai counter terakhir, b = exit, c = phi counter, d = langkah
-%define O_ENDLOOP 38    ; b = loop
-%define O_EXIT    39    ; b = loop
-%define O_BLOCK   40    ; b = endblk
-%define O_ENDBLK  41    ; b = block
-%define O_BR      42    ; b = loop / block yang dikeluarin
-%define O_STOREV  43    ; a = nilai, c = variabel
-%define O_STORE   44    ; a = index, b = nilai, c = variabel, d = tambahan index
-%define O_CHECK   45    ; a = index, c = jumlah elemen, d = baris
-%define O_DIVCHK  46    ; a = pembagi, d = baris
-%define O_PTEXT   47    ; c = posisi pool, d = panjang
-%define O_PINT    48    ; a = nilai, c,d = teks sambungan (d = 0 kalo ga ada)
-%define O_PBOOL   49
-%define O_PSTR    50    ; a = index, c = alamat dasar
-%define O_STRSET  51    ; a,c = tujuan, d = posisi pool, w = panjang, aux 1 = null
-%define O_STRCPY  52    ; a,c = tujuan, b,d = asal
-%define O_INSTR   53    ; a,c = tujuan, d = baris
-%define O_FILL    54    ; c = variabel, a = nilai (int/bool), aux 1 = teks: b,d = asal
-%define O_RET     55    ; ujung badan fungsi, a = hasilnya (0 = ga ada)
-%define O_DEEP    56    ; berenti: rekursinya kedaleman. d = baris
+%define O_ARG     34    ; a = nilai, b = phi, c = arg berikutnya dari phi yang sama
+%define O_IF      35    ; a = kondisi, b = else
+%define O_ELSE    36    ; b = endif
+%define O_ENDIF   37
+%define O_LOOP    38    ; a = nilai counter terakhir, b = exit, c = phi counter, d = langkah
+%define O_ENDLOOP 39    ; b = loop
+%define O_EXIT    40    ; b = loop
+%define O_BLOCK   41    ; b = endblk
+%define O_ENDBLK  42    ; b = block
+%define O_BR      43    ; b = loop / block yang dikeluarin
+%define O_STOREV  44    ; a = nilai, c = variabel
+%define O_STORE   45    ; a = index, b = nilai, c = variabel, d = tambahan index
+%define O_CHECK   46    ; a = index, c = jumlah elemen, d = baris
+%define O_DIVCHK  47    ; a = pembagi, d = baris
+%define O_PTEXT   48    ; c = posisi pool, d = panjang
+%define O_PINT    49    ; a = nilai, c,d = teks sambungan (d = 0 kalo ga ada)
+%define O_PBOOL   50
+%define O_PSTR    51    ; a = index, c = alamat dasar
+%define O_STRSET  52    ; a,c = tujuan, d = posisi pool, w = panjang, aux 1 = null
+%define O_STRCPY  53    ; a,c = tujuan, b,d = asal
+%define O_INSTR   54    ; a,c = tujuan, d = baris
+%define O_FILL    55    ; c = variabel, a = nilai (int/bool), aux 1 = teks: b,d = asal
+%define O_RET     56    ; ujung badan fungsi, a = hasilnya (0 = ga ada)
+%define O_DEEP    57    ; berenti: rekursinya kedaleman. d = baris
 %define O_END     63
 
 ; kondisi. xor 1 = kebalikannya

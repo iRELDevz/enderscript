@@ -82,6 +82,8 @@ FUNC mark_live
     je .o_div
     cmp eax, O_MOD
     je .o_div
+    cmp eax, O_GCD
+    je .o_div
     cmp eax, O_CHECK
     jne .o_go
     ; index yang pasti >= 1 cukup dibandingin sekali
@@ -184,7 +186,7 @@ use_tab:
     db 3, 3, 3, 3, 3, 3             ; add sub mul and or xor
     db 1, 1, 1, 1                   ; neg shl shr sar
     db 3, 3, 3, 7                   ; div mod cmp sel
-    db 1, 1, 0, 3, 3, 1, 1, 1       ; load pi phi mulh vquo sqrt vsplat vsum
+    db 1, 1, 0, 3, 3, 1, 3, 1, 1    ; load pi phi mulh vquo sqrt gcd vsplat vsum
     db 7, 3, 1, 3, 3, 1, 7, 1       ; input streq vlast vacc vmm vrot vdot vrev
     db 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 ; arg if else endif loop endloop exit block endblk br
     db 1, 3, 1, 1                   ; storev store check divchk

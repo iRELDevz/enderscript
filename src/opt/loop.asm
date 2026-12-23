@@ -189,7 +189,12 @@ FUNC b_loop, 112
     jne .w_plain
     cmp dword [pl_good], 0
     je .w_plain
+    cmp dword [rbx + PT_LO], 2
+    je .w_gcd
     mov dword [rbx + PT_CNT], 2
+    jmp .w_plain
+.w_gcd:
+    mov dword [rbx + PT_LO], 3      ; fpb: malah ga usah pakai loop
 .w_plain:
     ; ga pakai counter: kondisi keluarnya dicek dulu sekali, sisanya di ujung putaran
     mov ecx, [L(0)]
@@ -1057,12 +1062,32 @@ FUNC loop_core, 160
     mov [L(152)], eax
     test eax, eax
     jnz .leave
+    mov ecx, [L(44)]
+    call gc_test
+    mov rcx, [L(72)]
+    mov edx, [rcx + PT_LO]
+    test eax, eax
+    jz .no_gcd
+    cmp edx, 3
+    je .gcd
+    cmp dword [ln_on], 0
+    jne .no_closed
+    mov dword [rcx + PT_LO], 2
+    jmp .want
+.gcd:
+    mov dword [L(112)], 2
+    jmp .leave
+.no_gcd:
+    cmp edx, 3
+    je .no_closed
+    mov dword [rcx + PT_LO], 1
     mov ecx, [L(0)]
     mov edx, [L(4)]
     call wh_small
     jz .no_closed
     cmp dword [ln_on], 0
     jne .no_closed
+.want:
     mov rax, [L(72)]
     mov ecx, [pl_no]
     mov [rax + PT_HI], ecx
@@ -1226,9 +1251,15 @@ FUNC loop_core, 160
     add rcx, [ir]
     mov [rcx + N_B], esi
     call b_pop
-    cmp dword [L(112)], 0
-    je .not_closed
+    mov eax, [L(112)]
+    test eax, eax
+    jz .not_closed
+    cmp eax, 2
+    je .fpb
     call cl_exit
+    jmp .close
+.fpb:
+    call gc_exit
     jmp .close
 .not_closed:
     cmp dword [L(152)], 0

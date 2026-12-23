@@ -1035,6 +1035,38 @@ FUNC cl_solve, CP_SIZE
 .r:
     ENDF
 
+; variabel cl_var keluar dari loop isinya node ecx. jangkauannya tetep yang udah ketauan dari loopnya
+cl_put:
+    mov eax, [cl_var]
+    mov rdx, [cur]
+    mov eax, [rdx + rax * 4]
+    ND rdx, eax
+    mov r8d, [rdx + N_HI]
+    mov edx, [rdx + N_LO]
+    call mk_pi_range
+    mov ecx, [cl_var]
+    mov rdx, [cur]
+    mov [rdx + rcx * 4], eax
+    ret
+
+; loop vx_mark dibuang: dari salinan awal phi-nya sampe phi di pintu keluar
+cl_drop:
+    mov ecx, [vx_mark]
+    call before_loop
+    ND rcx, eax
+    mov edx, [rcx + N_PREV]
+    ND rcx, [vx_mark]
+    ND rcx, [rcx + N_B]
+.phis:
+    mov eax, [rcx + N_NEXT]
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_PHI
+    je .phis
+    mov [rcx + N_PREV], edx
+    ND rcx, edx
+    mov [rcx + N_NEXT], eax
+    ret
+
 ; sesudah loopnya ditutup (frame rbx): isi variabel diganti rumusnya, terus loopnya dibuang
 FUNC cl_exit, CP_SIZE + 8
     mov dword [cl_fuel], 100000
@@ -1139,34 +1171,11 @@ FUNC cl_exit, CP_SIZE + 8
 .h_r:
     mov eax, r13d
 .ranged:
-    ; jangkauannya tetep yang udah ketauan dari loopnya
     mov ecx, eax
-    mov r14d, [cl_var]
-    mov rax, [cur]
-    mov eax, [rax + r14 * 4]
-    ND rdx, eax
-    mov r8d, [rdx + N_HI]
-    mov edx, [rdx + N_LO]
-    call mk_pi_range
-    mov rcx, [cur]
-    mov [rcx + r14 * 4], eax
+    call cl_put
     jmp .slot
 .drop:
-    ; dari salinan awal phi-nya sampe phi di pintu keluar
-    mov ecx, [vx_mark]
-    call before_loop
-    ND rcx, eax
-    mov esi, [rcx + N_PREV]
-    ND rcx, [vx_mark]
-    ND rcx, [rcx + N_B]
-.phis:
-    mov edi, [rcx + N_NEXT]
-    ND rcx, edi
-    cmp byte [rcx + N_OP], O_PHI
-    je .phis
-    mov [rcx + N_PREV], esi
-    ND rcx, esi
-    mov [rcx + N_NEXT], edi
+    call cl_drop
     ENDF
 ; node esi + ecx -> eax
 .plus_k:

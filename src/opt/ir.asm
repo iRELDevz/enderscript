@@ -233,9 +233,25 @@ range_of:
     je .load
     cmp r12d, O_SQRT
     je .sqrt
+    cmp r12d, O_GCD
+    je .gcd
 .full:
     FULL
     ret
+.gcd:
+    ; nol cuma kalo dua-duanya nol
+    mov eax, [rsi + N_LO]
+    or eax, [rdi + N_LO]
+    test eax, eax
+    js .full
+    jz .gcd_hi
+    mov eax, 1
+.gcd_hi:
+    mov edx, [rsi + N_HI]
+    cmp edx, [rdi + N_HI]
+    jge .set
+    mov edx, [rdi + N_HI]
+    jmp .set
 .sqrt:
     mov ecx, [rsi + N_LO]
     test ecx, ecx

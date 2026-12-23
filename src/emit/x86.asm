@@ -1191,6 +1191,8 @@ cpu_info:
     jbe .div
     cmp eax, O_SEL
     je .sel
+    cmp eax, O_GCD
+    je .gcd
 %ifdef CPU_X64
     cmp eax, O_SQRT
     je .sqrt
@@ -1220,6 +1222,10 @@ cpu_info:
     ret
 .vec:
     jmp v_info
+.gcd:
+    mov dword [ci_late], R_ACD
+    mov dword [ci_out], 2
+    ret
 .input:
     mov dword [ci_out], 0
     cmp eax, O_INPUT
@@ -1634,7 +1640,13 @@ FUNC c_value, 16
     je .input
     cmp eax, O_STREQ
     je .streq
+    cmp eax, O_GCD
+    je .gcd
     jmp .r
+
+.gcd:
+    call c_gcd
+    jmp .store
 
 .sqrt:
 %ifdef CPU_X64
@@ -2867,6 +2879,130 @@ FUNC c_div, 16
     mov ecx, 0x29
     call ins
 .r:
+    ENDF
+
+; ---- fpb
+
+; eax, edx -> edx, ecx rusak. dua-duanya >= 0: yang gede dikurangin yang kecil, faktor duanya dibuang, sampai
+; sama. kalo beda gedenya jauh (atau ada yang nol) dibagi dulu. %1 = 1: bisa minus, yang minus dibagi terus
+%macro GCD_CODE 1
+%%go:
+%if %1
+    mov ecx, eax
+    or ecx, edx
+    js %%div
+%endif
+    mov ecx, eax
+    shr ecx, 7
+    cmp ecx, edx
+    jae %%div
+    mov ecx, edx
+    shr ecx, 7
+    cmp ecx, eax
+    jae %%swap
+    mov ecx, eax
+    or ecx, edx
+    tzcnt ecx, ecx                  ; cpu lama bacanya bsf: sama aja, ga pernah nol yang kepake
+    db 0x51                         ; push rcx. lapisan x86 nambahin kode, jadi angka langsung
+    tzcnt ecx, edx
+    shr edx, cl
+    mov ecx, eax
+%%l:
+%rep 2                              ; dobel: tebakan lompatannya lebih jitu
+    tzcnt ecx, ecx
+    shr eax, cl
+    mov ecx, eax
+    sub ecx, edx
+    je %%same
+    cmovb edx, eax
+    mov eax, ecx
+    neg eax
+    cmovs eax, ecx
+%endrep
+    jmp %%l
+%%same:
+    db 0x59                         ; pop rcx
+    shl edx, cl
+    jmp %%r
+%%swap:
+    db 0x92                         ; xchg eax, edx
+%%div:
+    test edx, edx
+    jz %%a
+%if %1
+    cmp edx, -1                     ; -2147483648 / -1 bikin cpu ngambek
+    je %%r
+%endif
+    mov ecx, edx
+%if %1
+    cdq
+    idiv ecx
+%else
+    xor edx, edx
+    div ecx
+%endif
+    mov eax, ecx
+    jmp %%go
+%%a:
+    mov edx, eax
+%%r:
+%endmacro
+RODATA
+gcd_pos:
+    GCD_CODE 0
+gcd_any:
+    GCD_CODE 1
+gcd_end:
+CODE_AFTER_RODATA
+
+; node O_GCD rbx, hasil ke register r12d
+FUNC c_gcd
+    ; b yang di eax diselametin duluan
+    mov ecx, [rbx + N_B]
+    call loc_of
+    mov edi, [rbx + N_A]
+    test eax, eax
+    jnz .load
+    mov ecx, edi
+    call loc_of
+    cmp eax, 2
+    jne .b_first
+    mov eax, 0x92                   ; xchg eax, edx
+    call o1
+    jmp .go
+.b_first:
+    mov ecx, 2
+    xor edx, edx
+    call mov_rr
+    xor ecx, ecx
+    mov edx, edi
+    call mov_rn
+    jmp .go
+.load:
+    xor ecx, ecx
+    mov edx, edi
+    call mov_rn
+    mov ecx, 2
+    mov edx, [rbx + N_B]
+    call mov_rn
+.go:
+    lea rdx, [gcd_pos]
+    mov edi, gcd_any - gcd_pos
+    test byte [rbx + N_FL], FL_UNS
+    jnz .copy
+    lea rdx, [gcd_any]
+    mov edi, gcd_end - gcd_any
+.copy:
+    mov rcx, [o_ptr]
+    mov r8d, edi
+    call mem_copy
+    add [o_ptr], rdi
+    xor eax, eax
+    mov [fl_node], eax
+    mov [fl_val], eax
+    mov ecx, r12d
+    mov edx, 2
+    call mov_rr
     ENDF
 
 ; ---- efek
