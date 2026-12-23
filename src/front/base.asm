@@ -21,6 +21,11 @@ g_hmask     resq 1
 g_pool      resq 1
 g_pool_len  resq 1
 g_vars_size resq 1
+g_fns       resq 1              ; daftar fungsi (FN_*)
+g_nfn       resq 1
+g_pars      resq 1              ; daftar modal semua fungsi (PR_*)
+g_npar      resq 1
+g_ncall     resd 1              ; banyak panggilan di seluruh program
 argc        resq 1
 argv        resq MAX_ARGS
 CODE

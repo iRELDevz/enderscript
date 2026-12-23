@@ -32,7 +32,7 @@
 
 ; nilai
 %define O_CONST   1
-%define O_LOADV   2     ; c = variabel
+%define O_LOADV   2     ; c = variabel. aux: modal, isinya di register aux - 1
 %define O_ADD     3
 %define O_SUB     4
 %define O_MUL     5
@@ -56,7 +56,7 @@
 %define O_PUREEND 22    ; op biasa sampai sini
 %define O_VSPLAT  23    ; a disebar ke semua lajur, aux 1: + 0 1 2 3 .., aux 2: - 0 1 2 3 ..
 %define O_VSUM    24    ; jumlah semua lajur 32 bit a
-%define O_INPUT   25    ; d = baris
+%define O_INPUT   25    ; d = baris. aux 2 + 256 * n: manggil fungsi d, n modal di a b c
 %define O_STREQ   26    ; a,c = kiri, b,d = kanan (aux 1: kanan teks konstan d,w ; aux 2: kanan null)
 ; efek
 %define O_VLAST   27    ; lajur terakhir a, aux 1: lajur pertama
@@ -89,6 +89,7 @@
 %define O_STRCPY  52    ; a,c = tujuan, b,d = asal
 %define O_INSTR   53    ; a,c = tujuan, d = baris
 %define O_FILL    54    ; c = variabel, a = nilai (int/bool), aux 1 = teks: b,d = asal
+%define O_RET     55    ; ujung badan fungsi, a = hasilnya (0 = ga ada)
 %define O_END     63
 
 ; kondisi. xor 1 = kebalikannya
@@ -138,6 +139,35 @@
 %define D_r13 r13d
 %define D_r14 r14d
 %define D_r15 r15d
+
+%macro STMT 2           ; %1 = alamat statement nomor %2
+    %ifnidn D_%1, %2
+    mov D_%1, %2
+    %endif
+    shl %1, 5
+    add %1, [g_stmts]
+%endmacro
+%macro VARP 2
+    %ifnidn D_%1, %2
+    mov D_%1, %2
+    %endif
+    shl %1, 5
+    add %1, [g_vars]
+%endmacro
+%macro PART 2
+    %ifnidn D_%1, %2
+    mov D_%1, %2
+    %endif
+    shl %1, 4
+    add %1, [g_parts]
+%endmacro
+%macro FNP 2            ; %1 = alamat fungsi nomor %2
+    %ifnidn D_%1, %2
+    mov D_%1, %2
+    %endif
+    shl %1, 7
+    add %1, [g_fns]
+%endmacro
 
 ; register 64-bit %1 = alamat node nomor %2 (di arena baru / arena lama)
 %macro ND 2

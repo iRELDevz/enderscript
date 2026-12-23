@@ -1,4 +1,5 @@
-; emitter arm64. x16 x17 x8 selalu jadi register bantu, x28 = stack kita, x18 punya windows.
+; emitter arm64. x16 x17 x8 selalu jadi register bantu, x28 = stack kita, x18 punya windows,
+; x29 = batas stack kalo ada fungsi rekursif.
 ; alamat selalu relatif ke pc, jadi programnya bisa dimuat di mana aja.
 
 RODATA
@@ -830,6 +831,8 @@ cpu_info:
     mov dword [ci_flag], 0
     mov dword [ci_out], -1
     movzx eax, byte [rbx + N_OP]
+    cmp eax, O_LOADV
+    je .param
     cmp eax, O_VQUO
     je .quo
     cmp eax, O_INPUT
@@ -850,6 +853,17 @@ cpu_info:
     cmp word [rbx + N_AUX], 0
     jne .r
     mov dword [ci_flag], CI_EARLY
+    ret
+    ; modal yang lewat register: registernya jangan dipake dulu sebelum diambil
+.param:
+    movzx ecx, word [rbx + N_AUX]
+    test ecx, ecx
+    jz .r
+    dec ecx
+    mov [ci_out], ecx
+    mov eax, 1
+    shl eax, cl
+    mov [ci_first], eax
     ret
 .out:
     mov dword [ci_late], R_CALL
@@ -916,6 +930,9 @@ FUNC c_value, 16
     jmp .r
 
 .loadv:
+    movzx edx, word [rbx + N_AUX]
+    test edx, edx
+    jnz .param
     mov ecx, [rbx + N_C]
     call var_va
     mov edx, eax
@@ -923,6 +940,13 @@ FUNC c_value, 16
     mov r8d, 2
     mov eax, LDR_W
     call mem_abs
+    jmp .store
+
+    ; modal yang lewat register
+.param:
+    dec edx
+    mov ecx, r12d
+    call mov_rr
     jmp .store
 
 .add:
@@ -1136,6 +1160,8 @@ FUNC c_value, 16
     jmp .store
 
 .input:
+    cmp byte [rbx + N_AUX], 2
+    je .fn
     mov ecx, 11
     mov edx, [rbx + N_D]
     call mov_ri
@@ -1145,6 +1171,12 @@ FUNC c_value, 16
     mov edx, 9
     call mov_rr
     jmp .store
+
+.fn:
+    call fn_args
+    mov ecx, [rbx + N_D]
+    call c_fcall
+    jmp .from_out
 
 .streq:
     movzx eax, word [rbx + N_AUX]
@@ -1482,6 +1514,18 @@ FUNC c_effect, 16
     je .instr
     cmp eax, O_FILL
     je .fill
+    cmp eax, O_RET
+    je .ret
+    jmp .r
+
+.ret:
+    test esi, esi
+    jz .ret_go
+    mov ecx, 9
+    mov edx, esi
+    call mov_rn
+.ret_go:
+    call c_leave
     jmp .r
 
 .storev:
@@ -1749,6 +1793,7 @@ FUNC c_effect, 16
 ; pembuka program. ecx = byte stack (selalu dua instruksi, soalnya ditulis ulang di akhir)
 c_start:
     push rcx
+    push rcx
     mov eax, ecx
     and eax, 0xFFFF
     shl eax, 5
@@ -1762,8 +1807,375 @@ c_start:
     call o4
     lea rcx, [p_init]
     mov eax, 0x94000000
-    jmp c_rel
+    call c_rel
+    pop rdx
+    cmp dword [g_rec], 0
+    jne c_ready
+    ret
 c_stop:
     lea rcx, [p_exit]
     mov eax, 0x14000000
     jmp c_rel
+
+; ---- fungsi
+
+RODATA
+fpar_regs db 9, 10, 11
+fret_reg db 9
+fd_text  db "runtime error: function calls nested too deep on line "
+fd_text_len equ $ - fd_text
+fd_pad   db 0, 0, 0
+CODE_AFTER_RODATA
+
+BSS
+sv_tab resb 32                  ; register yang disimpen fungsi ini, x30 duluan
+sv_n   resd 1
+CODE
+
+; awal program yang ada rekursinya (edx = stack unit-unitnya): pindah ke stack yang gede, x29 = batasnya
+FUNC c_ready
+    mov ebx, edx
+    call data_end
+    mov edi, eax
+    mov ecx, 28
+    mov edx, edi
+    sub edx, ebx
+    call .addr
+    mov ecx, 29
+    mov edx, [fu_max]
+    lea edx, [rdx + rdi + 0x10000 - REC_STACK]
+    call .addr
+    ENDF
+; selalu dua instruksi
+.addr:
+    push rcx
+    push rdx
+    call adrp_to
+    pop rax
+    pop rcx
+    and eax, 4095
+    shl eax, 10
+    or eax, ecx
+    shl ecx, 5
+    or eax, ecx
+    or eax, 0x91000000
+    jmp o4
+
+; panggil fungsi ecx. alamatnya diisi belakangan, sekarang diisi panggilan sebelumnya
+c_fcall:
+    push rbx
+    FNP rbx, ecx
+    xor eax, eax
+    mov [fl_node], eax
+    cmp dword [o_pass], 0
+    je .put
+    mov eax, [rbx + FN_LINK]
+    mov rcx, [o_ptr]
+    sub rcx, [g_image]
+    mov [rbx + FN_LINK], ecx
+.put:
+    pop rbx
+    jmp o4
+
+; panggilan di ecx tujuannya edx -> eax = panggilan sebelumnya
+c_aim:
+    mov r8, [g_image]
+    add r8, rcx
+    mov rax, [o_base]
+    add rax, rdx
+    sub rax, r8
+    sar eax, 2
+    and eax, 0x3FFFFFF
+    or eax, 0x94000000
+    mov edx, [r8]
+    mov [r8], eax
+    mov eax, edx
+    ret
+
+; sebelum fungsi rcx: pesan kalo kebanyakan rekursi
+FUNC c_door
+    mov rbx, rcx
+    test dword [rbx + FN_FLAG], FF_REC
+    jz .r
+    cmp dword [fu_tail], 0
+    jne .have
+    mov rsi, [o_ptr]
+    mov rcx, rsi
+    lea rdx, [fd_text]
+    mov r8d, (fd_text_len + 3) & -4
+    call mem_copy
+    mov rax, rsi
+    add rax, (fd_text_len + 3) & -4
+    mov [o_ptr], rax
+    sub rax, [g_image]
+    mov [fu_tail], eax
+    lea edx, [rax + IMG_VA - ((fd_text_len + 3) & -4)]
+    mov ecx, 10
+    call adr_to
+    mov ecx, 9
+    mov edx, fd_text_len
+    call mov_ri
+    lea rcx, [p_fail]
+    mov eax, 0x14000000
+    call c_rel
+.have:
+    mov rax, [o_ptr]
+    sub rax, [o_base]
+    mov [fu_door], eax
+    mov ecx, [rbx + FN_TOK]
+    call tok_line
+    mov edx, eax
+    mov ecx, 11
+    call mov_ri
+    mov eax, [fu_tail]
+    mov rcx, [o_ptr]
+    sub rcx, [g_image]
+    sub eax, ecx
+    sar eax, 2
+    and eax, 0x3FFFFFF
+    or eax, 0x14000000
+    call o4
+.r:
+    ENDF
+
+; x28 = register edx + ecx (x17 kepake kalo jauh)
+sp_add:
+    push rbx
+    push rsi
+    mov ebx, ecx
+    mov esi, edx
+    mov ecx, 28
+    mov r8d, ebx
+    test ebx, ebx
+    jz .r
+    js .minus
+    call x_add
+    jmp .r
+.minus:
+    neg ebx
+    mov ecx, X17
+    mov edx, ebx
+    cmp ebx, 4096
+    jb .m_small
+    call mov_ri
+    mov eax, 0xCB000000 | (X17 << 16) | 28
+    jmp .m_put
+.m_small:
+    mov eax, ebx
+    shl eax, 10
+    or eax, 0xD1000000 | 28
+.m_put:
+    shl esi, 5
+    or eax, esi
+    call o4
+.r:
+    pop rsi
+    pop rbx
+    ret
+
+; register 64-bit ecx = edx + r8d (r8d ga boleh minus)
+x_add:
+    cmp r8d, 4096
+    jae .big
+    mov eax, r8d
+    shl eax, 10
+    or eax, 0x91000000
+    jmp .put
+.big:
+    push rcx
+    push rdx
+    mov ecx, X17
+    mov edx, r8d
+    call mov_ri
+    pop rdx
+    pop rcx
+    mov eax, 0x8B000000 | (X17 << 16)
+.put:
+    or eax, ecx
+    shl edx, 5
+    or eax, edx
+    jmp o4
+
+; pembuka fungsi fu_id. cuma register bantu doang yang boleh rusak
+FUNC c_enter
+    mov eax, [fu_id]
+    dec eax
+    FNP r12, eax
+    test dword [r12 + FN_FLAG], FF_REC
+    jz .save
+    mov eax, 0xEB1D039F             ; cmp x28, x29
+    call o4
+    mov eax, [fu_door]
+    mov rcx, [o_ptr]
+    sub rcx, [o_base]
+    sub eax, ecx
+    sar eax, 2
+    and eax, 0x7FFFF
+    shl eax, 5
+    or eax, 0x54000003
+    call o4
+.save:
+    lea rdi, [sv_tab]
+    mov byte [rdi], 30
+    mov ebx, 1
+    xor esi, esi
+.reg:
+    mov ecx, esi
+    mov eax, [fu_save]
+    shr eax, cl
+    and eax, 1
+    jz .reg_n
+    mov eax, esi
+    mov [rdi + rbx], al
+    inc ebx
+.reg_n:
+    inc esi
+    cmp esi, 28
+    jb .reg
+    mov [sv_n], ebx
+    mov eax, ebx
+    inc eax
+    and eax, -2
+    neg eax
+    and eax, 0x7F
+    shl eax, 15
+    or eax, 0xA9800000
+    mov ecx, 0xF8000C00 | ((-16 & 0x1FF) << 12)
+    call c_pair
+    xor ecx, ecx
+    call c_pairs
+    mov ecx, [fu_frm]
+    add ecx, [fu_regn]
+    neg ecx
+    mov edx, 28
+    call sp_add
+    xor ecx, ecx
+    call c_region
+    mov dword [fl_node], 0
+    ENDF
+
+; pasangan pertama: eax = opcode kalo dua register, ecx = kalo cuma satu
+c_pair:
+    lea r8, [sv_tab]
+    cmp dword [sv_n], 1
+    jne .two
+    mov eax, ecx
+    jmp .put
+.two:
+    movzx ecx, byte [r8 + 1]
+    shl ecx, 10
+    or eax, ecx
+.put:
+    movzx ecx, byte [r8]
+    or eax, ecx
+    or eax, 28 << 5
+    jmp o4
+
+; sisanya: ecx = 0 disimpen, 1 diambil
+FUNC c_pairs
+    mov edi, ecx
+    shl edi, 22
+    lea rbx, [sv_tab]
+    mov esi, 2
+.l:
+    mov eax, [sv_n]
+    sub eax, esi
+    cmp eax, 0
+    jle .r
+    cmp eax, 1
+    je .one
+    mov eax, esi
+    shl eax, 15
+    or eax, 0xA9000000 | (28 << 5)
+    movzx ecx, byte [rbx + rsi + 1]
+    shl ecx, 10
+    or eax, ecx
+    jmp .put
+.one:
+    mov eax, esi
+    shl eax, 10
+    or eax, 0xF9000000 | (28 << 5)
+.put:
+    movzx ecx, byte [rbx + rsi]
+    or eax, ecx
+    or eax, edi
+    call o4
+    add esi, 2
+    jmp .l
+.r:
+    ENDF
+
+; penutup fungsi: hasilnya udah di x9
+FUNC c_leave
+    mov ecx, 1
+    call c_region
+    mov ecx, [fu_frm]
+    add ecx, [fu_regn]
+    mov edx, 28
+    call sp_add
+    mov ecx, 1
+    call c_pairs
+    mov eax, [sv_n]
+    inc eax
+    and eax, -2
+    shl eax, 15
+    or eax, 0xA8C00000
+    mov ecx, 0xF8400400 | (16 << 12)
+    call c_pair
+    mov eax, 0xD65F03C0
+    call o4
+    mov dword [fl_node], 0
+    ENDF
+
+; teks sama array punya fungsi rekursif: ecx = 0 disalin ke stack, 1 dibalikin. x16 = asal, x17 = tujuan
+FUNC c_region
+    mov edi, [fu_regn]
+    test edi, edi
+    jz .r
+    mov esi, SCRATCH
+    mov ebx, X17
+    test ecx, ecx
+    jz .addr
+    mov esi, X17
+    mov ebx, SCRATCH
+.addr:
+    ; (yang di stack duluan: ngitungnya bisa pake x17)
+    mov ecx, ebx
+    mov edx, 28
+    mov r8d, [fu_frm]
+    call x_add
+    mov ecx, esi
+    mov edx, [fu_reg]
+    call adr_to
+    test edi, 16
+    jz .even
+    mov eax, 0x3CC10400 | (SCRATCH << 5) | V31
+    call o4
+    mov eax, 0x3C810400 | (X17 << 5) | V31
+    call o4
+    sub edi, 16
+    jz .r
+.even:
+    cmp edi, 128
+    ja .loop
+.u:
+    call .two
+    sub edi, 32
+    jnz .u
+    jmp .r
+.loop:
+    mov ecx, X8
+    mov edx, edi
+    call mov_ri
+    call .two
+    mov eax, 0xF1008108             ; subs x8, x8, 32
+    call o4
+    mov eax, 0x54FFFFA1             ; b.ne ke ldp-nya
+    call o4
+.r:
+    ENDF
+.two:
+    mov eax, 0xACC10400 | (SCRATCH << 5)
+    call o4
+    mov eax, 0xAC810400 | (X17 << 5)
+    jmp o4

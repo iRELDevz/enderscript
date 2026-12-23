@@ -10,6 +10,7 @@ lc_count resd 1         ; node: berapa putaran
 lc_hi    resd 1         ; angka: counter paling besar
 lc_step  resd 1         ; tambahan counter tiap putaran = banyak salinan badan
 lc_var   resd 1         ; variabel for, -1 kalo ga ada
+lc_mem   resd 1         ; variabel for yang isinya di memori, -1 kalo ga ada
 lc_slots resd 1
 lc_n     resd 1
 lc_vec   resd 1         ; byte per lajur kalo loop ini mau dijadiin simd, 0 = biasa
@@ -30,7 +31,7 @@ ld_rec   resd 1
 CODE
 
 ; loop dari statement r12 (for / loops). badan = ecx..edx, r8d = jumlah putaran (node)
-FUNC b_loop, 96
+FUNC b_loop, 112
     mov eax, [fc_arm]
     mov [L(48)], eax
     mov dword [fc_arm], 0
@@ -69,6 +70,17 @@ FUNC b_loop, 96
     call scan_mod
     mov esi, eax
     mov edi, edx
+    ; variabel for-nya ada di memori: diisi tiap putaran aja
+    mov dword [L(88)], -1
+    cmp r14d, -1
+    je .in_reg
+    VARP rax, r14d
+    cmp dword [rax + VR_ALEN], 0
+    je .in_reg
+    mov [L(88)], r14d
+    mov r14d, -1
+    jmp .no_trip
+.in_reg:
     ; kondisi keluarnya bisa dihitung duluan?
     mov eax, [L(48)]
     test eax, 3
@@ -602,6 +614,8 @@ FUNC b_loop, 96
     mov [lc_hi], eax
     jmp loop_core
 .set2:
+    mov ecx, [L(88) + 32]
+    mov [lc_mem], ecx
     mov ecx, [L(80) + 32]
     mov [lc_trip], ecx
     mov ecx, [L(0) + 32]
@@ -609,6 +623,8 @@ FUNC b_loop, 96
     mov eax, [L(48) + 32]
     jmp .set_go
 .set:
+    mov ecx, [L(88) + 8]
+    mov [lc_mem], ecx
     mov ecx, [L(80) + 8]
     mov [lc_trip], ecx
     mov ecx, [L(0) + 8]
@@ -632,7 +648,9 @@ FUNC b_loop, 96
     ret
 
 ; satu loop beneran, isinya dari lc_*
-FUNC loop_core, 144
+FUNC loop_core, 160
+    mov eax, [lc_mem]
+    mov [L(144)], eax
     mov eax, [lc_trip]
     mov [L(136)], eax
     mov eax, [lc_more]
@@ -1654,6 +1672,12 @@ FUNC loop_core, 144
     mov edx, eax
     call var_write
 .no_set:
+    mov ecx, [L(144) + 32]
+    cmp ecx, -1
+    je .no_mem
+    mov edx, [L(88) + 32]
+    call var_write
+.no_mem:
     mov eax, [L(88) + 32]
     call strip
     mov [L(88) + 32], eax
@@ -1730,6 +1754,11 @@ FUNC carry, 48
     jne .s_2
     dec r12d
 .s_2:
+    cmp eax, O_INPUT                ; fungsi yang dipanggil bisa baca tulis juga
+    jne .s_3
+    cmp byte [rbx + N_AUX], 2
+    je .r
+.s_3:
     cmp eax, O_STORE
     jne .s
     inc r13d
@@ -1980,6 +2009,11 @@ FUNC sel_load, 24
     call vstep
     je .f_done
     movzx eax, byte [rbx + N_OP]
+    cmp eax, O_INPUT
+    jne .f_go
+    cmp byte [rbx + N_AUX], 2
+    je .no
+.f_go:
     cmp eax, O_LOAD
     je .f_mem
     cmp eax, O_STORE

@@ -87,8 +87,10 @@ tp_image_size:
     dw 0x8100
 %endif
 %ifdef CPU_X86
+tp_stack:
     dd 0x100000, 0x2000, 0x100000, 0x1000
 %else
+tp_stack:
     dq 0x100000, 0x2000, 0x100000, 0x1000
 %endif
     dd 0, 16
@@ -187,6 +189,8 @@ p_outcon equ PST(96)            ; bukan nol = langsung ke layar / dari keyboard,
 p_incon  equ PST(100)
 p_dec    equ PST(104)           ; huruf yang bytenya baru dateng sebagian + sisa bytenya
 p_need   equ PST(108)
+%define S_SLIM 112              ; (ditulis kode yang dihasilin) rekursi: stack ga boleh lewat sini
+%define S_HASV 120              ; hasil ngecek avx2, buat fungsi yang ada simdnya
 p_out    equ PST(0x100)
 p_rd     equ PST(0x10200)
 p_wide   equ PST(0x20300)       ; teks utf-16 buat konsol windows

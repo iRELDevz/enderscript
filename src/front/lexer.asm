@@ -35,6 +35,8 @@ keywords:
     db 5, TK_INPUT, "input"
     db 7, TK_DECLARE, "declare"
     db 8, TK_VARIABLE, "variable"
+    db 3, TK_DEF,   "def"
+    db 6, TK_RETURN, "return"
     db 0
 
 escape_chars db "nt0r\", 34, 39, 96, 0

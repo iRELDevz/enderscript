@@ -70,6 +70,16 @@ s_size_num    db "array size must be a whole number", 0
 s_exp_eq_elem db "expected '=' after ']'", 0
 s_all_one     db "'.all' needs exactly one value", 0
 s_all_scalar  db "'.all' can only be used when declaring an array", 0
+s_exp_fname   db "expected a function name after 'def'", 0
+s_kw_fname    db "' is a keyword and cannot be used as a function name", 0
+s_exp_lp_f    db "expected '(' after the function name", 0
+s_exp_param   db "expected a parameter name", 0
+s_exp_cm_p    db "expected ',' or ')' after the parameter", 0
+s_exp_cm_a    db "expected ',' or ')' after the value", 0
+s_exp_colon_f db "expected ':' after the function header", 0
+s_exp_blk_fn  db "expected an indented block after 'def'", 0
+s_def_in      db "a function can only be made at the top level, not inside a block", 0
+s_ret_out     db "'return' outside a function", 0
 s_arr_input   db "a whole array cannot be read with input, read one element like 'a[1] = input'", 0
 
 BSS
@@ -93,6 +103,9 @@ pg_and   resd 1
 pg_op    resd 1
 pg_tok   resd 1
 pg_rhs   resd 1
+pg_rtok  resd 1         ; token awal sisi kanan, sama banyak panggilan sebelumnya
+pg_rcall resd 1
+ps_ret   resq 1         ; lompatan dari return yang langsung di badan fungsi
 
 CODE
 
@@ -134,15 +147,21 @@ tok_kw:
     or eax, 1
     ret
 
+; kata kunci dipake jadi nama fungsi, tokennya di ecx
+kw_fn_error:
+    lea rsi, [s_kw_fname]
+    jmp kw_error
 ; kata kunci dipake jadi nama variabel, tokennya di ecx
 kw_name_error:
+    lea rsi, [s_kw_name]
+kw_error:
     mov ebx, ecx
     call msg_reset
     lea rcx, [s_q_close]
     call msg_addz
     mov ecx, ebx
     call msg_tok
-    lea rcx, [s_kw_name]
+    mov rcx, rsi
     call msg_addz
     lea rcx, [s_syntax]
     mov edx, ebx
@@ -181,6 +200,7 @@ FUNC parse
     mov qword [ps_lastif], -1
     mov qword [ps_vn], 0
     mov qword [ps_gn], 0
+    mov qword [ps_ret], 0
     mov r12, [g_tokens]
     xor r13d, r13d
     xor r15d, r15d
@@ -239,6 +259,10 @@ FUNC parse
     je .continue_stmt
     cmp eax, TK_DECLARE
     je .declare_stmt
+    cmp eax, TK_RETURN
+    je .return_stmt
+    cmp eax, TK_DEF
+    je .def_stmt
     SYNERR s_exp_stmt
 
     ; "int = 3", "int[1] = 3" atau "int.int = 3": pasti maksudnya nama variabel
@@ -313,6 +337,178 @@ FUNC parse
     mov [r14 + S_PARTS], eax
     mov dword [r14 + S_NPARTS], 0
     inc r13
+    jmp .end_line
+
+    ; def nama(modal, modal.int, modal.int = 0):
+.def_stmt:
+    mov rax, [ps_depth]
+    or rax, [ps_gn]
+    test rax, rax
+    jz .def_top
+    SYNERR s_def_in
+.def_top:
+    lea rax, [s_exp_blk_fn]
+    mov [pr_bmsg], rax
+    call fn_new
+    mov rsi, rax                    ; fungsinya
+    mov word [r14 + S_KIND], SK_DEF
+    mov word [r14 + S_MODE], 0
+    mov dword [r14 + S_NPARTS], 0
+    mov rax, [g_nroots]
+    mov [r14 + S_PARTS], eax
+    mov dword [r14 + S_PIECES], 0
+    mov rax, [g_nfn]
+    dec eax
+    mov [r14 + S_VAR], eax
+    mov rax, r14
+    sub rax, [g_stmts]
+    shr rax, 5
+    mov [rsi + FN_STMT], eax
+    inc r13
+    CUR
+    cmp eax, TK_IDENT
+    je .def_name
+    mov ecx, r13d
+    call tok_kw
+    je .def_kw
+    SYNERR s_exp_fname
+.def_kw:
+    mov ecx, r13d
+    jmp kw_fn_error
+.def_name:
+    mov [r14 + S_TOK], r13d
+    mov [rsi + FN_TOK], r13d
+    inc r13
+    CUR
+    cmp eax, TK_DOT
+    jne .def_paren
+    inc r13
+    call .type_word
+    mov [rsi + FN_TYPE], ecx
+    CUR
+.def_paren:
+    cmp eax, TK_LPAREN
+    je .def_params
+    SYNERR s_exp_lp_f
+.def_params:
+    inc r13
+    CUR
+    cmp eax, TK_RPAREN
+    je .def_close
+.par:
+    CUR
+    cmp eax, TK_IDENT
+    je .par_name
+    mov ecx, r13d
+    call tok_kw
+    je .kw_name
+    SYNERR s_exp_param
+.par_name:
+    mov rdi, [g_npar]
+    inc qword [g_npar]
+    inc dword [rsi + FN_NPAR]
+    shl rdi, 4
+    add rdi, [g_pars]
+    mov [rdi + PR_TOK], r13d
+    mov dword [rdi + PR_TYPE], 0
+    mov dword [rdi + PR_DEF], NO_EXPR
+    inc r13
+    CUR
+    cmp eax, TK_DOT
+    jne .par_untyped
+    inc r13
+    call .type_word
+    mov [rdi + PR_TYPE], ecx
+    CUR
+.par_untyped:
+    cmp eax, TK_EQ
+    jne .par_end
+    inc r13
+    push rdi
+    push rdi
+    call parse_value
+    pop rdi
+    pop rdi
+    mov [rdi + PR_DEF], eax
+    CUR
+.par_end:
+    cmp eax, TK_RPAREN
+    je .def_close
+    cmp eax, TK_COMMA
+    je .par_comma
+    SYNERR s_exp_cm_p
+.par_comma:
+    inc r13
+    jmp .par
+.def_close:
+    inc r13
+    CUR
+    cmp eax, TK_COLON
+    je .if_colon
+    SYNERR s_exp_colon_f
+
+; kata jenis di r13 -> ecx = TY_*
+.type_word:
+    CUR
+    lea ecx, [rax - TK_KINT + TY_INT]
+    cmp eax, TK_KINT
+    jb .type_bad
+    cmp eax, TK_KBOOL
+    ja .type_bad
+    inc r13
+    ret
+.type_bad:
+    cmp eax, TK_IDENT
+    je .unknown_type
+    SYNERR s_exp_type
+
+    ; "return nilai" jadi dua: isi variabel hasilnya, terus lompat ke ujung fungsinya
+.return_stmt:
+    mov ebx, r13d
+    cmp qword [ps_depth], 0
+    je .return_out
+    mov rsi, [ps_stack]
+    STMT rdi, esi
+    cmp word [rdi + S_KIND], SK_DEF
+    je .return_ok
+.return_out:
+    SYNERR s_ret_out
+.return_ok:
+    FNP rdi, [rdi + S_VAR]
+    inc dword [rdi + FN_RETS]
+    inc r13
+    CUR
+    cmp eax, TK_NL
+    je .return_bare
+    cmp eax, TK_EOF
+    je .return_bare
+    or dword [rdi + FN_FLAG], FF_VAL
+    mov word [r14 + S_KIND], SK_RET
+    mov word [r14 + S_MODE], 0
+    mov [r14 + S_TOK], ebx
+    mov [r14 + S_VAR], esi
+    mov rax, [g_nroots]
+    mov [r14 + S_PARTS], eax
+    mov dword [r14 + S_NPARTS], 1
+    call parse_value
+    call push_root
+    add r14, S_SIZE
+    jmp .return_jump
+.return_bare:
+    or dword [rdi + FN_FLAG], FF_BARE
+.return_jump:
+    mov word [r14 + S_KIND], SK_BREAK
+    mov word [r14 + S_MODE], 1
+    mov [r14 + S_TOK], ebx
+    mov [r14 + S_VAR], esi
+    mov dword [r14 + S_NPARTS], 0
+    mov rax, [g_nroots]
+    mov [r14 + S_PARTS], eax
+    mov dword [r14 + S_PIECES], 0
+    mov ecx, 1
+    cmp [ps_depth], rcx
+    jne .bg_flag
+    mov [ps_ret], r14
     jmp .end_line
 
 .continue_stmt:
@@ -404,6 +600,11 @@ FUNC parse
     inc rcx
     jmp .bg_flag
 .bg_done:
+    ; return: tokennya udah kebaca semua
+    mov eax, [r14 + S_VAR]
+    STMT rax, eax
+    cmp word [rax + S_KIND], SK_DEF
+    je .end_line
     inc r13
     jmp .end_line
 .bg_none:
@@ -429,7 +630,20 @@ FUNC parse
     je .assign
     cmp eax, TK_LBRACK
     je .elem_stmt
+    cmp eax, TK_LPAREN
+    je .call_stmt
     SYNERR s_exp_after_n
+.call_stmt:
+    dec r13
+    mov word [r14 + S_KIND], SK_CALL
+    mov word [r14 + S_MODE], 0
+    mov dword [r14 + S_PIECES], 0
+    mov rax, [g_nroots]
+    mov [r14 + S_PARTS], eax
+    mov dword [r14 + S_NPARTS], 1
+    call parse_call_top
+    call push_root
+    jmp .end_line
 .decl:
     inc r13
     CUR
@@ -767,6 +981,31 @@ FUNC parse
     jne .dedent_kind
     mov [ps_lastif], rax
 .dedent_kind:
+    cmp word [rdx + S_KIND], SK_DEF
+    jne .dedent_end
+    ; return di baris terakhir ga perlu lompat ke mana-mana
+    FNP rcx, [rdx + S_VAR]
+    mov r8d, r13d
+    sub r8d, [rcx + FN_TOK]
+    mov [rcx + FN_COST], r8d
+    lea r8, [r14 - S_SIZE]
+    cmp r8, [ps_ret]
+    jne .def_jumps
+    mov r14, r8
+    ZERO8 r14                       ; tempatnya dipake statement berikutnya
+    ZERO8 r14 + 8
+    ZERO8 r14 + 16
+    ZERO8 r14 + 24
+    dec dword [rcx + FN_RETS]
+    lea r8, [r14 - S_SIZE]
+    cmp word [r8 + S_KIND], SK_RET
+    jne .def_jumps
+    or dword [rcx + FN_FLAG], FF_TAIL
+.def_jumps:
+    cmp dword [rcx + FN_RETS], 0
+    je .dedent_end
+    or word [rdx + S_MODE], 2
+.dedent_end:
     shl rax, 5
     add rax, [g_stmts]
     mov rcx, r14
@@ -1330,6 +1569,7 @@ parse_value:
     push r15
     push r13
     call parse_expr
+.check:
     pop rdx
     pop rcx
     mov r8, r15
@@ -1340,6 +1580,13 @@ parse_value:
 .too_long:
     mov r13, rdx
     SYNERR s_too_long
+
+parse_call_top:
+    mov dword [pr_depth], 0
+    push r15
+    push r13
+    call parse_call
+    jmp parse_value.check
 
 push_root:
     mov rcx, [g_nroots]
@@ -1520,6 +1767,8 @@ parse_primary:
 .ident:
     lea rax, [r13 + 1]
     shl rax, 4
+    cmp word [r12 + rax], TK_LPAREN
+    je .maybe_call
     cmp word [r12 + rax], TK_LBRACK
     je .elem
     cmp word [r12 + rax], TK_DOT
@@ -1576,6 +1825,11 @@ parse_primary:
     call new_node
     add r13, 3
     ret
+.maybe_call:
+    ; "n(" di ujung baris itu blok ulang, bukan panggilan
+    cmp word [r12 + rax + T_SIZE], TK_NL
+    jne parse_call
+    jmp .leaf
 .elem:
     mov ecx, VK_ELEM
     mov edx, r13d
@@ -1595,6 +1849,48 @@ parse_primary:
 .elem_close:
     inc r13
     mov eax, ecx
+    ret
+
+; nama(nilai, nilai, ..) mulai dari r13 -> eax = node panggilannya
+parse_call:
+    mov ecx, VK_CALL
+    mov edx, r13d
+    call new_node
+    mov dword [r10 + V_DATA + 4], NO_EXPR
+    inc dword [g_ncall]
+    push rax
+    push rax                        ; yang terakhir disambung
+    add r13, 2
+    CUR
+    cmp eax, TK_RPAREN
+    je .close
+.arg:
+    push r13
+    call parse_expr
+    mov r8d, eax
+    pop rdx
+    mov ecx, VK_ARG
+    call new_node
+    mov [r10 + V_DATA], r8d
+    mov dword [r10 + V_DATA + 4], NO_EXPR
+    pop rcx
+    push rax
+    shl rcx, 4
+    add rcx, [g_parts]
+    mov [rcx + V_DATA + 4], eax
+    CUR
+    cmp eax, TK_RPAREN
+    je .close
+    cmp eax, TK_COMMA
+    je .comma
+    SYNERR s_exp_cm_a
+.comma:
+    inc r13
+    jmp .arg
+.close:
+    inc r13
+    pop rax
+    pop rax
     ret
 
 parse_string:
@@ -1711,12 +2007,27 @@ parse_group:
     mov [pg_op], r9d
     mov [pg_tok], r13d
     inc r13
+    mov [pg_rtok], r13d
+    mov eax, [g_ncall]
+    mov [pg_rcall], eax
     call parse_value
     mov [pg_rhs], eax
     xor esi, esi
 .cmps:
     cmp rsi, [pg_nops]
     jae .cmps_done
+    ; "a or b is f()": tiap perbandingan manggil sendiri-sendiri
+    test esi, esi
+    jz .cmp_new
+    mov eax, [pg_rcall]
+    cmp eax, [g_ncall]
+    je .cmp_new
+    push r13
+    mov r13d, [pg_rtok]
+    call parse_value
+    mov [pg_rhs], eax
+    pop r13
+.cmp_new:
     lea rdx, [pg_ops]
     mov eax, [rdx + rsi * 4]
     mov r8d, [pg_rhs]

@@ -13,7 +13,7 @@ tmp_va   resd 1
 u_from   resd 1
 CODE
 
-; statement ecx -> eax = statement sesudahnya, edx = 1 kalo ada loop di dalamnya
+; statement ecx -> eax = statement sesudahnya, edx = 1 kalo ada loop di dalamnya, r8d = segede apa
 stmt_end:
     push rbx
     mov ebx, ecx
@@ -27,8 +27,15 @@ stmt_end:
     je .body
     cmp edx, SK_GROUP
     je .body
+    cmp edx, SK_DEF
+    je .def
     lea eax, [rbx + 1]
     xor edx, edx
+    jmp .r
+.def:
+    mov eax, [rax + S_PIECES]
+    xor edx, edx
+    xor r8d, r8d
     pop rbx
     ret
 .body:
@@ -63,6 +70,44 @@ stmt_end:
 .yes:
     mov edx, 1
 .r:
+    mov r8d, eax
+    sub r8d, ebx
+    test edx, edx
+    jnz .done
+    cmp dword [g_ncalls], 0
+    jne .calls
+.done:
+    pop rbx
+    ret
+    ; fungsi yang ditempel di sini ikut kehitung
+.calls:
+    push rax
+.c_s:
+    cmp ebx, [rsp]
+    jae .c_r
+    mov ecx, ebx
+    call calls_in
+    inc ebx
+.c_l:
+    test eax, eax
+    jz .c_s
+    dec eax
+    shl rax, 4
+    add rax, [g_calls]
+    FNP rcx, [rax + 4]
+    mov eax, [rax + 8]
+    test dword [rcx + FN_FLAG], FF_REAL
+    jnz .c_l
+    test dword [rcx + FN_FLAG], FF_LOOP
+    jz .c_small
+    mov edx, 1
+.c_small:
+    mov ecx, [rcx + FN_COST]
+    shr ecx, 3
+    add r8d, ecx
+    jmp .c_l
+.c_r:
+    pop rax
     pop rbx
     ret
 
@@ -77,7 +122,7 @@ FUNC layout
     jae .next_pass
     VARP rsi, ebx
     inc ebx
-    ; golongan: 0 angka, 1 teks, 2 array
+    ; golongan: 0 angka, 1 teks, 2 array. punya fungsi rekursif: belakangan
     xor eax, eax
     mov ecx, 4
     movzx edx, word [rsi + VR_TYPE]
@@ -100,6 +145,13 @@ FUNC layout
 .kind_ok:
     cmp eax, r12d
     jne .v
+    cmp dword [g_rec], 0
+    je .put
+    test eax, eax
+    jz .put
+    call .rec
+    jnz .v
+.put:
     mov [rsi + VR_OFF], edi
     add edi, ecx
     cmp r12d, 2
@@ -113,11 +165,77 @@ FUNC layout
     inc r12d
     cmp r12d, 3
     jb .pass
+    ; tiap fungsi yang dipanggil beneran: teks sama array yang harus disimpen kalo rekursif, terus
+    ; teks sementaranya
+    xor r12d, r12d
+.fn:
+    cmp r12d, dword [g_nfn]
+    jae .r
+    FNP r13, r12d
+    inc r12d
+    mov eax, [r13 + FN_FLAG]
+    and eax, FF_REAL | FF_USED
+    cmp eax, FF_REAL | FF_USED
+    jne .fn
+    mov [r13 + FN_REG], edi
+    test dword [r13 + FN_FLAG], FF_REC
+    jz .fn_tmp
+    mov ebx, [r13 + FN_VLO]
+.fv:
+    cmp ebx, [r13 + FN_VHI]
+    jae .fn_tmp
+    VARP rsi, ebx
+    inc ebx
+    cmp dword [rsi + VR_ALEN], 0
+    jne .fv_arr
+    cmp word [rsi + VR_TYPE], TY_STR
+    jne .fv
+    mov [rsi + VR_OFF], edi
+    add edi, 16
+    jmp .fv
+.fv_arr:
+    add edi, 63
+    and edi, -64
+    mov [rsi + VR_OFF], edi
+    lea ecx, [rbx - 1]
+    call el_size
+    imul eax, [rsi + VR_ALEN]
+    lea edi, [rdi + rax + 15]
+    and edi, -16
+    jmp .fv
+.fn_tmp:
+    mov eax, edi
+    sub eax, [r13 + FN_REG]
+    mov [r13 + FN_REGN], eax
+    mov [r13 + FN_TMP], edi
+    mov eax, [r13 + FN_COST]
+    shl eax, 4
+    lea edi, [rdi + rax + 63]
+    and edi, -64
+    jmp .fn
+.r:
     mov [data_len], edi
     ENDF
+; variabel rsi punya fungsi rekursif yang kepake? nz kalo iya. eax ecx tetep
+.rec:
+    mov edx, [rsi + VR_FN]
+    test edx, edx
+    jz .rec_r
+    dec edx
+    FNP rdx, edx
+    mov edx, [rdx + FN_FLAG]
+    and edx, FF_REC | FF_USED
+    cmp edx, FF_REC | FF_USED
+    je .rec_yes
+    xor edx, edx
+.rec_yes:
+    test edx, edx
+.rec_r:
+    ret
 
 FUNC codegen, 16
     call pool_compact
+    call fn_total
     ; catatan per variabel
     mov ebx, dword [g_nvars]
     lea ecx, [rbx + 4]
@@ -187,6 +305,7 @@ FUNC codegen, 16
     mov eax, dword [g_nstmt]
     add eax, dword [g_nparts]
     add eax, dword [g_npieces]
+    add eax, [fn_extra]
     cmp eax, 0x60000
     jbe .ir_ok
     mov eax, 0x60000
@@ -205,6 +324,7 @@ FUNC codegen, 16
     add eax, dword [g_npieces]
     lea eax, [rax + rax * 2]
     add eax, dword [g_nparts]
+    add eax, [fn_extra]
     cmp eax, 0x400000
     jbe .code_ok
     mov eax, 0x400000
@@ -257,6 +377,8 @@ FUNC codegen, 16
 
     call run_units
     call c_stop
+    call fn_units
+    call fn_link
     ; pembuka diisi ulang, sekarang ukuran stacknya udah ketauan
     push qword [o_ptr]
     push qword [o_ptr]
@@ -281,21 +403,22 @@ FUNC run_units, 16
     cmp ebx, dword [g_nstmt]
     jae .end
     mov [L(0)], ebx
+    mov dword [L(4)], 0
 .grow:
     mov ecx, ebx
     call stmt_end
     mov ebx, eax
+    add [L(4)], r8d
     test edx, edx
     jnz .full
     cmp eax, dword [g_nstmt]
     jae .full
-    sub eax, [L(0)]
-    cmp eax, UNIT_MAX
+    cmp dword [L(4)], UNIT_MAX
     jb .grow
 .full:
     mov ecx, [L(0)]
     mov edx, ebx
-    call do_unit
+    call unit_go
     jmp .unit
 .end:
     ENDF
@@ -408,10 +531,17 @@ FUNC do_unit
     mov dword [rax + CF_KIND], 0
     mov dword [rax + CF_STMT], 0
     mov dword [n_touch], 0
+    mov dword [u_calls], 0
+    cmp dword [fu_id], 0
+    jne .fn
     mov ecx, esi
     mov edx, edi
     mov dword [b_top], 1
     call b_range
+    jmp .made
+.fn:
+    call fn_body
+.made:
     cmp dword [pl_hold], 0
     je .held
     cmp dword [pl_again], 0
@@ -466,6 +596,8 @@ FUNC do_unit
     shl ecx, 3
     call ir_bytes
     mov r12, rax                    ; jangkauan lama, buat jaga-jaga kalo diulang
+    cmp dword [fu_id], 0
+    jne .fn_vars
     xor esi, esi
 .s:
     cmp esi, [n_touch]
@@ -499,7 +631,8 @@ FUNC do_unit
 .s_own:
 %endif
     cmp edx, r8d
-    je .s
+    je .same_val
+.s_put:
     mov eax, edi
     call strip
     cmp byte [rcx + N_OP], O_LOADV
@@ -514,6 +647,35 @@ FUNC do_unit
     mov [rax + N_A], edi
     mov [rax + N_C], ebx
     jmp .s
+    ; isinya pasti. kalo ada fungsi yang baca dari memori tetep harus disimpen, kecuali emang udah itu
+.same_val:
+    cmp dword [gm_n], 0
+    je .s
+    mov rax, [gm_flag]
+    cmp dword [rax + rbx * 4], 0
+    je .s
+    mov edx, [r12 + rsi * 8 - 8]
+    cmp edx, [r12 + rsi * 8 - 4]
+    jne .s_put
+    ND rcx, edi
+    cmp edx, [rcx + N_LO]
+    jne .s_put
+    cmp edx, [rcx + N_HI]
+    jne .s_put
+    jmp .s
+    ; variabel fungsi: abis ini ga ada lagi
+.fn_vars:
+    mov ecx, [n_touch]
+    mov rdx, [v_touch]
+.fv:
+    dec ecx
+    js .fv_r
+    mov esi, [rdx + rcx * 4]
+    mov rax, [cur]
+    mov dword [rax + rsi * 4], 0
+    jmp .fv
+.fv_r:
+    mov dword [n_touch], 0
 .stored:
     pop rdi
     pop rsi
@@ -545,9 +707,12 @@ FUNC do_unit
     call v_gate
     mov r13, rax
     call emit_unit
+    cmp dword [fu_id], 0
+    jne .landed
     mov eax, 0xE9
     call v_jump
     mov r14, rax
+.landed:
     mov rcx, r13
     call v_land
     call vs_save
@@ -557,12 +722,17 @@ FUNC do_unit
     jmp .version
 .avx:
     call emit_unit
+    cmp dword [fu_id], 0
+    jne .avx_fn
     call v_done
     mov dword [v_avx], 0
     mov rcx, r14
     call v_land
     call .back
     call vs_load
+    jmp .r
+.avx_fn:
+    mov dword [v_avx], 0
     jmp .r
 .only:
 %endif
@@ -588,6 +758,22 @@ FUNC do_unit
 .b_r:
     ret
 
+; ujung data program -> eax. kalo stack buat rekursinya di sini juga, stacknya di paling belakang
+data_end:
+    mov eax, [tmp_max]
+    shl eax, 4
+    add eax, [tmp_va]
+    add eax, 16
+%ifdef OWN_STACK
+    cmp dword [g_rec], 0
+    je .r
+    add eax, 63
+    and eax, -64
+    add eax, REC_STACK
+.r:
+%endif
+    ret
+
 ; isi angka-angka di header
 FUNC finish_image
     mov rax, [o_ptr]
@@ -598,12 +784,9 @@ FUNC finish_image
 %endif
     mov [g_image_size], rax
     mov esi, eax
-    mov ecx, [tmp_max]
-    shl ecx, 4
-    add ecx, [tmp_va]
-    sub ecx, [data_va]
-    add ecx, 16
-    mov edi, ecx                    ; byte variabel
+    call data_end
+    sub eax, [data_va]
+    mov edi, eax                    ; byte variabel
     mov rbx, [g_image]
     mov r12d, [data_va]
 %macro HPUT 2
@@ -629,6 +812,13 @@ FUNC finish_image
     lea eax, [r12 + rdi + 0xFFFF]
     and eax, -0x10000
     HPUT tp_image_size, eax
+%ifndef OWN_STACK
+    cmp dword [g_rec], 0
+    je .stk
+    mov eax, REC_STACK + 0x100000
+    HPUT tp_stack, eax
+.stk:
+%endif
 %else
 %ifdef CPU_ARM64
     add r12d, P_BASE
