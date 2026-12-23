@@ -802,6 +802,79 @@ FUNC ra_clean
     mov esi, eax
     jmp .l
 .fuse:
+%ifndef CPU_ARM64
+    ; a[i] = a[i] + x: langsung di memorinya
+    mov esi, H_FIRST
+.m1:
+    call .step
+    jz .m_done
+    cmp byte [rbx + N_OP], O_STORE
+    jne .m1
+    test byte [rbx + N_FL], FL_VEC
+    jnz .m1
+    mov ecx, [rbx + N_C]
+    call el_size
+    cmp eax, 4
+    jne .m1
+    mov ecx, [rbx + N_B]
+    call .single
+    jne .m1
+    mov r13, rcx
+    mov r12d, 1
+    movzx eax, byte [r13 + N_OP]
+    cmp eax, O_ADD
+    je .m_add
+    cmp eax, O_SUB
+    jne .m1
+    inc r12d
+.m_add:
+    mov ecx, [r13 + N_A]
+    mov r14d, [r13 + N_B]
+    call .m_load
+    je .m_go
+    cmp r12d, 1
+    jne .m1
+    mov ecx, [r13 + N_B]
+    mov r14d, [r13 + N_A]
+    call .m_load
+    jne .m1
+.m_go:
+    ; dari dibaca sampai disimpen ga boleh ada yang ngisi array itu
+    mov edx, ecx
+    mov ecx, [rbx + N_PREV]
+.m_back:
+    cmp ecx, edx
+    je .m_do
+    ND r8, ecx
+    mov ecx, [r8 + N_PREV]
+    movzx eax, byte [r8 + N_OP]
+    cmp eax, O_PUREEND
+    jbe .m_back
+    cmp eax, O_CHECK
+    je .m_back
+    cmp eax, O_DIVCHK
+    je .m_back
+    cmp eax, O_STORE
+    jne .m1
+    mov eax, [r8 + N_C]
+    cmp eax, [rbx + N_C]
+    jne .m_back
+    jmp .m1
+.m_do:
+    mov [rbx + N_AUX], r12w
+    mov [rbx + N_B], r14d
+    ND rcx, edx
+    call nd_unlink
+    mov rcx, r13
+    call nd_unlink
+    mov eax, [rbx + N_A]
+    test eax, eax
+    jz .m1
+    ND rcx, eax
+    dec dword [rcx + N_USE]
+    jmp .m1
+.m_done:
+%endif
     ; perbandingan yang semua pemakainya if / sel dihitung di tempat
     mov esi, H_FIRST
 .c1:
@@ -1123,6 +1196,27 @@ FUNC ra_clean
     inc edi
 .li_r:
     ret
+%ifndef CPU_ARM64
+; node ecx itu elemen yang mau diisi store rbx? z kalo iya. ecx tetep
+.m_load:
+    push rcx
+    call .single
+    mov rdx, rcx
+    pop rcx
+    jne .ml_r
+    cmp byte [rdx + N_OP], O_LOAD
+    jne .ml_r
+    mov eax, [rdx + N_C]
+    cmp eax, [rbx + N_C]
+    jne .ml_r
+    mov eax, [rdx + N_A]
+    cmp eax, [rbx + N_A]
+    jne .ml_r
+    mov eax, [rdx + N_D]
+    cmp eax, [rbx + N_D]
+.ml_r:
+    ret
+%endif
 ; node ecx cuma dipake sekali, di region yang sama kayak rbx, dan belum digabung? z kalo iya. rcx = alamatnya
 .single:
     add rcx, [ir]

@@ -3118,6 +3118,9 @@ FUNC c_effect, 16
     mov rcx, rbx
     call rm_elem
     mov esi, edi
+    movzx ecx, word [rbx + N_AUX]
+    test ecx, ecx
+    jnz .st_add
     cmp r14d, 4
     je .imm
     mov eax, edi
@@ -3142,6 +3145,15 @@ FUNC c_effect, 16
     mov eax, esi
     shr eax, 8
     call o1
+    jmp .r
+.st_add:
+    ; isinya ditambah / dikurangin angka
+    mov eax, edi
+    add rax, [ir]
+    mov edx, [rax + N_LO]
+    dec ecx
+    lea ecx, [ecx + ecx * 4]
+    call alu_mi
     jmp .r
 .st_var:
     ; nilainya harus di register (yang punya bentuk 8-bit kalo elemennya 1 byte)
@@ -3189,6 +3201,17 @@ FUNC c_effect, 16
     call .st_ins
     jmp .r
 .st_ins:
+    movzx eax, word [rbx + N_AUX]
+    test eax, eax
+    jz .st_mov
+    mov dword [fl_node], 0
+    mov dword [fl_val], 0
+    mov ecx, 0x01
+    cmp eax, 1
+    je ins
+    mov ecx, 0x29
+    jmp ins
+.st_mov:
     mov ecx, 0x89
     cmp r14d, 4
     je ins

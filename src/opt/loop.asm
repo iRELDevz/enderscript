@@ -1704,8 +1704,11 @@ FUNC loop_core, 176
     add edx, esi
     mov edx, [rax + rdx * 4]
     mov rcx, [L(52) + 24]
-    cmp dword [rcx + PT_SAFE], 1
-    jne .ia_down
+    mov eax, [rcx + PT_SAFE]
+    cmp eax, -1
+    je .ia_down
+    cmp eax, 1
+    jne .ia_far
     MK O_SUB, edx, [L(64) + 24], 0
     pop r8
     MK O_ADD, eax, r8d, 0
@@ -1714,6 +1717,21 @@ FUNC loop_core, 176
     MK O_ADD, edx, [L(64) + 24], 0
     pop r8
     MK O_SUB, eax, r8d, 0
+    jmp .ia_r
+    ; naiknya lebih dari satu: awal - naik * counter awal + naik * counter
+.ia_far:
+    mov [L(28) + 24], edx
+    call iv_dec
+    mov ecx, eax
+    call mk_const
+    push rax
+    MK O_MUL, [L(64) + 32], eax, 0
+    MK O_SUB, [L(28) + 32], eax, 0
+    mov [L(28) + 32], eax
+    pop r8
+    pop rax
+    MK O_MUL, eax, r8d, 0
+    MK O_ADD, eax, [L(28) + 16], 0
 .ia_r:
     mov [L(28) + 16], eax
     mov edx, eax
@@ -1743,8 +1761,9 @@ FUNC loop_core, 176
     mov rcx, [L(52) + 8]
     test eax, eax
     jz .ie_bad
-    mov eax, [L(60) + 8]
-    imul eax, [rcx + PT_SAFE]
+    mov eax, [rcx + PT_SAFE]
+    call iv_dec
+    imul eax, [L(60) + 8]
     cmp eax, edx
     jne .ie_bad
     ; jangkauannya kalo dipersempit dari tebakan harus kebukti juga
@@ -1862,8 +1881,9 @@ FUNC loop_core, 176
     call iv_diff
     test eax, eax
     jz .tc_bad
-    mov eax, [L(60) + 8]
-    imul eax, [r13 + 4]
+    mov eax, [r13 + 4]
+    call iv_dec
+    imul eax, [L(60) + 8]
     cmp eax, edx
     je .tc_ok
 .tc_bad:
@@ -1908,6 +1928,29 @@ FUNC loop_core, 176
     call iv_diff
     test eax, eax
     jz .if_r
+    cmp dword [L(164) + 8], 0
+    je .if_one
+    ; while: berapa aja boleh
+    mov eax, edx
+    mov ecx, [L(60) + 8]
+    cdq
+    idiv ecx
+    test edx, edx
+    jnz .if_r
+    test eax, eax
+    jz .if_r
+    lea ecx, [eax + 1024]
+    cmp ecx, 2048
+    ja .if_r
+    add eax, eax
+    test eax, eax
+    js .if_neg
+    dec eax
+    jmp .if_set
+.if_neg:
+    inc eax
+    jmp .if_set
+.if_one:
     mov eax, 1
     cmp edx, [L(60) + 8]
     je .if_set
@@ -3280,8 +3323,15 @@ FUNC loop_plan, 16
     cmp r14d, 32
     jl .r
     mov esi, 4
-    cmp edi, 10
-    jbe .worth
+    cmp edi, 14
+    ja .big
+    ; putarannya udah pasti banyak: sisanya ga kerasa
+    ND rcx, [r13 + N_A]
+    cmp dword [rcx + N_LO], 512
+    jl .worth
+    mov esi, 8
+    jmp .worth
+.big:
     mov esi, 2
     cmp edi, 20
     jbe .worth

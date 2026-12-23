@@ -910,6 +910,18 @@ FUNC wh_ends, 48
     test eax, eax
     ret
 
+; PT_SAFE variabel (eax) -> naiknya tiap putaran. 1, 3, 5 = 1, 2, 3 terus -1, -3, -5 = -1, -2, -3
+iv_dec:
+    test eax, eax
+    js .neg
+    inc eax
+    sar eax, 1
+    ret
+.neg:
+    dec eax
+    sar eax, 1
+    ret
+
 ; ---- selisih dua nilai
 
 IV_MAX equ 12
@@ -1168,6 +1180,9 @@ FUNC tr_slope
     mov [rdx + 4], edi
     sub rax, [pt_tab]
     mov [rdx + 8], eax
+    mov eax, edi
+    call iv_dec
+    mov edi, eax
     jmp .yes
 .no:
     xor eax, eax
@@ -1315,7 +1330,10 @@ FUNC tr_find
     jg .no
     lea ecx, [eax - 1]
     test ecx, eax
-    jnz .no
+    jz .even
+    cmp dword [tr_free], 0          ; baginya cuma buat yang selisihnya pasti ga minus
+    je .no
+.even:
     cmp edi, C_GE
     je .set
     cmp edi, C_GT
@@ -1728,8 +1746,23 @@ FUNC tr_trip, 8
     sub ecx, [tr_sb]
     cmp ecx, 1
     je .less
+    lea eax, [ecx - 1]
+    test eax, ecx
+    jnz .div
     call bit_no
     MK O_SHR, ebx, 0, eax
+    mov ebx, eax
+    jmp .less
+.div:
+    mov edi, ecx
+    mov ecx, ebx
+    xor edx, edx
+    mov r8d, INT_MAX
+    call mk_pi_range
+    mov ebx, eax
+    mov ecx, edi
+    call mk_const
+    MK O_DIV, ebx, eax, 0
     mov ebx, eax
 .less:
     ND rcx, ebx

@@ -9,7 +9,7 @@
 %define PT_CNT  20
 %define PT_NEXT 24
 %define PT_SAFE 28              ; 1 = cek batas arraynya dipindah ke sebelum loop, 2 = counternya dibuang
-                                ; variabel: 1 / -1 = naik / turun bareng counter, 2 = kirain gitu, ternyata bukan
+                                ; variabel: ganjil = naik / turun rata tiap putaran (iv_dec), 2 = kirain gitu, ternyata bukan
 %define PT_SIZE 32
 %define MAX_PT  8192
 %define MAX_RF  16384
