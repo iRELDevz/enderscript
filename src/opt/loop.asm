@@ -202,6 +202,7 @@ FUNC b_loop, 112
     call wh_form
     mov [L(8)], eax
     mov ecx, eax
+    mov edx, [L(0)]
     call wh_cond
     ND rcx, eax
     cmp byte [rcx + N_OP], O_CONST
@@ -701,6 +702,11 @@ FUNC loop_core, 160
     mov dword [L(152)], 0
     mov eax, [lc_while]
     mov [L(120)], eax
+    ; if-nya persis sebelum badannya (sama break-nya kalo ada)
+    shr eax, 31
+    add eax, [lc_from]
+    sub eax, 2
+    mov [L(152)], eax
     mov eax, [lc_lane]
     mov [L(124)], eax
     mov eax, [bl_stmt]
@@ -913,6 +919,7 @@ FUNC loop_core, 160
     mov ecx, [L(120)]
     test ecx, ecx
     jz .count
+    mov edx, [L(152)]
     call wh_cond
     jmp .tested
 .count:
@@ -1802,6 +1809,7 @@ FUNC loop_core, 160
     test ecx, ecx
     jz .copy
     ; loop tanpa counter: kondisi keluarnya dicek di antara salinan
+    mov edx, [L(152) + 32]
     call wh_cond
     mov ecx, eax
     mov rdx, [rsp + 16]
