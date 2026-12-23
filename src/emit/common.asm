@@ -615,6 +615,12 @@ FUNC emit_unit, 16
     mov dword [kr_use], 0
     mov dword [kr_nrec], 0
     mov dword [kr_n], 0
+    cmp dword [u_calls], 0
+    je .pass
+    mov ecx, FPAR_MAX * N_SIZE
+    call ir_bytes
+    sub rax, [ir]
+    mov [fa_node], eax
 .pass:
     mov dword [kr_loop], 0
     mov dword [fl_node], 0
@@ -625,6 +631,11 @@ FUNC emit_unit, 16
     mov dword [jmp_n], 0
     mov dword [stub_n], 0
     mov dword [xst_n], 0
+    cmp dword [fu_id], 0
+    je .open
+    call fn_frame
+    call c_enter
+.open:
     mov esi, H_FIRST
 .node:
     add rsi, [ir]
@@ -641,6 +652,11 @@ FUNC emit_unit, 16
 .stubs:
     mov eax, [stub_n]
     add eax, [xst_n]
+    ; (fungsi udah balik ke pemanggilnya, ga bakal nyampe ke pesan errornya)
+    cmp dword [fu_id], 0
+    je .unit
+    xor eax, eax
+.unit:
     mov [stub_any], eax
     mov ecx, 1
     call c_end_unit

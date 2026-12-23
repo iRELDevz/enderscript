@@ -433,8 +433,27 @@ FUNC check_expr
     mov edx, [rbx + V_TOK]
     call diag_error_tok
 
+; nama di token ecx: punya fungsi yang lagi diperiksa dulu, baru variabel program -> eax, -1 = ga ada
 FUNC var_lookup
-    mov r12d, ecx
+    mov ebx, ecx
+    mov edx, [sm_fn]
+    call var_find
+    cmp eax, -1
+    jne .r
+    cmp dword [sm_fn], 0
+    je .r
+    mov ecx, ebx
+    xor edx, edx
+    call var_find
+    cmp eax, -1
+    je .r
+    call fn_touch
+.r:
+    ENDF
+
+; variabel token ecx yang punyanya edx (kayak VR_FN) -> eax, -1 = ga ada
+FUNC var_find, 16
+    mov [L(0)], edx
     call tok_text
     mov rsi, rax
     mov rdi, rdx
@@ -450,6 +469,8 @@ FUNC var_lookup
     jmp .hash
 .hashed:
     ; bit bawah dicampur sama bit atas, soalnya yang dipake buat tabel cuma bit bawah
+    imul edx, dword [L(0)], 0x9E3779B1
+    xor ebx, edx
     mov eax, ebx
     shr eax, 15
     xor ebx, eax
@@ -469,6 +490,9 @@ FUNC var_lookup
     shl rax, 5
     add rax, [g_vars]
     cmp [rax + VR_HASH], ebx
+    jne .next
+    mov ecx, [rax + VR_FN]
+    cmp ecx, [L(0)]
     jne .next
     mov ecx, [rax + VR_TOK]
     call tok_text
@@ -494,24 +518,43 @@ FUNC var_lookup
     mov eax, -1
     ENDF
 
+; variabel baru: ecx = token namanya, edx = jenisnya -> eax
 FUNC var_insert
-    mov r12d, ecx
-    mov r13d, edx
-    call var_lookup
-    mov rax, [g_nvars]
-    mov r14, rax
-    inc qword [g_nvars]
-    mov rcx, [last_slot]
-    lea edx, [eax + 1]
-    mov [rcx], edx
-    shl rax, 5
-    add rax, [g_vars]
-    mov rbx, rax
+    mov ebx, ecx
+    mov r12d, edx
+    call fn_find
+    lea rsi, [s_taken_fn]
+    cmp eax, -1
+    jne err_name
+    mov ecx, ebx
+    mov edx, [sm_fn]
+    call var_find
+    mov ecx, ebx
+    mov edx, r12d
+    call var_anon
+    mov r12d, eax
+    lea ecx, [eax + 1]
+    mov rdx, [last_slot]
+    mov [rdx], ecx
+    mov ecx, ebx
+    call tok_line
+    VARP rdx, r12d
+    mov [rdx + VR_LINE], eax
     mov ecx, [last_hash]
-    mov [rbx + VR_HASH], ecx
-    mov [rbx + VR_TOK], r12d
+    mov [rdx + VR_HASH], ecx
+    mov eax, r12d
+    ENDF
+
+; variabel yang ga bisa dicari lewat namanya
+FUNC var_anon
+    mov r13d, edx
+    mov r14, [g_nvars]
+    inc qword [g_nvars]
+    VARP rbx, r14d
+    mov [rbx + VR_TOK], ecx
     mov [rbx + VR_TYPE], r13w
-    mov dword [rbx + VR_ALEN], 0
+    mov eax, [sm_fn]
+    mov [rbx + VR_FN], eax
     mov ecx, 4
     mov edx, 4
     cmp r13d, TY_INT
@@ -553,6 +596,8 @@ FUNC check_value
     je .elem
     cmp eax, VK_LEN
     je .len
+    cmp eax, VK_CALL
+    je .call
     mov r12d, TY_BOOL
     cmp eax, VK_BOOL
     je .done
@@ -702,16 +747,15 @@ FUNC check_value
     call set_const
     jmp .done
 .undefined:
-    call msg_reset
-    lea rcx, [s_undef]
-    call msg_addz
     mov ecx, [rbx + V_TOK]
-    call msg_tok
-    lea rcx, [s_quote]
-    call msg_addz
-    lea rcx, [s_semantic]
-    mov edx, [rbx + V_TOK]
-    call diag_error_tok
+    jmp err_undef
+
+.call:
+    mov rcx, rbx
+    xor edx, edx
+    call check_call
+    mov r12d, eax
+    jmp .done
 
 .expr:
     mov rcx, rbx
@@ -817,14 +861,18 @@ FUNC check_assign
     ENDF
 
 FUNC sema
-    mov rcx, [g_nstmt]
-    inc rcx
+    ; tiap statement paling banyak satu variabel, ditambah modal sama hasil fungsi (sama titipannya)
+    mov rbx, [g_npar]
+    add rbx, [g_nfn]
+    add rbx, rbx
+    add rbx, [g_nstmt]
+    inc rbx
+    mov rcx, rbx
     shl rcx, 5
     call mem_alloc
     mov [g_vars], rax
     mov qword [g_nvars], 0
-    mov rcx, [g_nstmt]
-    inc rcx
+    mov rcx, rbx
     shl rcx, 1
     mov eax, 16
 .cap:
@@ -853,17 +901,24 @@ FUNC sema
     mov qword [g_npieces], 0
     mov qword [g_vars_size], 0
 
-    mov qword [sm_bdepth], 0
+    cmp qword [g_nfn], 0
+    je .main
+    call fn_prep
+.main:
     mov r12, [g_stmts]
     mov r13, [g_nstmt]
     shl r13, 5
     add r13, r12
+.start:
+    mov qword [sm_bdepth], 0
+    mov qword [sm_carry], 0
 .stmt:
     cmp r12, r13
     jae .finish
     mov rax, r12
     sub rax, [g_stmts]
     shr rax, 5
+    mov [sm_stmt], eax
 .block_end:
     mov rcx, [sm_bdepth]
     test rcx, rcx
@@ -900,7 +955,69 @@ FUNC sema
     je .jump_stmt
     cmp eax, SK_CONTINUE
     je .jump_stmt
+    cmp eax, SK_DEF
+    je .def_stmt
+    cmp eax, SK_CALL
+    je .call_stmt
+    cmp eax, SK_RET
+    je .ret_stmt
     jmp .out
+
+    ; badannya diperiksa belakangan
+.def_stmt:
+    STMT r12, [r12 + S_PIECES]
+    mov qword [sm_carry], 0
+    jmp .stmt
+
+.call_stmt:
+    call .first_value
+    mov edx, 1
+    call check_call
+    jmp .jump_stmt
+
+.ret_stmt:
+    STMT rcx, [r12 + S_VAR]
+    FNP r14, [rcx + S_VAR]
+    call .first_value
+    mov rbx, rcx
+    call check_value
+    mov r15d, eax
+    mov rcx, rbx
+    call value_finish
+    mov ecx, [r14 + FN_TYPE]
+    cmp ecx, r15d
+    je .ret_ok
+    cmp r15d, TY_NULL
+    jne .ret_bad
+    cmp ecx, TY_STR
+    jne .ret_bad
+.ret_ok:
+    mov word [r12 + S_KIND], SK_ASSIGN
+    mov [r12 + S_MODE], cx
+    mov eax, [r14 + FN_RVAR]
+    mov [r12 + S_VAR], eax
+    jmp .jump_stmt
+.ret_bad:
+    call msg_reset
+    lea rcx, [s_cant_ret]
+    call msg_addz
+    mov ecx, r15d
+    call type_name
+    mov rcx, rax
+    call msg_addz
+    lea rcx, [s_cant_ret2]
+    mov edx, [r14 + FN_TOK]
+    call msg_ztok
+    lea rcx, [s_cant_ret3]
+    call msg_addz
+    mov ecx, [r14 + FN_TYPE]
+    call type_name
+    mov rcx, rax
+    call msg_addz
+    mov rcx, rbx
+    call value_pos
+    lea rcx, [s_type]
+    call diag_error_tok
 
 .jump_stmt:
     mov qword [sm_carry], 0
@@ -952,21 +1069,10 @@ FUNC sema
     mov qword [sm_carry], 0
     test word [r12 + S_MODE], 1
     jz .next
-    mov rax, [g_nvars]
-    inc qword [g_nvars]
-    mov [r12 + S_VAR], eax
-    shl rax, 5
-    add rax, [g_vars]
-    mov qword [rax + VR_HASH], 0
     mov ecx, [r12 + S_TOK]
-    mov [rax + VR_TOK], ecx
-    mov word [rax + VR_TYPE], TY_INT
-    mov rcx, [g_vars_size]
-    add rcx, 3
-    and rcx, -4
-    mov [rax + VR_OFF], ecx
-    add rcx, 4
-    mov [g_vars_size], rcx
+    mov edx, TY_INT
+    call var_anon
+    mov [r12 + S_VAR], eax
     jmp .next
 
 .decl:
@@ -975,7 +1081,8 @@ FUNC sema
     jne .decl_in_block
 .decl_top:
     mov ecx, [r12 + S_TOK]
-    call var_lookup
+    mov edx, [sm_fn]
+    call var_find
     mov r14d, eax
     cmp eax, -1
     je .decl_value
@@ -1055,7 +1162,8 @@ FUNC sema
     cmp word [r12 + S_MODE], TY_STR
     je .str_in_block
     mov ecx, [r12 + S_TOK]
-    call var_lookup
+    mov edx, [sm_fn]
+    call var_find
     cmp eax, -1
     je .undeclared_in_block
     shl rax, 5
@@ -1147,7 +1255,8 @@ FUNC sema
     call diag_error_tok
 .ad_size_ok:
     mov ecx, [r12 + S_TOK]
-    call var_lookup
+    mov edx, [sm_fn]
+    call var_find
     mov r14d, eax
     cmp eax, -1
     je .ad_values
@@ -1197,6 +1306,10 @@ FUNC sema
     inc esi
     jmp .ad_check
 .ad_store:
+    cmp dword [sm_fn], 0
+    je .ad_new
+    mov dword [r12 + S_NPIECES], 1  ; array punya fungsi kosong lagi tiap dipanggil
+.ad_new:
     cmp r14d, -1
     jne .ad_known
     mov ecx, [r12 + S_TOK]
@@ -1372,7 +1485,8 @@ FUNC sema
     cmp word [r12 + S_KIND], SK_FOR
     jne .loop_push
     mov ecx, [r12 + S_TOK]
-    call var_lookup
+    mov edx, [sm_fn]
+    call var_find
     cmp eax, -1
     je .loop_new_var
     mov r15d, eax
@@ -1392,13 +1506,6 @@ FUNC sema
     mov edx, TY_INT
     call var_insert
     mov [r12 + S_VAR], eax
-    mov r15d, eax
-    mov ecx, [r12 + S_TOK]
-    call tok_line
-    mov ecx, r15d
-    shl rcx, 5
-    add rcx, [g_vars]
-    mov [rcx + VR_LINE], eax
 .loop_push:
     mov rcx, [sm_bdepth]
     lea rdx, [sm_bstack]
@@ -1444,18 +1551,8 @@ FUNC sema
     mov ecx, [r12 + S_TOK]
     call var_lookup
     cmp eax, -1
-    jne .assign_ok
-    call msg_reset
-    lea rcx, [s_undef]
-    call msg_addz
     mov ecx, [r12 + S_TOK]
-    call msg_tok
-    lea rcx, [s_quote]
-    call msg_addz
-    lea rcx, [s_semantic]
-    mov edx, [r12 + S_TOK]
-    call diag_error_tok
-.assign_ok:
+    je err_undef
     mov [r12 + S_VAR], eax
     shl rax, 5
     add rax, [g_vars]
@@ -1504,6 +1601,9 @@ FUNC sema
 .out_parts:
     mov rax, [g_npieces]
     mov [r12 + S_PIECES], eax
+    cmp dword [g_ncall], 0
+    jne .out_calls
+.out_carry:
     mov r15, [sm_carry]
     xor r14d, r14d
 .part:
@@ -1522,7 +1622,11 @@ FUNC sema
     mov rcx, rbx
     call value_finish
     movzx eax, byte [rbx + V_KIND]
+    mov ecx, PK_ELEM
     cmp eax, VK_ELEM
+    je .part_elem
+    mov ecx, PK_CALL
+    cmp eax, VK_CALL
     je .part_elem
     cmp eax, VK_EXPR
     je .part_expr
@@ -1605,12 +1709,28 @@ FUNC sema
     mov rdx, rbx
     sub rdx, [g_parts]
     shr rdx, 4
-    mov ecx, PK_ELEM
     call new_piece
     mov [rax + P_B], edi
 .part_next:
     inc r14d
     jmp .part
+
+    ; fungsi yang dipanggil di sini jalan sebelum apa pun di baris ini dicetak,
+    ; jadi teksnya ga boleh nempel ke baris sebelumnya
+.out_calls:
+    xor r14d, r14d
+.out_call:
+    cmp r14d, [r12 + S_NPARTS]
+    jae .out_carry
+    mov eax, [r12 + S_PARTS]
+    add eax, r14d
+    inc r14d
+    mov rdx, [g_roots]
+    PART rcx, [rdx + rax * 4]
+    call has_call
+    jz .out_call
+    mov qword [sm_carry], 0
+    jmp .out_carry
 
 .parts_done:
     cmp word [r12 + S_MODE], 0
@@ -1642,7 +1762,26 @@ FUNC sema
     add r12, S_SIZE
     jmp .stmt
 .finish:
+    cmp qword [g_nfn], 0
+    je .r
+    call fn_next
+    test rax, rax
+    jz .graph
+    lea r12, [rax + S_SIZE]
+    STMT r13, [rax + S_PIECES]
+    jmp .start
+.graph:
+    call fn_graph
+    call fn_spare
+.r:
     ENDF
+
+; rcx = node nilai pertama statement r12
+.first_value:
+    mov eax, [r12 + S_PARTS]
+    mov rdx, [g_roots]
+    PART rcx, [rdx + rax * 4]
+    ret
 
 RODATA
 s_minus_char db "-"
@@ -1685,6 +1824,8 @@ FUNC pool_compact
 .pieces:
     cmp r12, r13
     jae .stmts
+    cmp dword [r12 + P_KIND], PK_EXPR
+    jae .piece_tree
     cmp dword [r12 + P_KIND], PK_TEXT
     jne .piece_next
     mov ecx, [r12 + P_A]
@@ -1694,8 +1835,30 @@ FUNC pool_compact
 .piece_next:
     add r12, P_SIZE
     jmp .pieces
+.piece_tree:
+    PART rcx, [r12 + P_A]
+    call intern_tree
+    jmp .piece_next
 
 .stmts:
+    ; nilai bawaan modal
+    mov r12, [g_pars]
+    mov r13, [g_npar]
+.par:
+    test r13, r13
+    jz .bodies
+    mov ecx, [r12 + PR_DEF]
+    cmp ecx, NO_EXPR
+    je .par_next
+    call node_ptr
+    mov rcx, rax
+    call intern_tree
+.par_next:
+    add r12, PR_SIZE
+    dec r13
+    jmp .par
+
+.bodies:
     mov r12, [g_stmts]
     mov r13, [g_nstmt]
     shl r13, 5
@@ -1706,7 +1869,7 @@ FUNC pool_compact
     cmp word [r12 + S_KIND], SK_OUT
     je .stmt_next
     cmp word [r12 + S_KIND], SK_INPUT
-    je .stmt_next
+    je .stmt_input
     cmp word [r12 + S_KIND], SK_IF
     je .stmt_if
     cmp word [r12 + S_KIND], SK_ADECL
@@ -1722,6 +1885,14 @@ FUNC pool_compact
     add rax, [g_parts]
     mov r14, rax
     mov rcx, r14
+    call intern_tree
+    jmp .stmt_next
+.stmt_input:
+    mov ecx, [r12 + S_MODETOK]
+    cmp ecx, NO_TOKEN
+    je .stmt_next
+    call node_ptr
+    mov rcx, rax
     call intern_tree
     jmp .stmt_next
 .stmt_if:
@@ -1992,6 +2163,10 @@ FUNC check_cond
     je .done
     cmp ecx, VK_ELEM
     je .done
+    cmp edi, VK_CALL
+    je .done
+    cmp ecx, VK_CALL
+    je .done
     cmp edi, ecx
     jne .fold_diff
     cmp edi, VK_NULL
@@ -2141,10 +2316,18 @@ FUNC intern_tree
     je .pair
     cmp eax, VK_AND
     je .pair
+    cmp eax, VK_EXPR
+    je .expr
+    cmp eax, VK_ELEM
+    je .right
+    cmp eax, VK_CALL
+    je .args
     cmp eax, VK_STR
     jne .done
     cmp byte [rbx + V_NEG], 0
     jne .done
+    cmp byte [rbx + V_TYPE], 0
+    je .done
     mov ecx, [rbx + V_DATA]
     mov edx, [rbx + V_DATA + 4]
     call intern
@@ -2162,6 +2345,30 @@ FUNC intern_tree
     call intern_tree
 .done:
     ENDF
+.expr:
+    cmp byte [rbx + V_NEG], OP_NEG
+    jne .pair
+    mov ecx, [rbx + V_DATA]
+    jmp .last
+.right:
+    mov ecx, [rbx + V_DATA + 4]
+.last:
+    call node_ptr
+    mov rcx, rax
+    call intern_tree
+    ENDF
+.args:
+    mov esi, [rbx + V_DATA + 4]
+.arg:
+    cmp esi, NO_EXPR
+    je .done
+    PART rdi, esi
+    mov ecx, [rdi + V_DATA]
+    call node_ptr
+    mov rcx, rax
+    call intern_tree
+    mov esi, [rdi + V_DATA + 4]
+    jmp .arg
 
 block_is_loop:
     mov rax, [sm_bdepth]

@@ -98,9 +98,39 @@ CODE
 
 ; sebelum versi sse2 -> rax = tempat jarak lompatan ke versi avx2
 v_gate:
+    cmp dword [fu_id], 0
+    jne v_kept
     mov rax, [av_ptr]
     test rax, rax
     jnz .call
+    call v_probe
+.call:
+    call v_ask
+.jump:
+    mov eax, 0x0F
+    call o1
+    mov eax, 0x85
+; tulis opcode al + jarak kosong -> rax = tempat jaraknya
+v_jump:
+    call o1
+    xor eax, eax
+    call o4
+    mov rax, [o_ptr]
+    sub rax, 4
+    ret
+    ; fungsi bisa dipanggil jutaan kali: ngeceknya sekali aja di awal program
+v_kept:
+    mov ecx, STATE_VA + S_HASV
+    call rm_abs
+    mov dword [e_ilen], 1
+    mov edx, 7
+    mov ecx, 0x83
+    call ins
+    xor eax, eax
+    call o1
+    jmp v_gate.jump
+; pengeceknya ditulis di sini, dilewatin
+v_probe:
     mov eax, 0xEB
     call o1
     mov eax, av_probe_end - av_probe
@@ -113,25 +143,16 @@ v_gate:
     mov rax, [av_ptr]
     add rax, av_probe_end - av_probe
     mov [o_ptr], rax
-.call:
+    ret
+; panggil pengeceknya
+v_ask:
     mov eax, 0xE8
     call o1
     mov rax, [av_ptr]
     mov rcx, [o_ptr]
     sub rax, rcx
     sub eax, 4
-    call o4
-    mov eax, 0x0F
-    call o1
-    mov eax, 0x85
-; tulis opcode al + jarak kosong -> rax = tempat jaraknya
-v_jump:
-    call o1
-    xor eax, eax
-    call o4
-    mov rax, [o_ptr]
-    sub rax, 4
-    ret
+    jmp o4
 ; lompatan di rcx nyampe sini
 v_land:
     mov rax, [o_ptr]

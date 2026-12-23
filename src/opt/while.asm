@@ -23,6 +23,9 @@ FUNC wh_mark
     STMT rdx, ecx
     cmp word [rdx + S_KIND], SK_IF
     jne .l
+    call calls_in                   ; kondisinya sendiri bisa ngubah sesuatu
+    test eax, eax
+    jnz .l
     mov eax, [rdx + S_PIECES]
     cmp eax, edi
     je .found
@@ -94,6 +97,9 @@ FUNC wh_form
     mov eax, [rbx + S_PARTS]
     mov rcx, [g_roots]
     mov ebx, [rcx + rax * 4]
+    cmp dword [g_ncalls], 0
+    jne .calls
+.pure:
     mov ecx, ebx
     mov edx, 1
     call cond_cost
@@ -102,6 +108,11 @@ FUNC wh_form
     mov eax, ebx
     or eax, esi
     jmp .r
+.calls:
+    ; ngeceknya ga boleh kelebihan sekali
+    PART rcx, ebx
+    call has_call
+    jz .pure
 .no:
     xor eax, eax
 .r:
@@ -116,6 +127,9 @@ wh_small:
 .l:
     cmp ecx, edx
     jae .yes
+    call calls_in
+    test eax, eax
+    jnz .no
     STMT rax, ecx
     inc ecx
     movzx eax, word [rax + S_KIND]
@@ -644,6 +658,8 @@ FUNC tr_slope
     mov esi, [rbx + V_DATA]
     VARP rax, esi
     cmp word [rax + VR_TYPE], TY_INT
+    jne .no
+    cmp dword [rax + VR_ALEN], 0
     jne .no
     mov rax, [v_mark]
     mov eax, [rax + rsi * 4]

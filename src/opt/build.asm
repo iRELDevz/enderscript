@@ -15,29 +15,9 @@ bl_stmt  resd 1         ; nomor statement loop yang lagi dibangun
 av_range resq 1
 tmp_str  resd 1         ; tempat teks sementara yang lagi kepake
 tmp_max  resd 1
+bj_slots resd 1         ; yang diisi fungsi di kondisi if yang lagi dibangun
+bj_n     resd 1
 CODE
-
-%macro STMT 2           ; %1 = alamat statement nomor %2
-    %ifnidn D_%1, %2
-    mov D_%1, %2
-    %endif
-    shl %1, 5
-    add %1, [g_stmts]
-%endmacro
-%macro VARP 2
-    %ifnidn D_%1, %2
-    mov D_%1, %2
-    %endif
-    shl %1, 5
-    add %1, [g_vars]
-%endmacro
-%macro PART 2
-    %ifnidn D_%1, %2
-    mov D_%1, %2
-    %endif
-    shl %1, 4
-    add %1, [g_parts]
-%endmacro
 
 ; ---- lompatan dan penggabungan nilai
 
@@ -243,6 +223,9 @@ var_read:
     jz .load
     ret
 .load:
+    VARP rax, ecx
+    cmp dword [rax + VR_ALEN], 0
+    jne .mem
     push rbx
     push rsi
     mov ebx, ecx
@@ -273,6 +256,28 @@ var_read:
     pop rsi
     pop rbx
     ret
+    ; disentuh fungsi yang dipanggil beneran: isinya di memori
+.mem:
+    push rcx
+    push rcx
+    mov ecx, 1
+    call mk_const
+    pop rcx
+    pop rcx
+    push rcx
+    push rcx
+    MK O_LOAD, eax, 0, ecx
+    pop rcx
+    pop rcx
+    VARP rcx, ecx
+    cmp word [rcx + VR_TYPE], TY_BOOL
+    jne .mem_r
+    mov ecx, eax
+    xor edx, edx
+    mov r8d, 1
+    jmp mk_pi_range
+.mem_r:
+    ret
 
 ; variabel ecx kepake di unit ini
 var_touch:
@@ -289,6 +294,9 @@ var_write:
     mov rax, [cur]
     cmp dword [rax + rcx * 4], 0
     jne .set
+    VARP rax, ecx
+    cmp dword [rax + VR_ALEN], 0
+    jne .mem
     call var_touch
 .set:
     pop rdx
@@ -296,6 +304,13 @@ var_write:
     mov rax, [cur]
     mov [rax + rcx * 4], edx
     ret
+.mem:
+    mov ecx, 1
+    call mk_const
+    mov ecx, eax
+    pop rdx
+    pop r8
+    jmp mk_store
 
 ; variabel apa aja yang diisi statement ecx..edx. r8d = variabel tambahan (-1 = ga ada)
 ; balik eax = daftar slot, edx = banyaknya
@@ -306,6 +321,7 @@ FUNC scan_mod, 16
     inc dword [stamp]
     mov ecx, r13d
     sub ecx, r12d
+    add ecx, [fb_nbit]
     lea ecx, [ecx * 8 + 8]
     call ir_bytes
     mov rdi, rax
@@ -318,7 +334,12 @@ FUNC scan_mod, 16
     cmp r12d, r13d
     jae .done
     STMT rsi, r12d
+    mov ecx, r12d
     inc r12d
+    call calls_in
+    test eax, eax
+    jnz .calls
+.kind:
     movzx eax, word [rsi + S_KIND]
     cmp eax, SK_FOR
     je .for
@@ -356,6 +377,31 @@ FUNC scan_mod, 16
     mov ecx, [rax + S_VAR]
     call .add
     jmp .loop
+    ; yang diisi fungsi yang dipanggil
+.calls:
+    dec eax
+    shl rax, 4
+    add rax, [g_calls]
+    mov r14d, [rax + 8]
+    mov ecx, [rax + 4]
+    call fb_of
+    mov [L(0)], rdx
+    xor r15d, r15d
+.w:
+    mov rcx, [L(0)]
+    mov edx, r15d
+    call fb_next
+    cmp eax, -1
+    je .w_end
+    mov r15d, edx
+    mov ecx, eax
+    call .add
+    jmp .w
+.w_end:
+    mov eax, r14d
+    test eax, eax
+    jnz .calls
+    jmp .kind
 .add:
     VARP rax, ecx
     cmp word [rax + VR_TYPE], TY_STR
@@ -665,8 +711,13 @@ FUNC b_expr, 16
     je .elem
     cmp eax, VK_NULL
     je .zero
+    cmp eax, VK_CALL
+    je .call
     mov ecx, [rbx + V_DATA]
     call mk_const
+    jmp .r
+.call:
+    call b_call
     jmp .r
 .zero:
     xor ecx, ecx
@@ -761,11 +812,21 @@ b_str:
     je .var
     cmp eax, VK_ELEM
     je .elem
+    cmp eax, VK_CALL
+    je .call
     cmp eax, VK_STR
     jne .null
     mov eax, [rbx + V_DATA]
     mov edx, [rbx + V_DATA + 4]
     mov r8d, 1
+    pop rbx
+    ret
+.call:
+    call b_call
+    FNP rdx, [rbx + V_DATA]
+    mov edx, [rdx + FN_OUT]
+    xor eax, eax
+    xor r8d, r8d
     pop rbx
     ret
 .null:
@@ -786,6 +847,31 @@ b_str:
     call b_index
     mov edx, [rbx + V_DATA]
     xor r8d, r8d
+    pop rbx
+    ret
+
+; teks di memori (ecx = index, edx = variabel) disalin ke tempat sementara -> eax = variabelnya
+b_keep:
+    push rbx
+    push rsi
+    mov ebx, ecx
+    mov esi, edx
+    mov ecx, O_STRCPY
+    call nd_new
+    mov [rax + N_B], ebx
+    mov [rax + N_D], esi
+    mov ecx, [tmp_str]
+    add ecx, dword [g_nvars]
+    mov [rax + N_C], ecx
+    mov eax, [tmp_str]
+    inc eax
+    mov [tmp_str], eax
+    cmp eax, [tmp_max]
+    jbe .r
+    mov [tmp_max], eax
+.r:
+    mov eax, ecx
+    pop rsi
     pop rbx
     ret
 
@@ -865,13 +951,20 @@ FUNC b_leaf, 32
     jmp .r
 .str:
     ; yang di memori ditaruh di kiri
+    mov eax, [tmp_str]
+    mov [L(12)], eax
     mov ecx, esi
     call b_str
     mov [L(0)], eax
     mov [L(4)], edx
     mov [L(8)], r8d
+    or r8d, [g_ncalls]
+    jnz .str_left
+.str_right:
     mov ecx, edi
     call b_str
+    mov ecx, [L(12)]
+    mov [tmp_str], ecx
     cmp dword [L(8)], 0
     je .left_mem
     test r8d, r8d
@@ -927,6 +1020,19 @@ FUNC b_leaf, 32
 .tc:
     call mk_const
     jmp .sense
+.str_left:
+    ; yang kanan manggil fungsi: yang kiri bisa keburu berubah
+    cmp dword [L(8)], 0
+    jne .str_right
+    PART rcx, edi
+    call has_call
+    jz .str_right
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    call b_keep
+    mov dword [L(0)], 0
+    mov [L(4)], eax
+    jmp .str_right
 .r:
     ENDF
 
@@ -944,6 +1050,8 @@ is_str:
     je .yes
     cmp edx, VK_VAR
     je .var
+    cmp edx, VK_CALL
+    je .call
     cmp edx, VK_ELEM
     jne .no
 .var:
@@ -954,6 +1062,10 @@ is_str:
 .no:
     xor eax, eax
     ret
+.call:
+    FNP rax, [rax + V_DATA]
+    cmp dword [rax + FN_TYPE], TY_STR
+    jne .no
 .yes:
     mov eax, 1
     ret
@@ -974,6 +1086,8 @@ FUNC cond_cost, 16
     je .expr
     cmp eax, VK_ELEM
     je .elem
+    cmp eax, VK_CALL
+    je .call
     xor eax, eax
     cmp byte [rbx + V_KIND], VK_VAR
     jne .r
@@ -1066,6 +1180,9 @@ FUNC cond_cost, 16
     call cond_cost
     add eax, edi
     jmp .r
+.call:
+    test esi, esi
+    jz .bad
 .free:
     xor eax, eax
     jmp .r
@@ -1156,8 +1273,8 @@ FUNC b_jump_if
     call b_jump_if
     jmp .r
 .split:
-    xor edx, edx
-    xor r8d, r8d
+    mov edx, [bj_n]
+    mov r8d, [bj_slots]
     call b_block
     mov r8, rax
     mov ecx, [rbx + V_DATA]
@@ -1183,6 +1300,7 @@ FUNC b_ifstmt, 32
     mov r14d, [r12 + S_PIECES]      ; ujung cabang benar
     mov r15d, r14d                  ; ujung semuanya
     mov dword [L(0)], 0
+    mov dword [L(24)], 0
     mov eax, r14d
     cmp rax, [g_nstmt]
     jae .no_else
@@ -1262,7 +1380,12 @@ FUNC b_ifstmt, 32
     jmp .r
 .jumps:
     ; and/or panjang atau yang urutannya penting: pakai lompatan
-    lea ecx, [r13d + 1]
+    mov ecx, r13d
+    call calls_in
+    test eax, eax
+    jnz .call_jumps
+    inc ecx
+.jumps_go:
     mov edx, r15d
     mov r8d, -1
     call scan_mod
@@ -1284,11 +1407,23 @@ FUNC b_ifstmt, 32
     pop rsi
     xor edx, edx
     xor r8d, r8d
+    cmp dword [L(24)], 0
+    je .cond
+    mov edx, [rsi + CF_N]
+    mov r8d, [rsi + CF_SLOT]
+.cond:
     call b_block
     mov r8, rax
     mov ecx, ebx
     xor edx, edx
     call b_jump_if
+    cmp dword [L(24)], 0
+    je .then
+    mov eax, [L(16)]
+    mov [bj_n], eax
+    mov eax, [L(20)]
+    mov [bj_slots], eax
+.then:
     cmp dword [dead], 0
     jne .then_dead
     lea ecx, [r13d + 1]
@@ -1300,9 +1435,12 @@ FUNC b_ifstmt, 32
     call b_br
 .then_dead:
     call b_endblock
+    cmp dword [L(24)], 0
+    jne .else
     mov rcx, rsi
     mov rdx, [L(8)]
     call b_apply
+.else:
     cmp dword [dead], 0
     jne .jend
     cmp dword [L(0)], 0
@@ -1315,6 +1453,20 @@ FUNC b_ifstmt, 32
 .r:
     mov eax, r15d
     ENDF
+    ; kondisinya manggil fungsi: yang diisi fungsi itu ikut digabung di tiap lompatan
+.call_jumps:
+    mov eax, [bj_n]
+    mov [L(16)], eax
+    mov eax, [bj_slots]
+    mov [L(20)], eax
+    lea edx, [ecx + 1]
+    mov r8d, -1
+    call scan_mod
+    mov [bj_slots], eax
+    mov [bj_n], edx
+    mov dword [L(24)], 1
+    mov ecx, r13d
+    jmp .jumps_go
 
 ; jalanin statement ecx..edx
 FUNC b_range, 32
@@ -1351,7 +1503,11 @@ FUNC b_range, 32
     je .break
     cmp eax, SK_CONTINUE
     je .continue
+    cmp eax, SK_DEF
+    je .def
     inc ebx
+    cmp eax, SK_CALL
+    je .call
     cmp eax, SK_OUT
     je .out
     cmp eax, SK_INPUT
@@ -1397,6 +1553,16 @@ FUNC b_range, 32
     mov rax, [g_roots]
     mov eax, [rax + rcx * 4]
     ret
+
+.def:
+    mov ebx, [r12 + S_PIECES]
+    jmp .next
+.call:
+    xor ecx, ecx
+    call .root
+    mov ecx, eax
+    call b_call
+    jmp .next
 
 .if:
     mov ecx, ebx
@@ -1694,10 +1860,13 @@ FUNC store_new
     jmp nd_unlink
 
 ; print / show / teks sebelum input: potongan statement r12
-FUNC b_out, 16
+FUNC b_out, 32
     mov esi, [r12 + S_PIECES]
     mov edi, [r12 + S_NPIECES]
     add edi, esi
+    mov qword [L(0)], 0
+    cmp dword [g_ncalls], 0
+    jne .calls
 .next:
     cmp esi, edi
     jae .r
@@ -1705,30 +1874,29 @@ FUNC b_out, 16
     shl rbx, 4
     add rbx, [g_pieces]
     inc esi
-    mov eax, [rbx + P_KIND]
-    cmp eax, PK_TEXT
+    cmp dword [rbx + P_KIND], PK_TEXT
     je .text
-    cmp eax, PK_STR
+    mov rax, [L(0)]
+    test rax, rax
+    jnz .kept
+    call .value
+.print:
+    cmp r15d, TY_STR
     je .str
-    cmp eax, PK_EXPR
-    je .expr
-    cmp eax, PK_ELEM
-    je .elem
-    mov ecx, [rbx + P_A]
-    call var_read
-    mov r13d, eax
-    mov ecx, O_PINT
-    cmp dword [rbx + P_KIND], PK_BOOL
-    jne .int
+    cmp r15d, TY_INT
+    je .int
     mov ecx, O_PBOOL
-.val:
     call nd_new
     mov [rax + N_A], r13d
     jmp .next
-.expr:
-    mov ecx, [rbx + P_A]
-    call b_expr
-    mov r13d, eax
+.kept:
+    mov ecx, esi
+    sub ecx, [r12 + S_PIECES]
+    lea rax, [rax + rcx * 8 - 8]
+    mov r13d, [rax]
+    mov r14d, [rax + 4]
+    call .type
+    jmp .print
 .int:
     mov ecx, O_PINT
     call nd_new
@@ -1749,25 +1917,7 @@ FUNC b_out, 16
     mov [rax + N_C], edx
     inc esi
     jmp .next
-.elem:
-    PART rax, [rbx + P_A]
-    mov ecx, [rax + V_DATA]
-    mov edx, [rax + V_DATA + 4]
-    mov r14d, ecx
-    call b_index
-    mov r13d, eax
-    cmp dword [rbx + P_B], TY_STR
-    je .str_elem
-    MK O_LOAD, r13d, 0, r14d
-    mov r13d, eax
-    cmp dword [rbx + P_B], TY_INT
-    je .int
-    mov ecx, O_PBOOL
-    jmp .val
 .str:
-    mov r14d, [rbx + P_A]
-    xor r13d, r13d
-.str_elem:
     mov ecx, O_PSTR
     call nd_new
     mov [rax + N_A], r13d
@@ -1786,15 +1936,137 @@ FUNC b_out, 16
 .r:
     ENDF
 
+; jenis potongan rbx -> r15d
+.type:
+    mov eax, [rbx + P_KIND]
+    mov r15d, TY_BOOL
+    cmp eax, PK_BOOL
+    je .t_r
+    mov r15d, TY_STR
+    cmp eax, PK_STR
+    je .t_r
+    mov r15d, TY_INT
+    cmp eax, PK_ELEM
+    jb .t_r
+    mov r15d, [rbx + P_B]
+.t_r:
+    ret
+; potongan rbx -> r13d = nilainya, atau index kalo teks (r14d = variabelnya), r15d = jenisnya
+.value:
+    call .type
+    mov eax, [rbx + P_KIND]
+    mov ecx, [rbx + P_A]
+    cmp eax, PK_ELEM
+    je .v_elem
+    cmp eax, PK_STR
+    je .v_str
+    cmp eax, PK_EXPR
+    jae .v_expr
+    call var_read
+    mov r13d, eax
+    ret
+.v_expr:
+    cmp r15d, TY_STR
+    je .v_call
+    call b_expr
+    mov r13d, eax
+    ret
+.v_call:
+    call b_str
+    mov r13d, eax
+    mov r14d, edx
+    ret
+.v_str:
+    mov r14d, ecx
+    xor r13d, r13d
+    ret
+.v_elem:
+    PART rax, ecx
+    mov ecx, [rax + V_DATA]
+    mov edx, [rax + V_DATA + 4]
+    mov r14d, ecx
+    call b_index
+    mov r13d, eax
+    cmp r15d, TY_STR
+    je .t_r
+    MK O_LOAD, r13d, 0, r14d
+    mov r13d, eax
+    ret
+
+; ada fungsi yang dipanggil: semua nilainya dihitung dulu, baru dicetak
+.calls:
+    mov rcx, r12
+    sub rcx, [g_stmts]
+    shr rcx, 5
+    call calls_in
+    test eax, eax
+    jz .next
+    mov eax, [tmp_str]
+    mov [L(8)], eax
+    mov ecx, [r12 + S_NPIECES]
+    lea ecx, [ecx * 8 + 8]
+    call ir_bytes
+    mov [L(0)], rax
+.c_next:
+    cmp esi, edi
+    jae .c_r
+    mov ebx, esi
+    shl rbx, 4
+    add rbx, [g_pieces]
+    inc esi
+    cmp dword [rbx + P_KIND], PK_TEXT
+    je .c_next
+    call .value
+    cmp r15d, TY_STR
+    jne .c_put
+    ; masih ada panggilan sesudahnya? teksnya disalin dulu
+    mov r15d, esi
+.c_later:
+    cmp r15d, edi
+    jae .c_put
+    mov eax, r15d
+    inc r15d
+    shl rax, 4
+    add rax, [g_pieces]
+    cmp dword [rax + P_KIND], PK_EXPR
+    jb .c_later
+    PART rcx, [rax + P_A]
+    call has_call
+    jz .c_later
+    mov ecx, r13d
+    mov edx, r14d
+    call b_keep
+    xor r13d, r13d
+    mov r14d, eax
+.c_put:
+    mov ecx, esi
+    sub ecx, [r12 + S_PIECES]
+    mov rax, [L(0)]
+    lea rax, [rax + rcx * 8 - 8]
+    mov [rax], r13d
+    mov [rax + 4], r14d
+    jmp .c_next
+.c_r:
+    mov eax, [L(8)]
+    mov [tmp_str], eax
+    mov esi, [r12 + S_PIECES]
+    jmp .next
+
 ; deklarasi array (cuma di tingkat paling atas)
 FUNC b_adecl, 32
     mov r14d, [r12 + S_VAR]
     VARP rax, r14d
     movzx r15d, word [rax + VR_TYPE]
+    mov eax, [tmp_str]
+    mov [L(8)], eax
     cmp dword [r12 + S_PIECES], 0
     jne .all
     ; nilai dihitung dulu semua, baru arraynya disentuh
-    mov dword [tmp_str], 0
+    mov rcx, r12
+    sub rcx, [g_stmts]
+    shr rcx, 5
+    call calls_in
+    mov [L(12)], eax
     mov ecx, [r12 + S_NPARTS]
     lea ecx, [ecx * 4 + 4]
     call ir_bytes
@@ -1812,37 +2084,32 @@ FUNC b_adecl, 32
     jmp .eval_put
 .eval_str:
     ; teks yang diambil dari array ini sendiri disalin dulu ke tempat sementara
+    PART rax, esi
+    movzx edi, byte [rax + V_KIND]
+    cmp dword [L(12)], 0
+    jne .eval_calls
     mov eax, -1
     cmp dword [r12 + S_NPIECES], 0
     je .eval_put
-    PART rax, esi
-    cmp byte [rax + V_KIND], VK_ELEM
-    mov eax, -1
+    cmp edi, VK_ELEM
     jne .eval_put
+.eval_keep:
     mov ecx, esi
     call b_str
-    mov esi, eax
-    mov edi, edx
-    mov ecx, O_STRCPY
-    call nd_new
-    mov [rax + N_B], esi
-    mov [rax + N_D], edi
-    mov ecx, [tmp_str]
-    add ecx, dword [g_nvars]
-    mov [rax + N_C], ecx
-    inc dword [tmp_str]
-    mov eax, ecx
+    mov ecx, eax
+    call b_keep
 .eval_put:
     mov rcx, [L(0)]
     mov [rcx + rbx * 4], eax
     inc ebx
     jmp .eval
+.eval_calls:
+    ; ada yang manggil fungsi: semua yang bisa berubah disalin
+    mov eax, -1
+    cmp edi, VK_VAR
+    jb .eval_put
+    jmp .eval_keep
 .evaled:
-    mov eax, [tmp_str]
-    cmp eax, [tmp_max]
-    jbe .max_ok
-    mov [tmp_max], eax
-.max_ok:
     cmp dword [r12 + S_NPIECES], 0
     je .store
     ; deklarasi ulang: kosongin dulu
@@ -1958,4 +2225,6 @@ FUNC b_adecl, 32
     mov ecx, r14d
     call mem_bump
 .r:
+    mov eax, [L(8)]
+    mov [tmp_str], eax
     ENDF

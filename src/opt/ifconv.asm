@@ -201,6 +201,8 @@ FUNC if_stores, 8
     je .no
     cmp eax, O_FILL
     je .no
+    cmp eax, O_INPUT                ; fungsi yang dipanggil bisa ngisi juga
+    je .no
     cmp eax, O_END
     je .no
     cmp eax, O_STORE

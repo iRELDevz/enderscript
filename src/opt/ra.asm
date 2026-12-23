@@ -185,10 +185,11 @@ use_tab:
     db 1, 1, 1, 1                   ; neg shl shr sar
     db 3, 3, 3, 7                   ; div mod cmp sel
     db 1, 1, 0, 3, 3, 1, 1, 1       ; load pi phi mulh vquo sqrt vsplat vsum
-    db 0, 3, 1, 3, 3, 1, 7, 1       ; input streq vlast vacc vmm vrot vdot vrev
+    db 7, 3, 1, 3, 3, 1, 7, 1       ; input streq vlast vacc vmm vrot vdot vrev
     db 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 ; arg if else endif loop endloop exit block endblk br
     db 1, 3, 1, 1                   ; storev store check divchk
     db 0, 1, 1, 1, 1, 3, 1, 3       ; ptext pint pbool pstr strset strcpy instr fill
+    db 1                            ; ret
     times 64 - ($ - use_tab) db 0
 CODE_AFTER_RODATA
 
@@ -1453,6 +1454,15 @@ FUNC ra_run, 32
     call ra_use
     jmp .w_next
 .w_not_arg:
+    cmp r12d, O_RET
+    je .w_hint
+    cmp r12d, O_INPUT
+    jne .w_ops
+    cmp byte [rbx + N_AUX], 2
+    jne .w_ops
+.w_hint:
+    call fn_hint
+.w_ops:
     mov eax, r12d
     call op_uses
     mov r13d, eax
@@ -1496,6 +1506,24 @@ FUNC ra_run, 32
     mov ecx, [rbx + N_POS]
     lea ecx, [rcx * 4 + 1]
     call ra_clobber
+%ifdef CPU_ARM64
+    ; panggilan fungsi: register simd ikut rusak semua
+    cmp r12d, O_INPUT
+    jne .w_vec
+    cmp byte [rbx + N_AUX], 2
+    jne .w_vec
+    mov eax, [ra_words]
+    shl eax, 5 + 2
+    add [ra_bits], rax
+    push rax
+    mov eax, -1
+    mov ecx, [rbx + N_POS]
+    lea ecx, [rcx * 4 + 1]
+    call ra_clobber
+    pop rax
+    sub [ra_bits], rax
+.w_vec:
+%endif
     cmp r12d, O_ARG
     jae .w_next
     ; nilai baru
@@ -2028,6 +2056,9 @@ FUNC ra_pick
     jmp .spilled
 .stack:
 %ifndef CPU_ARM64
+    ; (kotaknya dipake bareng semua unit, jadi ga boleh kalo ada panggilan di tengahnya)
+    cmp dword [u_calls], 0
+    jne .st_go
     ; nilai simd yang disebar: taruh di memori aja, instruksinya bisa baca langsung dari situ
     cmp byte [rbx + N_OP], O_VSPLAT
     jne .st_go

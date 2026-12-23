@@ -21,6 +21,8 @@ lv_part:
     cmp eax, VK_EXPR
     jb .no
     je .op
+    cmp eax, VK_CALL
+    je .call
     cmp eax, VK_AND
     ja .no
 .two:
@@ -50,6 +52,24 @@ lv_part:
     xor eax, eax
     pop rbx
     ret
+    ; badan fungsinya, terus modalnya
+.call:
+    mov ecx, [rbx + V_DATA]
+    mov edx, [lv_var]
+    call fn_uses
+    test eax, eax
+    jnz .r
+    mov ebx, [rbx + V_DATA + 4]
+.arg:
+    cmp ebx, NO_EXPR
+    je .no
+    PART rcx, ebx
+    mov ebx, [rcx + V_DATA + 4]
+    mov ecx, [rcx + V_DATA]
+    call lv_part
+    test eax, eax
+    jnz .r
+    jmp .arg
 
 ; else punya if ecx (alamat r12) -> eax = ujung semuanya, edx = 1 kalo ada else-nya
 lv_else:
@@ -111,6 +131,8 @@ FUNC lv_range, 16
     je .out
     cmp eax, SK_INPUT
     je .input
+    cmp eax, SK_DEF
+    je .skip
     ; isi variabel atau array: semua nilainya
     xor ebx, ebx
 .roots:
@@ -270,6 +292,8 @@ FUNC lv_range, 16
     je .p_node
     cmp edx, PK_ELEM
     je .p_node
+    cmp edx, PK_CALL
+    je .p_node
     cmp edx, PK_INT
     je .p_var
     cmp edx, PK_BOOL
@@ -308,6 +332,8 @@ FUNC lv_after, 16
     cmp eax, SK_FOR
     je .f_blk
     cmp eax, SK_LOOPS
+    je .f_blk
+    cmp eax, SK_DEF
     je .f_blk
     cmp eax, SK_GROUP
     jne .f_go
@@ -407,9 +433,11 @@ lv_live:
     cmp eax, 1
     je .r
 .after:
-    xor ecx, ecx
-    mov edx, dword [g_nstmt]
     mov r8d, ebx
+    mov ecx, [b_fn]
+    test ecx, ecx
+    jnz .fn
+    mov edx, dword [g_nstmt]
     call lv_after
     cmp eax, 1
 .r:
@@ -422,3 +450,32 @@ lv_live:
     pop rsi
     pop rbx
     ret
+    ; di badan fungsi: sampai ujungnya aja
+.fn:
+    dec ecx
+    FNP rsi, ecx
+    mov ecx, [rsi + FN_STMT]
+    STMT rbx, ecx
+    inc ecx
+    mov edx, [rbx + S_PIECES]
+    call lv_after
+    cmp eax, 1
+    je .r
+    ; sesudah itu yang masih kebaca cuma variabel program sama hasilnya
+    mov ecx, [lv_var]
+    cmp ecx, [rsi + FN_RVAR]
+    je .fn_out
+    VARP rdx, ecx
+    cmp dword [rdx + VR_FN], 0
+    je .fn_out
+    xor ecx, ecx
+    jmp .dead
+.fn_out:
+    ; pasti ketimpa, dan ga ada return yang bisa lewat duluan?
+    mov ecx, 1
+    cmp eax, 2
+    jne .dead
+    test word [rbx + S_MODE], 2
+    jnz .dead
+    xor ecx, ecx
+    jmp .dead

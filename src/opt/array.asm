@@ -62,6 +62,7 @@ FUNC arr_scan
     mov dword [av_chg], 0
     mov [av_pass], ebx
     call run_units
+    call fn_units
     call .zero
     call .first
     cmp dword [av_chg], 0
@@ -105,6 +106,7 @@ FUNC arr_scan
     cmp ecx, dword [g_nvars]
     jb .e_init
     call run_units
+    call fn_units
     call .zero
     mov rcx, [av_range]
     mov rdx, [av_note]
@@ -278,6 +280,10 @@ FUNC arr_full
 .l:
     cmp ebx, edi
     jae .sets
+    mov ecx, ebx
+    call calls_in
+    test eax, eax
+    jnz .r
     STMT rsi, ebx
     inc ebx
     movzx eax, word [rsi + S_KIND]
