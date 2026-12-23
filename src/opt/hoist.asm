@@ -41,10 +41,11 @@ FUNC hoist
     movzx eax, byte [rbx + N_OP]
     cmp eax, O_BR
     jne .not_br
-    ; sesudah ini belum tentu kejalan
+    ; keluar dari loop luarnya (break atau return): sesudah ini belum tentu kejalan
     mov eax, [rbx + N_B]
-    cmp eax, [vx_mark]
-    je .r
+    call ho_body
+    test edx, edx
+    jz .r
     jmp .l
 .not_br:
     mov ecx, [rbx + N_RG]
@@ -109,9 +110,11 @@ FUNC hoist
     jnz .c_use
     jmp .skip
 .c_br:
+    ; keluarnya harus tetep di dalam blok ini. return bisa nembus loop luarnya juga
     mov eax, [rbx + N_B]
-    call ho_ok
-    test eax, eax
+    call ho_body
+    jnz .skip
+    test edx, edx
     jz .skip
 .c_next:
     cmp edi, r15d
@@ -200,7 +203,8 @@ ho_pure:
     mov eax, 1
     ret
 
-; node eax ada di badan loop luar, tapi bukan di bloknya? nz kalo iya. rcx = alamatnya
+; node eax ada di badan loop luar, tapi bukan di bloknya? nz kalo iya. rcx = alamatnya,
+; edx = 0 kalo adanya di luar loop luar
 ho_body:
     ND rcx, eax
     cmp byte [rcx + N_OP], O_CONST
