@@ -27,6 +27,15 @@
     pop rbp
     ret
 %endmacro
+; posisi FUNC yang lagi jalan disimpen di %1 (24 byte) / dibalikin dari fungsi sedalem apa pun. rax ketimpa
+%macro FRAME_SAVE 1
+    mov [%1], rsp
+    mov [%1 + 8], rbp
+%endmacro
+%macro FRAME_BACK 1
+    mov rsp, [%1]
+    mov rbp, [%1 + 8]
+%endmacro
 
 %macro callr 1
     call %1
