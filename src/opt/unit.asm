@@ -236,9 +236,35 @@ FUNC layout
 .rec_r:
     ret
 
+; variabel yang ga pernah dibaca ditandain 0 di vr_read
+FUNC vars_read
+    mov ecx, [g_nvars]
+    lea ecx, [ecx * 4 + 16]
+    call mem_alloc
+    mov [vr_read], rax
+    mov ecx, [g_nvars]
+.zero:
+    mov dword [rax + rcx * 4], 0
+    dec ecx
+    jns .zero
+    xor esi, esi
+.l:
+    cmp esi, dword [g_nparts]
+    jae .r
+    PART rcx, esi
+    inc esi
+    cmp byte [rcx + V_KIND], VK_VAR
+    jne .l
+    mov ecx, [rcx + V_DATA]
+    mov dword [rax + rcx * 4], 1
+    jmp .l
+.r:
+    ENDF
+
 FUNC codegen, 16
     call pool_compact
     call fn_total
+    call if_join
     ; catatan per variabel
     mov ebx, dword [g_nvars]
     lea ecx, [rbx + 4]
@@ -293,6 +319,7 @@ FUNC codegen, 16
     inc esi
     jmp .vars
 .vars_done:
+    call vars_read
     ; satu variabel tambahan buat optimizernya sendiri, ga pernah punya tempat di memori
     VARP rax, ebx
     mov word [rax + VR_TYPE], TY_INT
