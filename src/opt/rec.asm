@@ -47,6 +47,8 @@ rc_t0   resd 1                  ; catatan sentuhannya juga
 rc_n0   resd 1                  ; banyaknya fungsi sebelum nambah
 rc_memo resd 1                  ; 1 = hasilnya dicatat
 rm_arr  resd 1                  ; array catatannya
+rm_far  resd 1                  ; fungsi buat modal yang ga muat dicatat, -1 = badannya juga
+rm_out  resd 1                  ; 1 = lagi nulis kebalikannya: ada modal yang ga muat
 rm_lim  resd 1                  ; modal dari 0 sampai sebelum ini yang dicatat
 rc_new  resd 1                  ; def barunya
 rc_base resd 1                  ; variabel barunya mulai dari sini
@@ -3137,9 +3139,11 @@ FUNC rc_guard, 16
     mov [rbx + FN_CHI], eax
     ENDF
 
-; hasil fungsi rc_fn pantes dicatat? eax = 1 kalo iya. ecx = sisa panggilan ke dirinya, edx = berapa kali
+; hasil fungsi rc_fn pantes dicatat? eax = 1 kalo iya, 2 kalo yang ga muat harus pindah ke versi
+; tanpa catatan (hasilnya jadi modal lagi, angkanya gampang kegedean). ecx = sisa panggilan ke dirinya, edx = berapa kali
 ; balik ke awal
 FUNC rc_worth
+    mov r15d, 1
     mov r12d, ecx
     mov r13d, edx
     mov ebx, [rc_fn]
@@ -3173,7 +3177,7 @@ FUNC rc_worth
     inc edi
     cmp [rax + 4], ebx
     jne .no
-    ; hasilnya jadi modal lagi: angkanya gampang kegedean buat dicatat, kecuali modalnya cuma satu
+    ; hasilnya jadi modal lagi? (modalnya cuma satu: catatannya panjang, ga usah pindah)
     cmp dword [rsi + FN_NPAR], 1
     je .call
     mov eax, [rax + 12]
@@ -3188,7 +3192,8 @@ FUNC rc_worth
     call rc_look
     test eax, RL_CALL
     jz .arg
-    jmp .no
+    mov r15d, 2
+    jmp .call
 .calls:
     ; dua panggilan, atau satu tapi diulang
     dec r12d
@@ -3216,7 +3221,7 @@ FUNC rc_worth
 .stmts:
     test r13d, r13d
     jz .no
-    mov eax, 1
+    mov eax, r15d
     jmp .r
 .no:
     xor eax, eax
@@ -3291,16 +3296,31 @@ FUNC rc_note_fn, 16
     mov [rbx + FN_STMT], eax
     mov [rc_new], eax
     mov word [rdx + S_MODE], 2
+    cmp dword [rm_far], -1
+    je .near
+    ; if ada yang ga muat: hasil = versi tanpa catatan, seterusnya di sana
+    mov dword [rm_out], 1
+    call .fits
+    mov [L(8)], eax
+    mov ecx, [rm_far]
+    call .body
+    mov ecx, [L(8)]
+    call rc_range.close
+.near:
+    mov dword [rm_out], 0
     ; if modalnya muat: hasil = catatan
     call .fits
-    mov esi, eax
+    mov [L(8)], eax
     call .elem
     mov ecx, [rbx + FN_RVAR]
     mov edx, eax
     mov r8d, r14d
     call rc_set
-    mov ecx, esi
+    cmp dword [rm_far], -1
+    jne .found
+    mov ecx, [L(8)]
     call rc_range.close
+.found:
     ; if hasil is 0
     mov ecx, [rbx + FN_RVAR]
     call rc_vnode
@@ -3310,9 +3330,57 @@ FUNC rc_note_fn, 16
     call .cmp
     call .if
     mov [L(0)], eax
-    ; hasil = badannya
-    call rc_pnew
+    mov ecx, edi
+    call .body
+    cmp dword [rm_far], -1
+    jne .store
+    ; if modalnya muat: catatan = hasil
+    call .fits
     mov [L(4)], eax
+.store:
+    call .index
+    mov r12d, eax
+    mov ecx, [rbx + FN_RVAR]
+    call rc_vnode
+    mov edi, eax
+    mov ecx, SK_ASET
+    mov edx, r14d
+    mov r8d, [rm_arr]
+    call rc_put
+    mov eax, dword [g_nroots]
+    mov [rdx + S_PARTS], eax
+    mov dword [rdx + S_NPARTS], 2
+    mov ecx, r12d
+    call rc_root
+    mov ecx, edi
+    call rc_root
+    cmp dword [rm_far], -1
+    jne .stored
+    mov ecx, [L(4)]
+    call rc_range.close
+.stored:
+    mov ecx, [L(0)]
+    call rc_range.close
+    cmp dword [rm_far], -1
+    je .all
+    mov ecx, [L(8)]
+    call rc_range.close
+.all:
+    mov ecx, [rc_new]
+    call rc_range.close
+    mov [rbx + FN_CLO], r15d
+    mov eax, [rl_n]
+    mov [rbx + FN_CHI], eax
+.r:
+    ENDF
+; hasil = fungsi ecx (modalnya sama)
+.body:
+    push rsi
+    push rdi
+    sub rsp, 8
+    mov edi, ecx
+    call rc_pnew
+    mov r12d, eax
     mov byte [rdx + V_KIND], VK_CALL
     mov byte [rdx + V_NEG], 0
     mov byte [rdx + V_TYPE], TY_INT
@@ -3337,42 +3405,16 @@ FUNC rc_note_fn, 16
     jmp .arg
 .args:
     mov ecx, edi
-    mov edx, [L(4)]
+    mov edx, r12d
     call rc_note
     mov ecx, [rbx + FN_RVAR]
-    mov edx, [L(4)]
+    mov edx, r12d
     mov r8d, r14d
     call rc_set
-    ; if modalnya muat: catatan = hasil
-    call .fits
-    mov esi, eax
-    call .index
-    mov r12d, eax
-    mov ecx, [rbx + FN_RVAR]
-    call rc_vnode
-    mov edi, eax
-    mov ecx, SK_ASET
-    mov edx, r14d
-    mov r8d, [rm_arr]
-    call rc_put
-    mov eax, dword [g_nroots]
-    mov [rdx + S_PARTS], eax
-    mov dword [rdx + S_NPARTS], 2
-    mov ecx, r12d
-    call rc_root
-    mov ecx, edi
-    call rc_root
-    mov ecx, esi
-    call rc_range.close
-    mov ecx, [L(0)]
-    call rc_range.close
-    mov ecx, [rc_new]
-    call rc_range.close
-    mov [rbx + FN_CLO], r15d
-    mov eax, [rl_n]
-    mov [rbx + FN_CHI], eax
-.r:
-    ENDF
+    add rsp, 8
+    pop rdi
+    pop rsi
+    ret
 ; modal ke ecx -> eax = nodenya
 .par:
     mov eax, [rbx + FN_PAR]
@@ -3425,6 +3467,10 @@ FUNC rc_note_fn, 16
     mov ecx, esi
     call .par
     mov ecx, CMP_LT
+    cmp dword [rm_out], 0
+    je .f_lt
+    mov ecx, CMP_GE
+.f_lt:
     mov edx, eax
     mov r8d, [rm_lim]
     call .cmp
@@ -3432,6 +3478,10 @@ FUNC rc_note_fn, 16
     mov ecx, esi
     call .par
     mov ecx, CMP_GE
+    cmp dword [rm_out], 0
+    je .f_ge
+    mov ecx, CMP_LT
+.f_ge:
     mov edx, eax
     xor r8d, r8d
     call .cmp
@@ -3451,7 +3501,9 @@ FUNC rc_note_fn, 16
     push rcx
     call rc_op
     pop rcx
-    mov byte [rdx + V_KIND], VK_AND
+    mov ecx, VK_AND
+    sub ecx, [rm_out]
+    mov [rdx + V_KIND], cl
     mov byte [rdx + V_TYPE], TY_BOOL
 .f_one:
     mov edi, eax
@@ -3654,6 +3706,7 @@ FUNC rc_func, RM_SIZE + 8
 .memo:
     ; badannya jadi fungsi sendiri, fungsi aslinya tinggal ngurus catatan
     mov r14d, eax
+    mov r15d, [rc_loop]
     call .start
     call rc_born
     lea eax, [ebx + 1]
@@ -3665,14 +3718,48 @@ FUNC rc_func, RM_SIZE + 8
     mov [rc_ward], eax
     call rc_write
     call rc_fill
+    ; versi tanpa catatan bakal dibikin sesudah penjaganya
+    mov eax, -1
+    cmp dword [rc_memo], 2
+    jne .near
+    mov eax, dword [g_nfn]
+    test r14d, r14d
+    jz .near
+    inc eax
+.near:
+    mov [rm_far], eax
     mov ecx, [rc_own]
     call rc_note_fn
     test r14d, r14d
-    jnz .guard
+    jz .far
+    mov ecx, ebx
+    call rc_guard
+.far:
+    cmp dword [rc_memo], 2
+    jne .made
+    call rc_born
+    mov ebx, [rc_own]
+    FNP rax, ebx
+    and dword [rax + FN_FLAG], ~FF_SOFT
+    lea eax, [ebx + 1]
+    test r14d, r14d
+    jz .far_w
+    mov eax, dword [g_nfn]
+    inc eax
+.far_w:
+    mov [rc_ward], eax
+    mov [rc_ops], r13d
+    mov [rc_loop], r15d
+    call .lists
+    test r14d, r14d
+    jnz .write_go
+    call rc_write
+    call rc_fill
     jmp .made
 .start:
     mov eax, dword [g_nfn]
     mov [rc_n0], eax
+.lists:
     mov eax, [rl_n]
     mov [rc_c0], eax
     mov eax, [g_nfvl]
@@ -3680,6 +3767,7 @@ FUNC rc_func, RM_SIZE + 8
     ret
 .write:
     call .start
+.write_go:
     mov r14d, [rc_loop]
     call rc_write
     call rc_fill
@@ -3713,6 +3801,7 @@ FUNC rc_func, RM_SIZE + 8
     mov ecx, ebx
     call rc_guard
 .made:
+    mov ebx, [rc_fn]
     cmp dword [rc_bad], 0
     je .r
     ; ga muat: balik kayak semula
@@ -3925,13 +4014,13 @@ FUNC rec_all
     shl edx, 5
     lea rcx, [g_vars]
     call rc_grow
-    ; tiap fungsi paling banyak nambah tiga fungsi, empat daftar modal
+    ; tiap fungsi paling banyak nambah enam fungsi, tujuh daftar modal
     mov eax, dword [g_npar]
     mov edx, eax
     shl edx, 4
     mov ecx, dword [g_nfn]
-    lea r8d, [eax + eax * 4 + 16]
-    lea r8d, [r8d + ecx * 4]
+    lea r8d, [eax * 8 + 16]
+    lea r8d, [r8d + ecx * 8]
     shl r8d, 4
     lea rcx, [g_pars]
     call rc_grow
@@ -3939,7 +4028,7 @@ FUNC rec_all
     mov [rf_old], rax
     mov edx, dword [g_nfn]
     shl edx, 7
-    lea r8d, [edx * 4 + FN_SIZE]
+    lea r8d, [edx * 8 + FN_SIZE]
     lea rcx, [g_fns]
     call rc_grow
     ; statement sama panggilan: sisanya selalu cukup buat nyalin yang lama
