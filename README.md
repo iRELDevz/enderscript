@@ -1,4 +1,4 @@
-# EnderScript 1.2.3
+# EnderScript 1.3.0
 
 English · Bahasa Indonesia · 日本語 · 简体中文
 
