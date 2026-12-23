@@ -635,6 +635,8 @@ FUNC do_unit
     mov rax, [v_touch]
     mov ebx, [rax + rsi * 4]
     inc esi
+    cmp dword [dead], 0
+    jne .s_never
     mov rax, [cur]
     lea rax, [rax + rbx * 4]
     mov edi, [rax]
@@ -676,6 +678,17 @@ FUNC do_unit
     call nd_new
     mov [rax + N_A], edi
     mov [rax + N_C], ebx
+    jmp .s
+    ; unitnya diakhiri while yang ga ada keluarnya
+.s_never:
+    mov rax, [cur]
+    mov dword [rax + rbx * 4], 0
+    mov rax, [v_lo]
+    mov r8d, [rax + rbx * 4]
+    mov [r12 + rsi * 8 - 8], r8d
+    mov rax, [v_hi]
+    mov r8d, [rax + rbx * 4]
+    mov [r12 + rsi * 8 - 4], r8d
     jmp .s
     ; isinya pasti. kalo ada fungsi yang baca dari memori tetep harus disimpen, kecuali emang udah itu
 .same_val:

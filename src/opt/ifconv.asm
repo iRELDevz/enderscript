@@ -136,8 +136,8 @@ FUNC if_join
     dec ebx
     js .r
     STMT rsi, ebx
-    cmp word [rsi + S_KIND], SK_IF
-    jne .l
+    cmp dword [rsi + S_KIND], SK_IF
+    jne .l                          ; punya while (mode-nya 1) jangan disentuh
     lea ecx, [rbx + 1]
     mov r12d, [rsi + S_PIECES]
     cmp ecx, r12d

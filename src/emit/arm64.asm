@@ -509,6 +509,11 @@ c_rel:
     call c_rel
 %endmacro
 
+; kosongin buffer output
+c_flush:
+    RT p_flush
+    ret
+
 c_jmp:                  ; ecx = label
     push rcx
     call jump_dist

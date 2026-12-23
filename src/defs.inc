@@ -54,6 +54,11 @@
 %define TK_VARIABLE 51
 %define TK_DEF      52
 %define TK_RETURN   53
+%define TK_WHILE    54
+; urutannya sama kayak OP_ADD, OP_SUB, OP_MUL
+%define TK_ADDEQ    55
+%define TK_SUBEQ    56
+%define TK_MULEQ    57
 
 %define T_KIND      0
 %define T_COL       2
@@ -88,7 +93,7 @@
 %define CMP_GT      4
 %define CMP_LE      5
 %define CMP_GE      6
-%define MAX_NEST    4200
+%define MAX_NEST    4300
 %define MAX_ELIF    2000
 
 %define V_KIND      0
@@ -118,6 +123,7 @@
 %define SK_CALL     15
 %define SK_RET      16        ; abis sema jadi SK_ASSIGN ke variabel hasilnya
 %define SK_DEEP     17        ; dari rec.asm: berenti, rekursinya kedaleman
+%define SK_KEEP     18        ; index 'a[f()] += ..' dititipin dulu. abis sema jadi SK_ASSIGN
 
 %define BK_IF       1
 %define BK_LOOP     2
@@ -136,6 +142,9 @@
 %define S_NPIECES   24
 %define S_PIECES    28
 %define S_SIZE      32
+
+; S_KIND + S_MODE loop yang asalnya while: mode 1 = ada jalan keluarnya, 2 = putarannya ga ada batesnya
+%define SK_WHILE    (SK_LOOPS | 3 << 16)
 
 %define VR_HASH     0
 %define VR_TOK      8

@@ -39,6 +39,7 @@ ln_on    resd 1                 ; > 0: lagi ngebangun isi loop yang mau dibikin 
 ln_dirty resd 1                 ; 1 = ir-nya udah dibongkar buat nyoba, unitnya harus diulang
 ln_fp    resd 1
 ln_msk   resd 1                 ; berapa bingkai yang isinya cuma buat sebagian lajur
+ln_inf   resd 1                 ; 1 = ada while yang bisa ga kelar, 2 = ada yang bisa error. dua-duanya: urutannya ketauan
 ln_m     resd 1                 ; topeng sekarang
 ln_rg    resd 1                 ; region sekarang
 ln_arg   resd 1                 ; arg pertama dari deretan arg yang lagi dilewatin
@@ -257,6 +258,7 @@ FUNC ln_check, 24
     mov [L(20)], eax                ; pencarian: udah ada yang disimpen
     mov [ln_fp], eax
     mov [ln_msk], eax
+    mov [ln_inf], eax
     mov r14d, eax                   ; loop di dalamnya
     mov r15d, eax                   ; ada yang berubah?
     mov esi, [vx_mark]
@@ -297,6 +299,13 @@ FUNC ln_check, 24
 .alone:
     cmp dword [ln_msk], 0
     jne .no
+    cmp r12d, O_STORE
+    je .l
+    mov eax, 2
+    or eax, [ln_inf]
+    mov [ln_inf], eax
+    cmp eax, 3
+    je .no
     jmp .l
 
 .if:
@@ -335,6 +344,16 @@ FUNC ln_check, 24
 .loop:
     cmp dword [ln_mode], 2
     je .no
+    test word [rbx + N_AUX], 4
+    jnz .no
+    test word [rbx + N_AUX], 2
+    jz .loop_go
+    mov eax, 1
+    or eax, [ln_inf]
+    mov [ln_inf], eax
+    cmp eax, 3
+    je .no
+.loop_go:
     inc r14d
     mov ecx, 2
     mov edx, esi

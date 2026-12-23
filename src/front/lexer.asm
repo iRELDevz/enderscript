@@ -37,6 +37,7 @@ keywords:
     db 8, TK_VARIABLE, "variable"
     db 3, TK_DEF,   "def"
     db 6, TK_RETURN, "return"
+    db 5, TK_WHILE, "while"
     db 0
 
 escape_chars db "nt0r\", 34, 39, 96, 0
@@ -146,14 +147,17 @@ FUNC lex
     jmp .next
 .not_eq:
     mov ecx, TK_MINUS
+    mov edx, TK_SUBEQ
     cmp al, '-'
-    je .single
+    je .maybe_eq
     mov ecx, TK_PLUS
+    mov edx, TK_ADDEQ
     cmp al, '+'
-    je .single
+    je .maybe_eq
     mov ecx, TK_STAR
+    mov edx, TK_MULEQ
     cmp al, '*'
-    je .single
+    je .maybe_eq
     mov ecx, TK_PERCENT
     cmp al, '%'
     je .single

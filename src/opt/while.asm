@@ -1052,6 +1052,11 @@ tr_blk   resd 1
 tr_c0    resd 1                 ; node: langsung keluar di putaran pertama?
 tr_t     resd 1                 ; node: hasilnya
 tr_from  resd 1
+tr_free  resd 1                 ; 1 = while: tr_cnt cuma pajangan
+tr_need  resd 1                 ; yang harus dicek pas jalan. 1: tr_b <= tr_lb, 2: tr_a >= tr_la, 4: putarannya muat
+tr_la    resd 1
+tr_lb    resd 1
+wh_cold  resd 1                 ; > 0 = lagi di versi yang jarang kejalan: jangan bikin versi lagi
 CODE
 
 ; ekspresi ecx naik berapa tiap putaran -> edx. eax = 0 kalo ga ketauan
@@ -1364,6 +1369,7 @@ FUNC tr_make, 16
     mov [L(0)], ecx
     mov [L(4)], edx
     mov [tr_cnt], r8d
+    mov dword [tr_need], 0
     ND rax, r8d
     cmp dword [rax + N_HI], 2
     jl .no
@@ -1420,6 +1426,8 @@ FUNC tr_make, 16
     ; ga boleh muter balik sebelum keluar: paling jauh lewat dikit dari sisi satunya, atau sebanyak putarannya
     ND rsi, r12d
     ND rdi, r13d
+    cmp dword [tr_free], 0
+    jne .free
     ND rbx, [tr_cnt]
     mov ebx, [rbx + N_HI]
     mov ecx, [tr_sa]
@@ -1514,9 +1522,159 @@ FUNC tr_make, 16
     dec ecx
 .past_r:
     ret
+    ; while: muter baliknya harus beneran ga mungkin, putarannya juga harus muat di int
+.free:
+    mov r8d, [rdi + N_HI]
+    mov r9d, [rsi + N_LO]
+    mov ecx, [tr_sa]
+    test ecx, ecx
+    jz .f_b
+    call .past
+    mov edx, INT_MAX
+    sub edx, ecx
+    mov [tr_lb], edx
+    cmp r8d, edx
+    jle .f_b
+    cmp [rdi + N_LO], edx
+    jg .undo
+    mov r8d, edx
+    or dword [tr_need], 1
+.f_b:
+    mov ecx, [tr_sb]
+    neg ecx
+    jz .f_gap
+    call .past
+    mov edx, INT_MIN
+    add edx, ecx
+    mov [tr_la], edx
+    cmp r9d, edx
+    jge .f_gap
+    cmp [rsi + N_HI], edx
+    jl .undo
+    mov r9d, edx
+    or dword [tr_need], 2
+.f_gap:
+    cmp dword [tr_cc], C_EQ
+    jne .f_sub
+    mov eax, [rsi + N_HI]
+    cmp eax, [rdi + N_LO]
+    jg .f_dyn
+.f_sub:
+    sub r8d, r9d
+    jo .f_dyn
+    cmp dword [tr_cc], C_GT
+    je .f_fit
+    dec r8d
+.f_fit:
+    cmp r8d, INT_MAX
+    jl .f_ok
+.f_dyn:
+    or dword [tr_need], 4
+.f_ok:
+    cmp dword [tr_need], 0
+    je .fits
+    cmp dword [wh_cold], 0
+    jne .undo
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    call tr_worth
+    jz .undo
+    jmp .fits
+
+; badan ecx..edx untung kalo jumlah putarannya dihitung duluan, biarpun kodenya jadi dua? nz kalo iya
+tr_worth:
+    mov eax, edx
+    sub eax, ecx
+    cmp eax, 40
+    ja .no
+.l:
+    cmp ecx, edx
+    jae .yes
+    call calls_in
+    test eax, eax
+    jnz .no
+    STMT rax, ecx
+    inc ecx
+    movzx eax, word [rax + S_KIND]
+    cmp eax, SK_OUT
+    je .no
+    cmp eax, SK_INPUT
+    je .no
+    cmp eax, SK_DEEP
+    jne .l
+.no:
+    xor eax, eax
+    test eax, eax
+    ret
+.yes:
+    mov eax, 1
+    test eax, eax
+    ret
+
+; tr_need jadi satu kondisi -> eax
+FUNC tr_guard
+    xor ebx, ebx
+    test dword [tr_need], 1
+    jz .a
+    mov ecx, [tr_lb]
+    call mk_const
+    MK O_CMP, [tr_b], eax, 0, C_LE
+    mov ebx, eax
+.a:
+    test dword [tr_need], 2
+    jz .d
+    mov ecx, [tr_la]
+    call mk_const
+    MK O_CMP, [tr_a], eax, 0, C_GE
+    call .and
+.d:
+    test dword [tr_need], 4
+    jz .r
+    MK O_SUB, [tr_b], [tr_a], 0
+    mov esi, eax
+    cmp dword [tr_cc], C_GT
+    je .gap
+    mov ecx, -1
+    call mk_const
+    MK O_ADD, esi, eax, 0
+    mov esi, eax
+.gap:
+    mov ecx, INT_MAX
+    call mk_const
+    MK O_CMP, esi, eax, 0, C_ULT
+    call .and
+.r:
+    mov eax, ebx
+    ENDF
+.and:
+    test ebx, ebx
+    jz .and_r
+    MK O_AND, ebx, eax, 0
+.and_r:
+    mov ebx, eax
+    ret
 
 ; jumlah putarannya (yang langsung keluar udah disingkirin) -> eax
 FUNC tr_trip, 8
+    ; yang barusan dicek tr_guard
+    test dword [tr_need], 1
+    jz .lim_a
+    ND rcx, [tr_b]
+    mov edx, [rcx + N_LO]
+    mov ecx, [tr_b]
+    mov r8d, [tr_lb]
+    call mk_pi_range
+    mov [tr_b], eax
+.lim_a:
+    test dword [tr_need], 2
+    jz .lim_ok
+    ND rcx, [tr_a]
+    mov r8d, [rcx + N_HI]
+    mov ecx, [tr_a]
+    mov edx, [tr_la]
+    call mk_pi_range
+    mov [tr_a], eax
+.lim_ok:
     ND rcx, [tr_cnt]
     mov r8d, [rcx + N_HI]
     mov ecx, [tr_cnt]
@@ -1537,7 +1695,12 @@ FUNC tr_trip, 8
     ; bedanya pasti >= 0, muat di int?
     xor edi, edi
     cmp dword [tr_cc], C_EQ
+    jne .gap_go
+    cmp dword [tr_free], 0
     je .sign
+    test dword [tr_need], 4
+    jnz .sign
+.gap_go:
     ND rcx, [tr_b]
     mov r8d, [rcx + N_HI]
     ND rcx, [tr_a]
@@ -1553,6 +1716,14 @@ FUNC tr_trip, 8
     call mk_pi_range
     mov ebx, eax
 .sign:
+    test dword [tr_need], 4
+    jz .grow
+    mov ecx, ebx
+    xor edx, edx
+    mov r8d, INT_MAX - 1
+    call mk_pi_range
+    mov ebx, eax
+.grow:
     mov ecx, [tr_sa]
     sub ecx, [tr_sb]
     cmp ecx, 1

@@ -1330,7 +1330,13 @@ FUNC b_ifstmt, 32
     mov ebx, [rcx + rax * 4]
     cmp word [r12 + S_MODE], 0
     je .normal
-    ; ditandain wh_mark: kondisinya salah = keluar dari loopnya
+    ; ditandain wh_mark, atau punya while: kondisinya salah = keluar dari loopnya
+    mov ecx, r13d
+    call calls_in
+    test eax, eax
+    jz .f_top
+    call .call_slots
+.f_top:
     mov r8, [cf_top]
 .f_loop:
     cmp dword [r8 + CF_KIND], 2
@@ -1341,6 +1347,13 @@ FUNC b_ifstmt, 32
     mov ecx, ebx
     xor edx, edx
     call b_jump_if
+    cmp dword [L(24)], 0
+    je .f_body
+    mov eax, [L(16)]
+    mov [bj_n], eax
+    mov eax, [L(20)]
+    mov [bj_slots], eax
+.f_body:
     lea ecx, [r13d + 1]
     mov edx, r14d
     call b_range
@@ -1478,20 +1491,23 @@ FUNC b_ifstmt, 32
 .r:
     mov eax, r15d
     ENDF
-    ; kondisinya manggil fungsi: yang diisi fungsi itu ikut digabung di tiap lompatan
 .call_jumps:
+    call .call_slots
+    mov ecx, r13d
+    jmp .jumps_go
+; kondisi statement ecx manggil fungsi: yang diisi fungsi itu ikut digabung di tiap lompatan
+.call_slots:
     mov eax, [bj_n]
-    mov [L(16)], eax
+    mov [L(16) + 8], eax
     mov eax, [bj_slots]
-    mov [L(20)], eax
+    mov [L(20) + 8], eax
     lea edx, [ecx + 1]
     mov r8d, -1
     call scan_mod
     mov [bj_slots], eax
     mov [bj_n], edx
-    mov dword [L(24)], 1
-    mov ecx, r13d
-    jmp .jumps_go
+    mov dword [L(24) + 8], 1
+    ret
 
 ; jalanin statement ecx..edx
 FUNC b_range, 32

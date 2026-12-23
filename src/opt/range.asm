@@ -15,6 +15,7 @@
 %define MAX_RF  16384
 %define PT_HASH 1024
 %define NW_MAX  256
+%define WD_MAX  24
 
 BSS
 pt_tab   resq 1
@@ -34,6 +35,10 @@ dl_fuel  resd 1
 pl_hold  resd 1         ; 1 = bangunan ini cuma buat ngerapetin tebakan, keputusan loop nanti dulu
 pl_chg   resd 1         ; 1 = barusan ada yang dirapetin, coba sekali lagi
 pl_round resd 1
+wd_n     resd 1         ; angka dari kondisi-kondisi di loop yang lagi dicek: tempat berenti pas ngelebarin tebakan
+wd_tab   resd WD_MAX
+wd_slot  resq 1         ; variabel yang berubah di loopnya
+wd_sn    resd 1
 nw_n     resd 1
 nw_tab   resd NW_MAX * 4        ; entri tebakan, bawah, atas
 CODE
@@ -306,6 +311,8 @@ FUNC phi_check, 16
 .delta:
     cmp byte [rbx + N_OP], O_PHI
     jne .widen
+    test r13d, r13d                 ; while: ga ada batesnya
+    jz .widen
     ; paling banyak nambah segini tiap putaran?
     mov dword [dl_fuel], 400
     mov ecx, esi
@@ -378,9 +385,22 @@ FUNC phi_check, 16
     jmp .d_ok
 .d_set:
     mov dword [pl_again], 1
-    mov rcx, r12
     mov edx, r14d
     mov r8d, r15d
+    ; while: siapa tau udah ketahan kondisinya duluan
+    cmp dword [wd_n], 0
+    je .d_put
+    cmp dword [r12 + PT_CNT], 8
+    ja .d_put
+    inc dword [r12 + PT_CNT]
+    ND rcx, esi
+    mov r9d, [rcx + N_LO]
+    call wd_down
+    ND rcx, esi
+    mov r9d, [rcx + N_HI]
+    call wd_up
+.d_put:
+    mov rcx, r12
     call pt_union
     jmp .r
 .widen:
@@ -400,17 +420,151 @@ FUNC phi_check, 16
     cmp edx, [rcx + PT_LO]
     jge .w_hi
     test edx, edx
+    mov r9d, edx
     mov edx, 0
     jns .w_hi
     mov edx, INT_MIN
+    cmp dword [rcx + PT_CNT], 9
+    ja .w_hi
+    call wd_down
 .w_hi:
     cmp r8d, [rcx + PT_HI]
     jle .union
+    mov r9d, r8d
     mov r8d, INT_MAX
+    cmp dword [rcx + PT_CNT], 9
+    ja .union
+    call wd_up
 .union:
     call pt_union
 .r:
     ENDF
+
+; angka kondisi yang paling deket dari r9d: ke bawah (di atas edx) -> edx, ke atas (di bawah r8d) -> r8d
+wd_down:
+    mov r10d, [wd_n]
+    lea r11, [wd_tab]
+.l:
+    dec r10d
+    js wd_up.r
+    mov eax, [r11 + r10 * 4]
+    cmp eax, r9d
+    jg .l
+    cmp eax, edx
+    jle .l
+    mov edx, eax
+    jmp .l
+wd_up:
+    mov r10d, [wd_n]
+    lea r11, [wd_tab]
+.l:
+    dec r10d
+    js .r
+    mov eax, [r11 + r10 * 4]
+    cmp eax, r9d
+    jl .l
+    cmp eax, r8d
+    jge .l
+    mov r8d, eax
+    jmp .l
+.r:
+    ret
+
+; angka di perbandingan-perbandingan if di statement ecx..edx dicatet di wd_tab. r8 = frame loopnya
+FUNC wd_scan
+    mov ebx, ecx
+    mov r12d, edx
+    mov eax, [r8 + CF_SLOT]
+    add rax, [ir]
+    mov [wd_slot], rax
+    mov eax, [r8 + CF_N]
+    mov [wd_sn], eax
+    mov dword [wd_n], 0
+.l:
+    cmp ebx, r12d
+    jae .r
+    STMT rcx, ebx
+    inc ebx
+    cmp word [rcx + S_KIND], SK_IF
+    jne .l
+    mov eax, [rcx + S_PARTS]
+    mov rcx, [g_roots]
+    mov ecx, [rcx + rax * 4]
+    call wd_cond
+    jmp .l
+.r:
+    ENDF
+
+FUNC wd_cond
+    PART rbx, ecx
+    movzx eax, byte [rbx + V_KIND]
+    cmp eax, VK_CMP
+    je .cmp
+    cmp eax, VK_AND
+    je .two
+    cmp eax, VK_OR
+    jne .r
+.two:
+    mov ecx, [rbx + V_DATA]
+    call wd_cond
+    mov ecx, [rbx + V_DATA + 4]
+    call wd_cond
+    jmp .r
+.cmp:
+    mov ecx, [rbx + V_DATA]
+    call .side
+    mov ecx, [rbx + V_DATA + 4]
+    call .side
+.r:
+    ENDF
+.side:
+    PART rcx, ecx
+    movzx eax, byte [rcx + V_KIND]
+    mov ecx, [rcx + V_DATA]
+    cmp eax, VK_INT
+    je .put
+    cmp eax, VK_VAR
+    jne .s_r
+    VARP rax, ecx
+    cmp word [rax + VR_TYPE], TY_INT
+    jne .s_r
+    mov edx, [wd_sn]
+    mov r8, [wd_slot]
+.s_l:
+    dec edx
+    js .s_same
+    cmp [r8 + rdx * 4], ecx
+    je .s_r
+    jmp .s_l
+.s_same:
+    mov rax, [cur]
+    mov eax, [rax + rcx * 4]
+    test eax, eax
+    jz .s_r
+    ND rax, eax
+    mov ecx, [rax + N_LO]
+    mov edx, [rax + N_HI]
+    cmp ecx, edx
+    je .put
+    push rdx
+    call .put
+    pop rcx
+    ; angkanya sendiri sama tetangganya: i != k berenti di k - 1
+.put:
+    mov eax, [wd_n]
+    cmp eax, WD_MAX - 2
+    jae .s_r
+    lea rdx, [wd_tab]
+    lea rdx, [rdx + rax * 4]
+    add eax, 3
+    mov [wd_n], eax
+    mov [rdx], ecx
+    dec ecx
+    mov [rdx + 4], ecx
+    add ecx, 2
+    mov [rdx + 8], ecx
+.s_r:
+    ret
 
 ; nilai ecx = phi edx + berapa? eax = 1 kalo ketauan, jangkauannya di dl_lo..dl_hi
 FUNC delta_of, 32
@@ -539,6 +693,15 @@ FUNC delta_of, 32
     call delta_of
     test eax, eax
     jz .no
+    test word [r12 + N_AUX], 2
+    jz .l_count
+    ; putarannya ga ada batesnya: cuma boleh kalo ga nambah apa-apa
+    mov eax, [dl_lo]
+    or eax, [dl_hi]
+    test eax, eax
+    jnz .no
+    jmp .out
+.l_count:
     mov eax, [r12 + N_A]
     ND rcx, eax
     mov r8d, [rcx + N_HI]
@@ -818,14 +981,30 @@ FUNC refine_rng
     jz .v
     mov r15d, eax
     call strip
+    mov edx, r12d
+    mov r8d, r13d
+    cmp eax, esi
+    je .same
+    ; variabel yang isinya x + k ikut ketauan juga, asal ga muter
+    cmp byte [rcx + N_OP], O_ADD
+    jne .v
+    ND rax, [rcx + N_B]
+    cmp byte [rax + N_OP], O_CONST
+    jne .v
+    mov r9d, [rax + N_LO]
+    add edx, r9d
+    jo .v
+    add r8d, r9d
+    jo .v
+    mov eax, [rcx + N_A]
+    call strip
     cmp eax, esi
     jne .v
+.same:
     mov eax, [rf_top]
     cmp eax, MAX_RF - 1
     jae .r
     mov ecx, r15d
-    mov edx, r12d
-    mov r8d, r13d
     call mk_pi_range
     mov ecx, r14d
     mov edx, r15d
