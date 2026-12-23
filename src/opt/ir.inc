@@ -59,6 +59,9 @@
 %define O_VSUM    25    ; jumlah semua lajur 32 bit a
 %define O_INPUT   26    ; d = baris. aux 2 + 256 * n: manggil fungsi d, n modal di a b c
 %define O_STREQ   27    ; a,c = kiri, b,d = kanan (aux 1: kanan teks konstan d,w ; aux 2: kanan null)
+                        ; aux 3 + 256 * kondisi (+ 2048: mundur): nyari index dari a + d yang isi array c-nya
+                        ; <kondisi> b. ga ada yang kena: hasilnya index di luar array
+%define FIND_BACK 0x800
 ; efek
 %define O_VLAST   28    ; lajur terakhir a, aux 1: lajur pertama
 %define O_VACC    29    ; a (lajur 32 bit) + jumlah tetangga lajur sempit b. aux 1: dikurangin

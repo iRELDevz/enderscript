@@ -1443,3 +1443,306 @@ v_info:
     mov dword [ci_first], R_A
 .r:
     ret
+
+; ---- nyari di array
+
+; node pencarian rbx: elemen a + d dan seterusnya (atau mundur) dicek 16 byte sekaligus, sampai ada yang
+; kena atau indexnya keluar array. yang kebaca kelebihan paling jauh 16 byte dari ujung array.
+; xmm1 = b di semua lajur, eax = lajur mana aja yang kena
+FUNC c_find, 24
+    mov ecx, [rbx + N_C]
+    call el_size
+    call bit_size
+    mov r14d, eax                   ; log2 byte per elemen
+    mov ecx, eax
+    mov eax, 16
+    shr eax, cl
+    mov r15d, eax                   ; elemen per 16 byte
+    mov dword [v_len], 0
+    ; b disebar
+    mov eax, [rbx + N_B]
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_CONST
+    jne .b_node
+    mov edx, [rcx + N_LO]
+    xor ecx, ecx
+    call mov_ri
+    xor ecx, ecx
+    call rm_reg
+    jmp .b_go
+.b_node:
+    mov ecx, eax
+    call rm_node
+.b_go:
+    mov edx, VEC0 + 1
+    mov ecx, 0x6E | VX
+    call vins1
+    cmp r14d, 1
+    ja .b_32
+    je .b_16
+    VRR 0x60 | VX, VEC0 + 1, VEC0 + 1
+.b_16:
+    VRI 0x70 | X0F | XF2, VEC0 + 1, VEC0 + 1, 0
+.b_32:
+    VRI 0x70 | VX, VEC0 + 1, VEC0 + 1, 0
+    ; mulai dari mana. hasilnya di stack: dipegang di eax dulu
+    mov r12d, [rbx + N_LOC]
+    cmp r12d, LOC_STACK
+    jb .k_reg
+    mov r12d, SCRATCH
+.k_reg:
+    mov edi, [rbx + N_A]
+    mov edx, [rbx + N_D]
+    test edi, edi
+    jz .k_num
+    ND rcx, edi
+    cmp byte [rcx + N_OP], O_CONST
+    jne .k_var
+    add edx, [rcx + N_LO]
+.k_num:
+    mov ecx, r12d
+    call mov_ri
+    jmp .k_ok
+.k_var:
+    mov ecx, [rcx + N_LOC]
+    cmp ecx, LOC_STACK
+    jae .k_mem
+    test edx, edx
+    jz .k_mem
+    call rm_base
+    mov edx, r12d
+    mov ecx, 0x8D
+    call ins
+    jmp .k_ok
+.k_mem:
+    mov ecx, r12d
+    mov edx, edi
+    call mov_rn
+    mov edx, [rbx + N_D]
+    test edx, edx
+    jz .k_ok
+    push rdx
+    mov ecx, r12d
+    call rm_reg
+    pop rdx
+    xor ecx, ecx
+    call alu_mi
+.k_ok:
+    call .keep
+    call new_label
+    mov [L(0)], eax                 ; ulang
+    call new_label
+    mov [L(4)], eax                 ; kena
+    call new_label
+    mov [L(8)], eax                 ; selesai
+    mov ecx, [L(0)]
+    call put_label
+    ; xmm0 = 16 byte mulai (atau berakhir) di elemen r12
+    mov ecx, [rbx + N_C]
+    call var_va
+    mov edx, -1
+    test word [rbx + N_AUX], FIND_BACK
+    jz .addr
+    sub edx, r15d
+    inc edx
+.addr:
+    mov ecx, r14d
+    shl edx, cl
+    lea r8d, [rax + rdx]
+    mov ecx, r12d
+    mov edx, r14d
+    test edx, edx
+    jnz .scaled
+    mov edx, r8d
+    call rm_base
+    jmp .read
+.scaled:
+    call rm_idx
+.read:
+    mov edx, VEC0
+    mov ecx, 0x6F | X0F | XF3
+    call vins1
+    ; bandingin. esi = 1 kalo yang didapet kebalikannya
+    movzx eax, word [rbx + N_AUX]
+    shr eax, 8
+    and eax, 7
+    mov edi, eax
+    mov esi, eax
+    and esi, 1                      ; NE GE GT: kebalikan EQ LT LE
+    cmp eax, C_NE
+    jbe .eq
+    ; byte tanpa tanda ga punya "lebih besar": pakai min / max
+    cmp r14d, 0
+    jne .signed
+    mov ecx, [rbx + N_C]
+    mov rax, [av_range]
+    cmp dword [rax + rcx * 8], 0
+    jl .signed
+    mov ecx, 0xDA | VX              ; min(a, b) = b: a >= b
+    cmp edi, C_GE
+    jbe .uns
+    mov ecx, 0xDE | VX              ; max(a, b) = b: a <= b
+.uns:
+    push rcx
+    mov ecx, VEC0 + 1
+    call rm_reg
+    pop rcx
+    mov edx, VEC0
+    call vins
+    cmp edi, C_GE
+    ja .eq
+    xor esi, 1                      ; LT GE: yang didapet GE
+.eq:
+    mov ecx, 0x74 | VX
+    add ecx, r14d
+    jmp .by_b
+.signed:
+    cmp edi, C_GE
+    jbe .less
+    xor esi, 1                      ; LE GT: yang didapet GT
+    mov ecx, 0x64 | VX
+    add ecx, r14d
+.by_b:
+    push rcx
+    mov ecx, VEC0 + 1
+    call rm_reg
+    pop rcx
+    mov edx, VEC0
+    call vins
+    mov edi, VEC0
+    jmp .mask
+.less:
+    ; a < b = b > a
+    mov ecx, VEC0 + 2
+    mov edx, VEC0 + 1
+    call v_mov
+    mov dword [v_len], 0
+    mov ecx, VEC0
+    call rm_reg
+    mov edx, VEC0 + 2
+    mov ecx, 0x64 | VX
+    add ecx, r14d
+    call vins
+    mov edi, VEC0 + 2
+.mask:
+    ; satu bit per byte, atau per elemen kalo elemennya 4 byte
+    mov ecx, edi
+    call rm_reg
+    xor edx, edx
+    mov ecx, 0xD7 | VX
+    cmp r14d, 2
+    jne .mask_go
+    mov ecx, 0x50 | X0F
+.mask_go:
+    call vins1
+    xor ecx, ecx
+    call rm_reg
+    test esi, esi
+    jz .test
+    cmp r14d, 2
+    je .flip_4
+    mov eax, 0x35                   ; xor eax, 0xFFFF
+    call o1
+    mov eax, 0xFFFF
+    call o4
+    jmp .hit
+.flip_4:
+    mov edx, 15
+    mov ecx, 6
+    call alu_mi
+    jmp .hit
+.test:
+    xor edx, edx
+    mov ecx, 0x85
+    call ins
+.hit:
+    mov ecx, [L(4)]
+    mov eax, C_NE
+    call c_jcc
+    ; ga ada: geser. masih di dalam array?
+    cmp dword [rbx + N_LOC], LOC_STACK
+    jb .step
+    mov rcx, rbx
+    sub rcx, [ir]
+    mov edx, ecx
+    mov ecx, SCRATCH
+    call mov_rn
+.step:
+    mov ecx, r12d
+    call rm_reg
+    xor ecx, ecx
+    test word [rbx + N_AUX], FIND_BACK
+    jz .step_go
+    mov ecx, 5
+.step_go:
+    mov edx, r15d
+    call alu_mi
+    call .keep
+    mov ecx, r12d
+    call rm_reg
+    mov eax, C_LE
+    mov edx, [rbx + N_C]
+    VARP rdx, edx
+    mov edx, [rdx + VR_ALEN]
+    test word [rbx + N_AUX], FIND_BACK
+    jz .step_end
+    mov edx, 1
+    mov eax, C_GE
+.step_end:
+    push rax
+    mov ecx, 7
+    call alu_mi
+    pop rax
+    mov ecx, [L(0)]
+    call c_jcc
+    mov ecx, [L(8)]
+    call c_jmp
+    ; ada: bit paling bawah (mundur: paling atas) itu elemennya
+    mov ecx, [L(4)]
+    call put_label
+    xor ecx, ecx
+    call rm_reg
+    xor edx, edx
+    mov ecx, 0xBC | X0F
+    test word [rbx + N_AUX], FIND_BACK
+    jz .scan
+    inc ecx
+.scan:
+    call ins
+    cmp r14d, 1
+    jne .add
+    xor ecx, ecx
+    mov edx, 5
+    mov r8d, 1
+    call sh_ri
+.add:
+    mov rcx, rbx
+    sub rcx, [ir]
+    call rm_node
+    xor edx, edx
+    mov ecx, 0x01
+    call ins
+    test word [rbx + N_AUX], FIND_BACK
+    jz .done
+    mov rcx, rbx
+    sub rcx, [ir]
+    call rm_node
+    lea edx, [r15 - 1]
+    mov ecx, 5
+    call alu_mi
+.done:
+    mov ecx, [L(8)]
+    call put_label
+    ENDF
+; index di eax yang tempatnya di stack: simpen
+.keep:
+    cmp dword [rbx + N_LOC], LOC_STACK
+    jb .keep_r
+    mov rcx, rbx
+    sub rcx, [ir]
+    call rm_node
+    mov edx, SCRATCH
+    mov ecx, 0x89
+    jmp ins
+.keep_r:
+    ret
