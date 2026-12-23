@@ -162,7 +162,9 @@ FUNC b_loop, 112
 .t_loop:
     call tr_trip
     mov r8d, eax
-    lea eax, [r13d + 0x40000000]
+    ; ditambah angka bulet doang ga cukup: dikali di b_call bisa balik lagi ke kunci yang lama
+    imul eax, r13d, 0x9E3779B1
+    add eax, 0x5F356495
     mov [bl_path], eax
     mov dword [fc_arm], 4
     mov eax, [L(80) + 8]
