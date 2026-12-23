@@ -177,6 +177,9 @@ FUNC layout
     and eax, FF_REAL | FF_USED
     cmp eax, FF_REAL | FF_USED
     jne .fn
+    ; sel dasar stacknya di luar blok yang disimpen
+    mov [r13 + FN_BASE], edi
+    add edi, 16
     mov [r13 + FN_REG], edi
     test dword [r13 + FN_FLAG], FF_REC
     jz .fn_tmp

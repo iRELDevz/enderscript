@@ -180,12 +180,13 @@ wh_first:
 
 ; ecx = kondisi, edx = 0: ngecek nilai awal putaran, 1: ngecek nilai buat putaran berikutnya.
 ; r8d = paling dikit berapa putaran. eax = 1 kalo sesudah segitu putaran kondisinya pasti bener (frame rbx)
-FUNC wh_ends, 40
+FUNC wh_ends, 48
     mov [L(12)], edx
     mov [L(0)], r8d
     mov [L(24)], rbx
     mov dword [L(8)], 0
     mov dword [L(20)], 0
+    mov dword [L(44)], 0
     mov eax, ecx
     call strip
     mov [L(32)], rcx
@@ -195,6 +196,7 @@ FUNC wh_ends, 40
     mov rbx, [L(24)]
     mov rsi, [L(32)]
     mov dword [L(4)], 0
+    mov dword [L(40)], 0
     movzx r13d, word [rsi + N_AUX]
     cmp r13d, C_GT
     ja .never
@@ -251,6 +253,7 @@ FUNC wh_ends, 40
     jb .again
 .other:
     mov dword [L(8)], 0
+    mov dword [L(44)], 0
     inc dword [L(20)]
     cmp dword [L(20)], 2
     jb .again
@@ -307,10 +310,15 @@ FUNC wh_ends, 40
     cmp dword [r12 + N_HI], 0
     jne .no
 .s_go:
+    ; (yang mulainya minus langsung keluar, kecuali kalo yang ditunggu pas nol)
+    xor r8d, r8d
     mov eax, [rbx + N_HI]
     cmp dword [rbx + N_LO], 0
-    jl .no
-    xor r8d, r8d
+    jge .s_l
+    cmp r13d, C_EQ
+    je .no
+    test eax, eax
+    js .count
 .s_l:
     test eax, eax
     jz .count
@@ -394,6 +402,7 @@ FUNC wh_ends, 40
     div edi
     mov r8d, eax
 .count:
+    add r8d, [L(40)]
     cmp r8d, [L(0)]
     ja .no
     mov eax, 1
@@ -416,6 +425,18 @@ FUNC wh_ends, 40
     ret
 .ph_next:
     mov edx, eax
+    ; "n - 2 < 2" udah disederhanain jadi "n < 4": yang dicek nilai awal putarannya, jadi telat satu
+    cmp dword [L(44) + 8], 0
+    jne .ph_l
+    mov dword [L(44) + 8], 1
+    cmp byte [rcx + N_OP], O_PHI
+    jne .ph_l
+    mov r14d, eax
+    mov eax, [rcx + N_B]
+    cmp eax, [vx_mark]
+    jne .ph_l
+    mov dword [L(40) + 8], 1
+    jmp .ph_yes
 .ph_l:
     mov r8d, [L(8) + 8]
     cmp r8d, [rbx + CF_N]

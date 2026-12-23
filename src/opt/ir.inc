@@ -90,6 +90,7 @@
 %define O_INSTR   53    ; a,c = tujuan, d = baris
 %define O_FILL    54    ; c = variabel, a = nilai (int/bool), aux 1 = teks: b,d = asal
 %define O_RET     55    ; ujung badan fungsi, a = hasilnya (0 = ga ada)
+%define O_DEEP    56    ; berenti: rekursinya kedaleman. d = baris
 %define O_END     63
 
 ; kondisi. xor 1 = kebalikannya
