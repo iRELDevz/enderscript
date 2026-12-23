@@ -54,7 +54,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Small
 
-- The compiler is a single file: 147 KB for Windows x64, 206 KB for x86, and 193 KB for ARM64.
+- The compiler is a single file: 162 KB for Windows x64, 229 KB for x86, and 216 KB for ARM64.
 - The program `print>>"halo"` becomes a 4 KB exe.
 
 ### Easy to remember
@@ -409,7 +409,7 @@ x.int = tambah(1, 2) * 10
 - A parameter is a variable that is filled by the call: in `tambah(3, 4)`, `a` is 3 and `b` is 4. Its type is guessed from the calls, or it can be written, as in `def tambah(a.int, b.int):`. A parameter such as `umur.int = 0` uses that value when the call leaves it out.
 - `return value` ends the function and sends the value back to the caller. `return` alone only ends it. The type of the result is guessed too, or it can be written, as in `def tambah.int(a, b):`. If such a function reaches its last line without `return`, the result is the default of the type.
 - A function can read and change variables created outside it. Variables created inside it, including parameters and the variable of its `for` loops, exist only there and start over at every call.
-- A function may call itself. Each call has its own variables. If the calls never stop, the program prints `runtime error: function calls nested too deep on line N` to stderr and exits with code 1.
+- A function may call itself. Each call has its own variables. A call that is the last thing a function does uses no extra memory. If the calls never stop, the program prints `runtime error: function calls nested too deep on line N` to stderr and exits with code 1.
 - Values are computed from left to right. When a `print>>` line calls functions, all its values are computed first and then printed.
 - Arrays cannot be parameters, but a function can use an array created outside it.
 
@@ -494,7 +494,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### kecil
 
-- compilernya cuma satu file: 147 KB buat windows x64, 206 KB buat x86, 193 KB buat arm64.
+- compilernya cuma satu file: 162 KB buat windows x64, 229 KB buat x86, 216 KB buat arm64.
 - program `print>>"halo"` jadinya exe 4 KB.
 
 ### gampang diinget
@@ -849,7 +849,7 @@ x.int = tambah(1, 2) * 10
 - Modal adalah variabel yang diisi oleh pemanggilnya: di `tambah(3, 4)`, `a` berisi 3 dan `b` berisi 4. Tipenya ditebak dari cara memanggilnya, atau ditulis sendiri seperti `def tambah(a.int, b.int):`. Modal seperti `umur.int = 0` memakai nilai itu kalau pemanggilnya tidak memberi nilai.
 - `return nilai` mengakhiri fungsi dan mengirim nilainya ke pemanggil. `return` saja hanya mengakhiri fungsi. Tipe hasilnya juga ditebak, atau ditulis seperti `def tambah.int(a, b):`. Kalau fungsi seperti itu sampai ke baris terakhir tanpa `return`, hasilnya default tipenya.
 - Fungsi boleh membaca dan mengubah variabel yang dibuat di luar fungsi. Variabel yang dibuat di dalam fungsi, termasuk modal dan variabel loop `for`-nya, hanya ada di situ dan mulai dari awal lagi di setiap panggilan.
-- Fungsi boleh memanggil dirinya sendiri. Tiap panggilan punya variabelnya sendiri. Kalau panggilannya tidak berhenti-berhenti, program mencetak `runtime error: function calls nested too deep on line N` ke stderr lalu keluar dengan exit code 1.
+- Fungsi boleh memanggil dirinya sendiri. Tiap panggilan punya variabelnya sendiri. Panggilan yang jadi langkah terakhir fungsi tidak menambah memori. Kalau panggilannya tidak berhenti-berhenti, program mencetak `runtime error: function calls nested too deep on line N` ke stderr lalu keluar dengan exit code 1.
 - Nilai dihitung dari kiri ke kanan. Kalau satu baris `print>>` memanggil fungsi, semua nilainya dihitung dulu, baru dicetak.
 - Array tidak bisa jadi modal, tapi fungsi boleh memakai array yang dibuat di luar fungsi.
 
@@ -934,7 +934,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 147 KB、x86 版 206 KB、ARM64 版 193 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 162 KB、x86 版 229 KB、ARM64 版 216 KB。
 - `print>>"halo"` のプログラムは 4 KB の exe になります。
 
 ### 覚えやすい構文
@@ -1289,7 +1289,7 @@ x.int = tambah(1, 2) * 10
 - 引数は呼び出し側が値を入れる変数です。`tambah(3, 4)` では `a` が 3、`b` が 4 になります。型は呼び出し方から推測されます。`def tambah(a.int, b.int):` のように書くこともできます。`umur.int = 0` のような引数は、呼び出しで省略するとその値になります。
 - `return 値` は関数を終了し、値を呼び出し元に返します。`return` だけなら終了するだけです。結果の型も推測されますが、`def tambah.int(a, b):` のように書くこともできます。そのような関数が `return` なしで最後の行まで進むと、結果は型のデフォルトになります。
 - 関数は、外で作られた変数を読み書きできます。中で作られた変数は、引数や `for` ループの変数も含めて関数の中だけにあり、呼び出すたびに最初からになります。
-- 関数は自分自身を呼び出せます。呼び出しごとに自分の変数を持ちます。呼び出しが止まらない場合は、`runtime error: function calls nested too deep on line N` を stderr に出して終了コード 1 で終了します。
+- 関数は自分自身を呼び出せます。呼び出しごとに自分の変数を持ちます。関数の最後の処理としての呼び出しは、メモリを追加で使いません。呼び出しが止まらない場合は、`runtime error: function calls nested too deep on line N` を stderr に出して終了コード 1 で終了します。
 - 値は左から右の順に計算されます。`print>>` の行で関数を呼び出すと、すべての値を計算してから表示します。
 - 配列は引数にできませんが、関数は外で作られた配列を使えます。
 
@@ -1374,7 +1374,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 147 KB，x86 版 206 KB，ARM64 版 193 KB。
+- 编译器只有一个文件: Windows x64 版 162 KB，x86 版 229 KB，ARM64 版 216 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 4 KB。
 
 ### 语法好记
@@ -1729,7 +1729,7 @@ x.int = tambah(1, 2) * 10
 - 参数是由调用填入的变量: 在 `tambah(3, 4)` 中，`a` 是 3，`b` 是 4。类型根据调用推断，也可以写出来，例如 `def tambah(a.int, b.int):`。像 `umur.int = 0` 这样的参数在调用时省略就使用该值。
 - `return 值` 结束函数并把值交给调用者。单独的 `return` 只结束函数。结果的类型同样会推断，也可以写成 `def tambah.int(a, b):`。如果这样的函数没有 `return` 就运行到最后一行，结果是该类型的默认值。
 - 函数可以读取和修改在外面创建的变量。在函数内创建的变量，包括参数和 `for` 循环的变量，只存在于函数内，每次调用都重新开始。
-- 函数可以调用自己，每次调用都有自己的变量。如果调用一直不停，程序向 stderr 输出 `runtime error: function calls nested too deep on line N` 并以退出码 1 结束。
+- 函数可以调用自己，每次调用都有自己的变量。作为函数最后一步的调用不会占用额外内存。如果调用一直不停，程序向 stderr 输出 `runtime error: function calls nested too deep on line N` 并以退出码 1 结束。
 - 值从左到右计算。如果一行 `print>>` 调用了函数，会先算出所有的值，再输出。
 - 数组不能作为参数，但函数可以使用在外面创建的数组。
 
