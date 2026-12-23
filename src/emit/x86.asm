@@ -1200,7 +1200,7 @@ cpu_info:
     cmp eax, O_INPUT
     je .input
     cmp eax, O_STREQ
-    je .input
+    je .streq
     cmp eax, O_CHECK
     je .check
     cmp eax, O_STORE
@@ -1225,6 +1225,12 @@ cpu_info:
 .gcd:
     mov dword [ci_late], R_ACD
     mov dword [ci_out], 2
+    ret
+.streq:
+    cmp byte [rbx + N_AUX], 3
+    jne .input
+    mov dword [ci_first], R_A | 6 << VEC0
+    mov dword [ci_flag], CI_EARLY
     ret
 .input:
     mov dword [ci_out], 0
@@ -2325,6 +2331,11 @@ FUNC c_value, 16
     jmp .from_eax
 
 .streq:
+    cmp byte [rbx + N_AUX], 3
+    jne .streq_go
+    call c_find
+    jmp .r
+.streq_go:
     movzx eax, word [rbx + N_AUX]
     test eax, eax
     jnz .streq_one

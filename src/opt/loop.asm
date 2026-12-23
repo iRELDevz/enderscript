@@ -523,6 +523,27 @@ FUNC b_loop, 112
     jmp .rest_go
 ; .set udah dipanggil
 .w_loop:
+%ifndef CPU_ARM64
+    cmp dword [rbx + PT_CNT], 2
+    jne .w_plain_loop
+    mov eax, [rbx + PT_LO]
+    test eax, 2
+    jz .w_plain_loop
+    mov [ws_want], eax
+    ND rax, r15d
+    mov eax, [rax + N_LO]
+    mov [ws_cnt], eax
+    mov ecx, [L(8) + 8]
+    mov edx, [L(0) + 8]
+    mov r8d, [L(4) + 8]
+    mov eax, esi
+    add rax, [ir]
+    mov r9d, [rax]
+    call wh_find
+    test eax, eax
+    jnz .w_found
+.w_plain_loop:
+%endif
     ; tebakan jangkauan dari bentuk biasanya kegedean, mulai dari awal lagi
     mov eax, [bl_path]
     push rax
@@ -554,6 +575,7 @@ FUNC b_loop, 112
     pop rax
     pop rax
     mov [bl_path], eax
+.w_found:
     ret
 ; versi eax
 .version:
@@ -699,7 +721,7 @@ FUNC loop_core, 160
     mov [L(108)], eax
     mov dword [L(96)], 0
     mov dword [L(112)], 0
-    mov dword [L(152)], 0
+    mov dword [L(156)], 0
     mov eax, [lc_while]
     mov [L(120)], eax
     ; if-nya persis sebelum badannya (sama break-nya kalo ada)
@@ -1066,7 +1088,7 @@ FUNC loop_core, 160
     mov rax, [L(72)]
     jz .wrong
     call sk_test
-    mov [L(152)], eax
+    mov [L(156)], eax
     test eax, eax
     jnz .leave
     mov ecx, [L(44)]
@@ -1087,13 +1109,21 @@ FUNC loop_core, 160
 .no_gcd:
     cmp edx, 3
     je .no_closed
+    ja .no_gcd_mark                 ; (itu kunci wh_seek)
     mov dword [rcx + PT_LO], 1
+.no_gcd_mark:
     mov ecx, [L(0)]
     mov edx, [L(4)]
     call wh_small
     jz .no_closed
     cmp dword [ln_on], 0
     jne .no_closed
+%ifndef CPU_ARM64
+    mov ecx, [L(44)]
+    call wh_seek
+    mov rcx, [L(72)]
+    mov [rcx + PT_LO], eax
+%endif
 .want:
     mov rax, [L(72)]
     mov ecx, [pl_no]
@@ -1102,6 +1132,7 @@ FUNC loop_core, 160
     jmp .no_closed
 .wrong:
     mov dword [rax + PT_SAFE], 0
+    mov dword [rax + PT_LO], 1
     mov dword [pl_new], 1
     jmp .no_closed
 .counted:
@@ -1153,7 +1184,7 @@ FUNC loop_core, 160
     or [pl_again], eax
 .skip:
     call sk_test
-    mov [L(152)], eax
+    mov [L(156)], eax
     test eax, eax
     jnz .leave
 .no_closed:
@@ -1269,7 +1300,7 @@ FUNC loop_core, 160
     call gc_exit
     jmp .close
 .not_closed:
-    cmp dword [L(152)], 0
+    cmp dword [L(156)], 0
     je .not_skipped
     call sk_exit
     jmp .close

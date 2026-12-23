@@ -153,6 +153,366 @@ wh_small:
     test eax, eax
     ret
 
+%ifndef CPU_ARM64
+; ---- nyari di array: while yang isinya cuma i = i + 1 (atau - 1), berentinya kalo a[i + k] <kondisi> x,
+; x-nya tetap. elemen-elemennya bisa dicek sekaligus pakai simd, terus langsung loncat ke yang kena
+
+; loop frame rbx udah kebukti ga butuh counter, kondisi keluarnya ecx, jalan paling dikit edx putaran.
+; bentuknya pencarian? eax = 1 kalo engga, selain itu kuncinya: 2 / 3 = arraynya di kiri / kanan
+; perbandingannya, + k (digeser WS_MID biar ga minus) * 4, + arraynya * 4096
+%define WS_MID 512
+FUNC wh_seek, 16
+    mov edi, ecx
+    mov [L(0)], edx
+    cmp dword [rbx + CF_N], 1
+    jne .no
+    mov eax, [rbx + CF_PHI]
+    add rax, [ir]
+    mov r12d, [rax]                 ; i
+    test r12d, r12d
+    jz .no
+    mov eax, [rbx + CF_SLOT]
+    add rax, [ir]
+    mov ecx, [rax]
+    mov rax, [cur]
+    mov r13d, [rax + rcx * 4]       ; i yang baru
+    mov ecx, r13d
+    mov edx, r12d
+    call iv_diff
+    jz_ eax, .no
+    inc edx
+    test edx, ~2
+    jnz .no
+    mov eax, edi
+    call strip
+    mov rdi, rcx
+    cmp byte [rdi + N_OP], O_CMP
+    jne .no
+    cmp word [rdi + N_AUX], C_GT
+    ja .no
+    mov dword [L(4)], 2
+    mov ecx, [rdi + N_A]
+    mov edx, [rdi + N_B]
+    call .side
+    jnz .found
+    mov dword [L(4)], 3
+    mov ecx, [rdi + N_B]
+    mov edx, [rdi + N_A]
+    call .side
+    jz .no
+.found:
+    ; ga ada efek lain, dan cek batasnya cuma buat elemen yang itu
+    mov esi, [vx_mark]
+.l:
+    call vstep
+    je .yes
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_CHECK
+    je .check
+    cmp eax, O_INPUT
+    je .no
+    cmp eax, O_STREQ
+    je .no
+    cmp eax, O_ARG
+    jb .l
+    cmp eax, O_ENDIF
+    jbe .l
+    cmp eax, O_BR
+    je .l
+.no:
+    mov eax, 1
+    jmp .r
+.check:
+    mov ecx, [rbx + N_A]
+    mov edx, r13d
+    call iv_diff
+    jz_ eax, .no
+    mov ecx, [L(4)]
+    shr ecx, 2
+    and ecx, WS_MID * 2 - 1
+    sub ecx, WS_MID
+    cmp ecx, edx
+    jne .no
+    mov ecx, [L(4)]
+    shr ecx, 12
+    VARP rax, ecx
+    mov eax, [rax + VR_ALEN]
+    cmp eax, [rbx + N_C]
+    je .l
+    jmp .no
+.yes:
+    mov eax, [L(4)]
+.r:
+    ENDF
+; node ecx itu a[i + k], node edx tetap di loop ini? nz kalo iya
+.side:
+    mov r14d, edx
+    mov eax, ecx
+    call strip
+    cmp byte [rcx + N_OP], O_LOAD
+    jne .s_no
+    mov rsi, rcx
+    mov ecx, [rcx + N_A]
+    jz_ ecx, .s_no
+    mov edx, r13d
+    call iv_diff
+    jz_ eax, .s_no
+    mov eax, [L(4) + 8]
+    call ws_key
+    jz .s_no
+    mov [L(4) + 8], eax
+    mov eax, r14d
+    call strip
+    cmp byte [rcx + N_OP], O_CONST
+    je .s_yes
+    mov eax, [rcx + N_RG]
+.s_up:
+    cmp eax, [rg_cur]
+    je .s_no
+    ND rcx, eax
+    mov eax, [rcx + RG_PAR]
+    jnz_ eax, .s_up
+.s_yes:
+    mov eax, 1
+    test eax, eax
+    ret
+.s_no:
+    xor eax, eax
+    test eax, eax
+    ret
+
+; eax = sisi, edx = selisih index node baca rsi (tanpa angkanya) sama i yang baru -> eax = kuncinya, z = ga muat
+ws_key:
+    add edx, [rsi + N_D]
+    add edx, WS_MID - 1             ; 2 sama 3 dipake fpb
+    cmp edx, WS_MID * 2 - 1
+    jae .no
+    inc edx
+    mov ecx, [rsi + N_C]
+    cmp ecx, 1 << 20
+    jae .no
+    shl ecx, 12
+    lea edx, [rcx + rdx * 4]
+    or eax, edx
+    test eax, eax
+    ret
+.no:
+    xor eax, eax
+    test eax, eax
+    ret
+
+; putaran pertamanya udah dicek ga berenti. sisanya jadi satu node pencarian: ecx = kondisi keluarnya,
+; edx = if-nya, r8d = statement sesudah loop, r9d = variabelnya, [ws_want] = kunci dari wh_seek, [ws_cnt] = jumlah putaran.
+; eax = 0 kalo ternyata ga bisa
+BSS
+ws_want resd 1
+ws_cnt  resd 1
+CODE
+FUNC wh_find, 48
+    mov [L(0)], ecx
+    mov [L(4)], edx
+    mov [L(8)], r9d
+    mov ebx, r8d
+    ND rax, [ins_at]
+    mov eax, [rax + N_PREV]
+    mov [L(12)], eax
+    mov ecx, r9d
+    call var_read
+    mov r12d, eax                   ; i di putaran pertama
+    ; putaran kedua: kondisinya jadi contoh buat semua putaran sesudahnya
+    mov eax, [L(0)]
+    shr eax, 31
+    mov ecx, [L(4)]
+    add ecx, 2
+    sub ecx, eax
+    mov edx, ebx
+    call b_range
+    mov ecx, [L(8)]
+    call var_read
+    mov r13d, eax
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    call wh_cond
+    call strip
+    mov rdi, rcx
+    cmp byte [rdi + N_OP], O_CMP
+    jne .no
+    movzx ecx, word [rdi + N_AUX]
+    mov eax, [rdi + N_A]
+    mov r14d, [rdi + N_B]
+    mov edx, [ws_want]
+    and edx, 3
+    mov [L(28)], edx
+    cmp edx, 2
+    je .sided
+    xchg eax, r14d
+    push rax
+    push rax
+    call cond_swap
+    mov ecx, eax
+    pop rax
+    pop rax
+.sided:
+    mov [L(16)], ecx
+    call strip
+    mov rsi, rcx                    ; a[i + k]
+    cmp byte [rsi + N_OP], O_LOAD
+    jne .no
+    ; arraynya cukup kecil buat jumlah putarannya, terus x-nya muat di elemennya
+    mov ecx, [rsi + N_C]
+    VARP rax, ecx
+    mov r15d, [rax + VR_ALEN]
+    lea eax, [r15 + 2]
+    cmp eax, [ws_cnt]
+    jge .no
+    call el_size
+    cmp eax, 4
+    ja .no
+    je .fits
+    mov ecx, 0x7F
+    mov edx, 0x7FFF
+    cmp eax, 1
+    jne .lim
+    mov edx, ecx
+    mov ecx, [rsi + N_C]
+    mov rax, [av_range]
+    cmp dword [rax + rcx * 8], 0
+    jl .lim
+    mov edx, 0xFF
+.lim:
+    ND rcx, r14d
+    cmp [rcx + N_HI], edx
+    jg .no
+    not edx
+    cmp edx, ~0xFF
+    jne .lim_lo
+    xor edx, edx
+.lim_lo:
+    cmp [rcx + N_LO], edx
+    jl .no
+.fits:
+    ; k: selisih indexnya sama i yang baru
+    mov ecx, [rsi + N_A]
+    test ecx, ecx
+    jnz .var
+    ND rcx, r13d
+    cmp byte [rcx + N_OP], O_CONST
+    jne .no
+    xor edx, edx
+    sub edx, [rcx + N_LO]
+    jmp .far
+.var:
+    mov edx, r13d
+    call iv_diff
+    jz_ eax, .no
+.far:
+    ; harus node yang sama kayak yang di loop
+    mov eax, [L(28)]
+    call ws_key
+    jz .no
+    cmp eax, [ws_want]
+    jne .no
+    shr eax, 2
+    and eax, WS_MID * 2 - 1
+    sub eax, WS_MID
+    mov [L(20)], eax
+    ; maju apa mundur
+    mov ecx, r13d
+    mov edx, r12d
+    call iv_diff
+    jz_ eax, .no
+    mov [L(24)], edx
+    ; mundur: yang kebaca bisa sampai sebelum elemen pertama
+    cmp edx, 0
+    jg .front_ok
+    mov ecx, [rsi + N_C]
+    VARP rax, ecx
+    cmp dword [rax + VR_OFF], 64
+    jb .no
+.front_ok:
+    ; cek batas elemen kedua ga usah: diganti cek hasilnya, di baris yang sama
+    mov edi, [L(12)]
+    mov dword [L(32)], 0
+.cks:
+    ND rbx, edi
+    mov edi, [rbx + N_NEXT]
+    cmp edi, [ins_at]
+    je .made
+    ND rbx, edi
+    cmp byte [rbx + N_OP], O_CHECK
+    jne .cks
+    cmp [rbx + N_C], r15d
+    jne .cks
+    mov ecx, [rbx + N_A]
+    mov edx, r13d
+    call iv_diff
+    jz_ eax, .cks
+    cmp edx, [L(20)]
+    jne .cks
+    cmp dword [L(32)], 0
+    jne .cks_cut
+    mov eax, [rbx + N_D]
+    mov [L(32)], eax
+.cks_cut:
+    mov edi, [rbx + N_PREV]
+    mov rcx, rbx
+    call nd_unlink
+    jmp .cks
+.made:
+    mov ecx, O_STREQ
+    call nd_new
+    mov ecx, [rsi + N_A]
+    mov [rax + N_A], ecx
+    mov [rax + N_B], r14d
+    mov ecx, [rsi + N_C]
+    mov [rax + N_C], ecx
+    mov ecx, [rsi + N_D]
+    mov [rax + N_D], ecx
+    mov ecx, [L(16)]
+    shl ecx, 8
+    or ecx, 3
+    ; lewat ujungnya paling jauh selebar simd
+    mov dword [rax + N_LO], 1
+    lea r8d, [r15 + 33]
+    cmp dword [L(24)], 0
+    jg .dir
+    or ecx, FIND_BACK
+    mov dword [rax + N_LO], -32
+    mov r8d, r15d
+.dir:
+    mov [rax + N_HI], r8d
+    mov [rax + N_AUX], cx
+    mov ecx, edx
+    mov edx, [rsi + N_C]
+    mov r8d, [L(32)]
+    test r8d, r8d
+    jnz .line
+    mov r8d, [bl_line]
+.line:
+    call mk_check
+    mov ebx, eax
+    ; i = index - k
+    xor ecx, ecx
+    sub ecx, [L(20)]
+    jz .same
+    call mk_const
+    MK O_ADD, ebx, eax, 0
+    mov ebx, eax
+.same:
+    mov ecx, [L(8)]
+    mov edx, ebx
+    call var_write
+    mov eax, 1
+    jmp .r
+.no:
+    mov ecx, [L(8)]
+    mov edx, r12d
+    call var_write
+    xor eax, eax
+.r:
+    ENDF
+%endif
+
 ; loop vx_mark (region sekarang) masih bentuk biasa: kondisi break pertamanya -> eax, 0 kalo ga ketemu
 wh_first:
     push rbx

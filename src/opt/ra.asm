@@ -1067,6 +1067,8 @@ FUNC ra_clean
     inc edi
     cmp byte [rbx + N_OP], O_STREQ
     jne .n
+    cmp byte [rbx + N_AUX], 3
+    je .n
     ; panjang teksnya pindah, N_W dipake buat bobot
     mov eax, [rbx + N_W]
     mov [rbx + N_HI], eax
