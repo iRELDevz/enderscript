@@ -1182,6 +1182,58 @@ FUNC tr_slope
     test eax, eax
     ret
 
+; ngitung ekspresi ecx bisa error (index, bagi nol)? eax = 1 kalo iya
+FUNC tr_risky
+    PART rbx, ecx
+    movzx eax, byte [rbx + V_KIND]
+    cmp eax, VK_ELEM
+    je .elem
+    cmp eax, VK_EXPR
+    je .expr
+    cmp eax, VK_CALL
+    je .yes
+    cmp eax, VK_CMP
+    je .two
+    cmp eax, VK_AND
+    je .two
+    cmp eax, VK_OR
+    je .two
+.no:
+    xor eax, eax
+    jmp .r
+.elem:
+    ; (index angka udah dicek duluan sama sema)
+    PART rcx, [rbx + V_DATA + 4]
+    cmp byte [rcx + V_KIND], VK_INT
+    je .no
+.yes:
+    mov eax, 1
+    jmp .r
+.expr:
+    movzx eax, byte [rbx + V_NEG]
+    cmp eax, OP_NEG
+    je .one
+    cmp eax, OP_DIV
+    je .div
+    cmp eax, OP_MOD
+    jne .two
+.div:
+    PART rcx, [rbx + V_DATA + 4]
+    cmp byte [rcx + V_KIND], VK_INT
+    jne .yes
+    cmp dword [rcx + V_DATA], 0
+    je .yes
+.two:
+    mov ecx, [rbx + V_DATA + 4]
+    call tr_risky
+    test eax, eax
+    jnz .r
+.one:
+    mov ecx, [rbx + V_DATA]
+    call tr_risky
+.r:
+    ENDF
+
 ; cari perbandingan yang rata di kondisi ecx. eax = 1 kalo ketemu
 FUNC tr_find
     mov esi, ecx
@@ -1201,6 +1253,11 @@ FUNC tr_find
     call tr_find
     test eax, eax
     jnz .r
+    ; yang kiri tetep dihitung di putaran yang keluar, tapi putaran itu dibuang: errornya ga boleh ikut ilang
+    mov ecx, [rbx + V_DATA]
+    call tr_risky
+    test eax, eax
+    jnz .no
     mov ecx, [rbx + V_DATA + 4]
     call tr_find
     jmp .r
