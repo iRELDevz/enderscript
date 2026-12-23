@@ -1,0 +1,1 @@
+declare.nama = str "x"
