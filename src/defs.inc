@@ -50,6 +50,8 @@
 %define TK_INPUT    47
 %define TK_LBRACK   48
 %define TK_RBRACK   49
+%define TK_DECLARE  50
+%define TK_VARIABLE 51
 
 %define T_KIND      0
 %define T_COL       2

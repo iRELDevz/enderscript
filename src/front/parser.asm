@@ -6,6 +6,9 @@ s_exp_type    db "expected type after '.'", 0
 s_unk_type1   db "unknown type '", 0
 s_unk_type2   db "', expected int, str, or bool", 0
 s_exp_eq_type db "expected '=' after variable type", 0
+s_exp_declare db "expected '=' and a type, like 'declare.name = str'", 0
+s_exp_dname   db "expected a variable name after 'declare.'", 0
+s_kw_name     db "' is a keyword and cannot be used as a variable name", 0
 s_exp_after_n db "expected '.' or '=' after variable name", 0
 s_exp_mode    db "expected print mode after '.'", 0
 s_exp_shr_p   db "expected '>>' after 'print'", 0
@@ -105,6 +108,46 @@ CODE
     jmp syn_error
 %endmacro
 
+; ZF nyala kalo token ecx itu kata kunci
+tok_kw:
+    mov eax, ecx
+    shl rax, 4
+    add rax, [g_tokens]
+    movzx edx, word [rax + T_KIND]
+    cmp edx, TK_IDENT
+    je .bukan
+    cmp edx, TK_STR
+    je .bukan
+    mov edx, [rax + T_LEN]
+    test edx, edx
+    jz .bukan
+    mov edx, [rax + T_OFF]
+    add rdx, [g_src]
+    movzx eax, byte [rdx]
+    or eax, 0x20
+    sub eax, 'a'
+    cmp eax, 25
+    ja .bukan
+    cmp eax, eax
+    ret
+.bukan:
+    or eax, 1
+    ret
+
+; kata kunci dipake jadi nama variabel, tokennya di ecx
+kw_name_error:
+    mov ebx, ecx
+    call msg_reset
+    lea rcx, [s_q_close]
+    call msg_addz
+    mov ecx, ebx
+    call msg_tok
+    lea rcx, [s_kw_name]
+    call msg_addz
+    lea rcx, [s_syntax]
+    mov edx, ebx
+    call diag_error_tok
+
 syn_error:
     mov ebx, edx
     mov rsi, rcx
@@ -155,6 +198,9 @@ FUNC parse
     je .dedent
     cmp eax, TK_INDENT
     je .unexpected_indent
+    cmp eax, TK_IDENT
+    jne .cek_kw
+.lanjut:
     cmp eax, TK_ELSE
     je .else_stmt
     cmp eax, TK_ELIF
@@ -191,7 +237,83 @@ FUNC parse
     je .break_stmt
     cmp eax, TK_CONTINUE
     je .continue_stmt
+    cmp eax, TK_DECLARE
+    je .declare_stmt
     SYNERR s_exp_stmt
+
+    ; "int = 3", "int[1] = 3" atau "int.int = 3": pasti maksudnya nama variabel
+.cek_kw:
+    mov ecx, r13d
+    call tok_kw
+    jne .bukan_kw
+    mov rcx, r13
+    shl rcx, 4
+    add rcx, r12
+    movzx eax, word [rcx + T_SIZE]
+    cmp eax, TK_EQ
+    je .kw_name
+    cmp eax, TK_LBRACK
+    je .kw_name
+    cmp eax, TK_DOT
+    jne .bukan_kw
+    movzx eax, word [rcx + 2 * T_SIZE]
+    cmp eax, TK_KINT
+    jb .bukan_kw
+    cmp eax, TK_KBOOL
+    ja .bukan_kw
+    cmp word [rcx + T_KIND], TK_DECLARE
+    je .bukan_kw
+    movzx eax, word [rcx + 3 * T_SIZE]
+    cmp eax, TK_EQ
+    je .kw_name
+    cmp eax, TK_LBRACK
+    je .kw_name
+.bukan_kw:
+    CUR
+    jmp .lanjut
+.kw_name:
+    mov ecx, r13d
+    jmp kw_name_error
+
+    ; "declare.nama = str" sama aja kayak "nama.str =", abis itu tinggal "nama = ..."
+.declare_stmt:
+    inc r13
+    CUR
+    cmp eax, TK_DOT
+    je .declare_dot
+.declare_bad:
+    SYNERR s_exp_declare
+.declare_dot:
+    inc r13
+    CUR
+    cmp eax, TK_IDENT
+    je .declare_name
+    mov ecx, r13d
+    call tok_kw
+    je .kw_name
+    SYNERR s_exp_dname
+.declare_name:
+    mov [r14 + S_TOK], r13d
+    inc r13
+    CUR
+    cmp eax, TK_EQ
+    jne .declare_bad
+    inc r13
+    CUR
+    cmp eax, TK_IDENT
+    je .unknown_type
+    lea ecx, [rax - TK_KINT + TY_INT]
+    cmp eax, TK_KINT
+    jb .declare_bad
+    cmp eax, TK_KBOOL
+    ja .declare_bad
+    mov word [r14 + S_KIND], SK_DECL
+    mov [r14 + S_MODE], cx
+    mov rax, [g_nroots]
+    mov [r14 + S_PARTS], eax
+    mov dword [r14 + S_NPARTS], 0
+    inc r13
+    jmp .end_line
 
 .continue_stmt:
     mov word [r14 + S_KIND], SK_CONTINUE
@@ -1022,6 +1144,14 @@ FUNC parse
     CUR
     cmp eax, TK_IDENT
     je .for_var
+    mov rcx, r13
+    shl rcx, 4
+    cmp word [r12 + rcx + T_SIZE], TK_IN
+    jne .for_no_name
+    mov ecx, r13d
+    call tok_kw
+    je .kw_name
+.for_no_name:
     SYNERR s_exp_loopvar
 .for_var:
     mov [r14 + S_TOK], r13d
