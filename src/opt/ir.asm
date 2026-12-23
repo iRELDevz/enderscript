@@ -2387,6 +2387,7 @@ node_dep:
     mov eax, [rcx + RG_DEP]
     ret
 
+%define FOLD_MAX 0x1000000       ; paling jauh segini angka yang nempel di alamat
 ; index r13d dipecah jadi node + konstanta (r13d, [L(0)] punya mk_r)
 index_fold:
 .l:
@@ -2411,7 +2412,13 @@ index_fold:
     jne .r
     mov eax, [rcx + N_A]
 %ifndef CPU_X86
-    ; alamat 64-bit: bagian variabelnya ga boleh minus dan jumlahnya ga boleh muter
+    ; alamat 64-bit: bagian variabelnya ga boleh minus, jumlahnya ga boleh muter, terus angkanya
+    ; harus tetep muat 32 bit sesudah dikali ukuran elemennya
+    mov r8d, [rdx + N_LO]
+    add r8d, [L(0) + 8]
+    add r8d, FOLD_MAX
+    cmp r8d, FOLD_MAX * 2
+    ja .r
     push rax
     add rax, [ir]
     mov r8d, [rax + N_LO]
