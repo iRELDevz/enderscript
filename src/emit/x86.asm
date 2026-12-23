@@ -1209,6 +1209,8 @@ cpu_info:
     je .strcpy
     cmp eax, O_PTEXT
     jb .r
+    cmp eax, O_DEEP
+    je .r
 .call:
     mov dword [ci_late], R_CALL
     cmp dword [v_avx], 0
@@ -2287,8 +2289,27 @@ FUNC c_value, 16
 
 .fn:
     call fn_args
+    mov eax, [fu_own]
+    test eax, eax
+    jz .fn_call
+    ND rcx, eax
+    cmp rcx, rbx
+    je .fn_own
+.fn_call:
     mov ecx, [rbx + N_D]
     call c_fcall
+    jmp .from_eax
+.fn_own:
+    mov eax, [fu_live]
+    call c_pushes
+    mov ecx, [fu_top]
+    call c_jmp
+    call new_label
+    mov [fu_back], eax
+    mov ecx, eax
+    call put_label
+    mov eax, [fu_live]
+    call c_pops
     jmp .from_eax
 
 .streq:
@@ -2880,6 +2901,9 @@ FUNC c_effect, 16
     je .fill
     cmp eax, O_RET
     je .ret
+    cmp eax, O_DEEP
+    jne .r
+    call c_deep
     jmp .r
 .ret:
     test esi, esi
@@ -3466,13 +3490,10 @@ c_aim:
     mov eax, edx
     ret
 
-; sebelum fungsi rcx: pesan kalo kebanyakan rekursi
-FUNC c_door
-    mov rbx, rcx
-    test dword [rbx + FN_FLAG], FF_REC
-    jz .r
+; ujung pesan kebanyakan rekursi (edx = baris), ditulis di sini kalo belum ada
+FUNC c_tail
     cmp dword [fu_tail], 0
-    jne .have
+    jne .r
     mov rsi, [o_ptr]
     mov rcx, rsi
     lea rdx, [fd_text]
@@ -3493,7 +3514,32 @@ FUNC c_door
     lea rcx, [p_fail]
     mov eax, 0xE9
     call c_rel
-.have:
+.r:
+    ENDF
+
+; berenti di sini, rekursinya kedaleman (node rbx). alamat pesannya diisi belakangan
+c_deep:
+    mov edx, [rbx + N_D]
+    mov ecx, 2
+    call mov_ri
+    mov eax, 0xE9
+    call o1
+    xor eax, eax
+    cmp dword [o_pass], 0
+    je .put
+    mov eax, [fd_link]
+    mov rcx, [o_ptr]
+    sub rcx, [g_image]
+    mov [fd_link], ecx
+.put:
+    jmp o4
+
+; sebelum fungsi rcx: pesan kalo kebanyakan rekursi
+FUNC c_door
+    mov rbx, rcx
+    test dword [rbx + FN_FLAG], FF_REC
+    jz .r
+    call c_tail
     mov rax, [o_ptr]
     sub rax, [o_base]
     mov [fu_door], eax
@@ -3539,37 +3585,31 @@ FUNC c_enter
     FNP r12, eax
     test dword [r12 + FN_FLAG], FF_REC
     jz .save
-    mov ecx, STATE_VA + S_SLIM
+    cmp dword [fu_own], 0
+    jne .save
+    call .limit
+.save:
+    mov eax, [fu_save]
+    call c_pushes
+    cmp dword [fu_own], 0
+    je .frame
+    ; dasar stack yang lama disimpen, terus dari sini yang diulang tiap panggilan
+    mov ecx, [fu_base]
+    call rm_abs
+    mov edx, 6
+    mov ecx, 0xFF
+    call ins                        ; push [dasar]
+    mov ecx, [fu_base]
     call rm_abs
     mov edx, 4
-    mov ecx, 0x3B | XW
-    call ins                        ; cmp rsp, batasnya
-    mov eax, 0x820F
-    push rax
-    call o1
-    pop rax
-    shr eax, 8
-    call o1
-    mov eax, [fu_door]
-    mov rcx, [o_ptr]
-    sub rcx, [o_base]
-    sub eax, ecx
-    sub eax, 4
-    call o4
-.save:
-    xor esi, esi
-.push:
-    mov ecx, esi
-    mov eax, [fu_save]
-    shr eax, cl
-    test eax, 1
-    jz .push_n
-    mov ecx, 0x50
-    call .one
-.push_n:
-    inc esi
-    cmp esi, 16
-    jb .push
+    mov ecx, 0x89 | XW
+    call ins                        ; mov [dasar], rsp
+    call new_label
+    mov [fu_top], eax
+    mov ecx, eax
+    call put_label
+    call .limit
+.frame:
     mov edi, [fu_frm]
     add edi, [fu_regn]
 %ifndef OWN_STACK
@@ -3610,8 +3650,60 @@ FUNC c_enter
     mov [fl_node], eax
     mov [fl_val], eax
     ENDF
+; stacknya masih cukup?
+.limit:
+    mov ecx, STATE_VA + S_SLIM
+    call rm_abs
+    mov edx, 4
+    mov ecx, 0x3B | XW
+    call ins                        ; cmp rsp, batasnya
+    mov eax, 0x0F
+    call o1
+    mov eax, 0x82
+    call o1
+    mov eax, [fu_door]
+    mov rcx, [o_ptr]
+    sub rcx, [o_base]
+    sub eax, ecx
+    sub eax, 4
+    jmp o4
+
+; push register di topeng eax
+FUNC c_pushes
+    mov edi, eax
+    xor esi, esi
+.l:
+    mov ecx, esi
+    mov eax, edi
+    shr eax, cl
+    test eax, 1
+    jz .n
+    mov ecx, 0x50
+    call c_push
+.n:
+    inc esi
+    cmp esi, 16
+    jb .l
+    ENDF
+; pop register di topeng eax, kebalikannya
+FUNC c_pops
+    mov edi, eax
+    mov esi, 16
+.l:
+    dec esi
+    js .r
+    mov ecx, esi
+    mov eax, edi
+    shr eax, cl
+    test eax, 1
+    jz .l
+    mov ecx, 0x58
+    call c_push
+    jmp .l
+.r:
+    ENDF
 ; push / pop (ecx) register esi
-.one:
+c_push:
 %ifdef CPU_X64
     cmp esi, 8
     jb .low
@@ -3637,19 +3729,24 @@ FUNC c_leave
     mov ecx, [fu_frm]
     add ecx, [fu_regn]
     call sp_add
-    mov esi, 16
-.pop:
-    dec esi
-    js .ret
-    mov ecx, esi
+    cmp dword [fu_own], 0
+    je .regs
+    mov ecx, [fu_base]
+    call rm_abs
+    mov edx, 4
+    mov ecx, 0x3B | XW
+    call ins                        ; cmp rsp, [dasar]
+    mov eax, C_NE
+    mov ecx, [fu_back]
+    call c_jcc
+    mov ecx, [fu_base]
+    call rm_abs
+    xor edx, edx
+    mov ecx, 0x8F
+    call ins                        ; pop [dasar]
+.regs:
     mov eax, [fu_save]
-    shr eax, cl
-    test eax, 1
-    jz .pop
-    mov ecx, 0x58
-    call c_enter.one
-    jmp .pop
-.ret:
+    call c_pops
     mov eax, 0xC3
     call o1
     ENDF

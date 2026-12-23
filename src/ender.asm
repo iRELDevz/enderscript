@@ -56,6 +56,7 @@ CODE
 %include "opt/ifconv.asm"
 %include "opt/build.asm"
 %include "opt/call.asm"
+%include "opt/rec.asm"
 %include "opt/vec.asm"
 %include "opt/lane.asm"
 %include "opt/hoist.asm"

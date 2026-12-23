@@ -38,7 +38,21 @@ fu_save  resd 1                 ; register yang disimpen fungsi ini
 fu_frm   resd 1                 ; stack buat nilai yang ga kebagian register
 fu_reg   resd 1                 ; teks sama array yang disalin ke stack: alamat, panjang
 fu_regn  resd 1
+; tinggal satu panggilan ke dirinya sendiri: ga usah call / ret. yang masih dipake ditaruh di stack,
+; terus lompat ke awal. pas return: stacknya udah balik ke dasar berarti beneran selesai, kalo belum
+; lompat ke belakang panggilannya
+%ifdef CPU_ARM64
+FU_PAD equ 1 << 10              ; register modal: abis manggil emang ga kepake
+%else
+FU_PAD equ 1 << 1
+%endif
+fu_own   resd 1                 ; node panggilannya, 0 = pake call biasa
+fu_live  resd 1                 ; register yang masih dipake sesudahnya
+fu_base  resd 1                 ; alamat catatan dasar stacknya
+fu_top   resd 1                 ; label awal badannya
+fu_back  resd 1                 ; label belakang panggilannya
 fu_door  resd 1                 ; tempat pesan kebanyakan rekursinya
+fd_link  resd 1                 ; O_DEEP terakhir yang nunggu alamat pesannya, nyambung ke yang sebelumnya
 fu_tail  resd 1                 ; ujung pesan yang dipake bareng, 0 = belum ada
 fa_node  resd 1                 ; node bohongan yang tempatnya register modal
 gm_list  resq 1                 ; variabel program yang disentuh fungsi yang dipanggil beneran
@@ -295,8 +309,28 @@ FUNC fn_unit, 16
     mov [b_fn], eax
     ENDF
 
-; alamat semua fungsi udah ketauan: panggilannya diisi
+; alamat semua fungsi udah ketauan: panggilannya diisi. sekalian yang loncat ke pesan kebanyakan rekursi
 FUNC fn_link
+    mov edi, [fd_link]
+    test edi, edi
+    jz .fns
+    call c_tail
+.deep:
+    mov ecx, edi
+    mov edx, [fu_tail]
+    mov rax, [g_image]
+    sub rax, [o_base]
+    add edx, eax
+    call c_aim
+%ifdef CPU_ARM64
+    ; bukan panggilan: b, bukan bl
+    mov rcx, [g_image]
+    and dword [rcx + rdi], 0x7FFFFFFF
+%endif
+    mov edi, eax
+    test edi, edi
+    jnz .deep
+.fns:
     xor esi, esi
 .f:
     cmp esi, dword [g_nfn]
@@ -426,6 +460,14 @@ FUNC fn_frame
     add eax, [r12 + FN_REGN]
 .regn:
     mov [fu_regn], eax
+    mov dword [fu_own], 0
+    test eax, eax
+    jnz .full
+    test dword [r12 + FN_FLAG], FF_REC
+    jz .full
+    call .own
+    mov eax, [fu_regn]
+.full:
     cmp dword [o_pass], 0
     je .r
     add eax, [fu_frm]
@@ -433,6 +475,86 @@ FUNC fn_frame
     add [fu_max], eax
 .r:
     ENDF
+; cari panggilan ke dirinya sendiri: harus pas satu
+.own:
+    mov eax, [r12 + FN_BASE]
+    add eax, [data_va]
+    mov [fu_base], eax
+    xor edi, edi
+    mov r13d, [fu_id]
+    dec r13d
+    mov esi, H_FIRST
+.o_l:
+    ND rbx, esi
+    mov esi, [rbx + N_NEXT]
+    cmp esi, H_LAST
+    je .o_done
+    ND rbx, esi
+    cmp byte [rbx + N_OP], O_INPUT
+    jne .o_l
+    cmp byte [rbx + N_AUX], 2
+    jne .o_l
+    cmp [rbx + N_D], r13d
+    jne .o_l
+    test edi, edi
+    jnz .o_r
+    mov edi, esi
+    jmp .o_l
+.o_done:
+    test edi, edi
+    jz .o_r
+    mov [fu_own], edi
+    ; register yang kepake pas di tengah panggilannya. yang dirusak panggilannya emang kosong
+    ND rbx, edi
+    mov ecx, [rbx + N_POS]
+    mov r13d, ecx
+    lea ecx, [ecx * 4 + 1]
+    mov edx, ecx
+    shr edx, 5
+    and ecx, 31
+    mov rax, [ra_bits]
+    lea rsi, [rax + rdx * 4]
+    mov r8d, [ra_words]
+    xor edi, edi
+    xor ebx, ebx
+.o_reg:
+    mov eax, [rsi]
+    lea rsi, [rsi + r8 * 4]
+    shr eax, cl
+    and eax, 1
+    push rcx
+    mov ecx, ebx
+    shl eax, cl
+    pop rcx
+    or edi, eax
+    inc ebx
+    cmp ebx, VEC0
+    jb .o_reg
+    ; sama angka yang nempel di register selama loop di sekitarnya
+    lea rbx, [kr_tab]
+    mov esi, [kr_n]
+.o_kr:
+    dec esi
+    js .o_set
+    ND rax, [rbx + 8]
+    mov ecx, [rbx + 4]
+    add rbx, 16
+    cmp r13d, [rax + N_POS]
+    jb .o_kr
+    ND rax, [rax + N_B]
+    cmp r13d, [rax + N_POS]
+    ja .o_kr
+    call .use
+    jmp .o_kr
+.o_set:
+    and edi, [fu_save]
+    jnz .o_live
+    ; ga ada yang disimpen: tetep harus ada isinya, biar stacknya beda sama dasarnya
+    mov edi, FU_PAD
+.o_live:
+    mov [fu_live], edi
+.o_r:
+    ret
 .use:
     cmp ecx, VEC0
     jae .u_r

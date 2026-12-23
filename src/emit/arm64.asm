@@ -841,6 +841,8 @@ cpu_info:
     je .out
     cmp eax, O_PTEXT
     jb .r
+    cmp eax, O_DEEP
+    je .r
     cmp eax, O_STRCPY
     ja .call
     cmp eax, O_STRSET
@@ -1174,8 +1176,31 @@ FUNC c_value, 16
 
 .fn:
     call fn_args
+    mov eax, [fu_own]
+    test eax, eax
+    jz .fn_call
+    ND rcx, eax
+    cmp rcx, rbx
+    je .fn_own
+.fn_call:
     mov ecx, [rbx + N_D]
     call c_fcall
+    jmp .from_out
+.fn_own:
+    mov ecx, [fu_live]
+    xor edx, edx
+    call sv_fill
+    call sv_out
+    mov ecx, [fu_top]
+    call c_jmp
+    call new_label
+    mov [fu_back], eax
+    mov ecx, eax
+    call put_label
+    mov ecx, [fu_live]
+    xor edx, edx
+    call sv_fill
+    call sv_in
     jmp .from_out
 
 .streq:
@@ -1516,6 +1541,9 @@ FUNC c_effect, 16
     je .fill
     cmp eax, O_RET
     je .ret
+    cmp eax, O_DEEP
+    jne .r
+    call c_deep
     jmp .r
 
 .ret:
@@ -1892,13 +1920,10 @@ c_aim:
     mov eax, edx
     ret
 
-; sebelum fungsi rcx: pesan kalo kebanyakan rekursi
-FUNC c_door
-    mov rbx, rcx
-    test dword [rbx + FN_FLAG], FF_REC
-    jz .r
+; ujung pesan kebanyakan rekursi (w11 = baris), ditulis di sini kalo belum ada
+FUNC c_tail
     cmp dword [fu_tail], 0
-    jne .have
+    jne .r
     mov rsi, [o_ptr]
     mov rcx, rsi
     lea rdx, [fd_text]
@@ -1918,7 +1943,30 @@ FUNC c_door
     lea rcx, [p_fail]
     mov eax, 0x14000000
     call c_rel
-.have:
+.r:
+    ENDF
+
+; berenti di sini, rekursinya kedaleman (node rbx). alamat pesannya diisi belakangan
+c_deep:
+    mov edx, [rbx + N_D]
+    mov ecx, 11
+    call mov_ri
+    xor eax, eax
+    cmp dword [o_pass], 0
+    je .put
+    mov eax, [fd_link]
+    mov rcx, [o_ptr]
+    sub rcx, [g_image]
+    mov [fd_link], ecx
+.put:
+    jmp o4
+
+; sebelum fungsi rcx: pesan kalo kebanyakan rekursi
+FUNC c_door
+    mov rbx, rcx
+    test dword [rbx + FN_FLAG], FF_REC
+    jz .r
+    call c_tail
     mov rax, [o_ptr]
     sub rax, [o_base]
     mov [fu_door], eax
@@ -2003,6 +2051,43 @@ FUNC c_enter
     FNP r12, eax
     test dword [r12 + FN_FLAG], FF_REC
     jz .save
+    cmp dword [fu_own], 0
+    jne .save
+    call .limit
+.save:
+    mov ecx, [fu_save]
+    mov edx, 1
+    call sv_fill
+    call sv_out
+    cmp dword [fu_own], 0
+    je .frame
+    ; dasar stack yang lama disimpen, terus dari sini yang diulang tiap panggilan
+    mov ecx, SCRATCH
+    mov edx, [fu_base]
+    call adr_to
+    mov eax, 0xF9400000 | (SCRATCH << 5) | X17
+    call o4                         ; ldr x17, [dasar]
+    mov eax, 0xF8000C00 | ((-16 & 0x1FF) << 12) | (28 << 5) | X17
+    call o4                         ; str x17, [x28, -16]!
+    mov eax, 0xF9000000 | (SCRATCH << 5) | 28
+    call o4                         ; str x28, [dasar]
+    call new_label
+    mov [fu_top], eax
+    mov ecx, eax
+    call put_label
+    call .limit
+.frame:
+    mov ecx, [fu_frm]
+    add ecx, [fu_regn]
+    neg ecx
+    mov edx, 28
+    call sp_add
+    xor ecx, ecx
+    call c_region
+    mov dword [fl_node], 0
+    ENDF
+; stacknya masih cukup?
+.limit:
     mov eax, 0xEB1D039F             ; cmp x28, x29
     call o4
     mov eax, [fu_door]
@@ -2013,27 +2098,34 @@ FUNC c_enter
     and eax, 0x7FFFF
     shl eax, 5
     or eax, 0x54000003
-    call o4
-.save:
+    jmp o4
+
+; register yang mau disimpen didaftar: ecx = topengnya, edx = 1 kalo sama x30
+FUNC sv_fill
     lea rdi, [sv_tab]
     mov byte [rdi], 30
-    mov ebx, 1
+    mov ebx, edx
+    mov r12d, ecx
     xor esi, esi
-.reg:
+.l:
     mov ecx, esi
-    mov eax, [fu_save]
+    mov eax, r12d
     shr eax, cl
     and eax, 1
-    jz .reg_n
+    jz .n
     mov eax, esi
     mov [rdi + rbx], al
     inc ebx
-.reg_n:
+.n:
     inc esi
     cmp esi, 28
-    jb .reg
+    jb .l
     mov [sv_n], ebx
-    mov eax, ebx
+    ENDF
+
+; yang didaftar disimpen ke stack
+sv_out:
+    mov eax, [sv_n]
     inc eax
     and eax, -2
     neg eax
@@ -2043,16 +2135,19 @@ FUNC c_enter
     mov ecx, 0xF8000C00 | ((-16 & 0x1FF) << 12)
     call c_pair
     xor ecx, ecx
+    jmp c_pairs
+
+; terus diambil lagi
+sv_in:
+    mov ecx, 1
     call c_pairs
-    mov ecx, [fu_frm]
-    add ecx, [fu_regn]
-    neg ecx
-    mov edx, 28
-    call sp_add
-    xor ecx, ecx
-    call c_region
-    mov dword [fl_node], 0
-    ENDF
+    mov eax, [sv_n]
+    inc eax
+    and eax, -2
+    shl eax, 15
+    or eax, 0xA8C00000
+    mov ecx, 0xF8400400 | (16 << 12)
+    jmp c_pair
 
 ; pasangan pertama: eax = opcode kalo dua register, ecx = kalo cuma satu
 c_pair:
@@ -2113,15 +2208,27 @@ FUNC c_leave
     add ecx, [fu_regn]
     mov edx, 28
     call sp_add
-    mov ecx, 1
-    call c_pairs
-    mov eax, [sv_n]
-    inc eax
-    and eax, -2
-    shl eax, 15
-    or eax, 0xA8C00000
-    mov ecx, 0xF8400400 | (16 << 12)
-    call c_pair
+    cmp dword [fu_own], 0
+    je .regs
+    mov ecx, SCRATCH
+    mov edx, [fu_base]
+    call adr_to
+    mov eax, 0xF9400000 | (SCRATCH << 5) | X17
+    call o4
+    mov eax, 0xEB00039F | (X17 << 16)
+    call o4                         ; cmp x28, dasarnya
+    mov eax, C_NE
+    mov ecx, [fu_back]
+    call c_jcc
+    mov eax, 0xF8400400 | (16 << 12) | (28 << 5) | X17
+    call o4                         ; ldr x17, [x28], 16
+    mov eax, 0xF9000000 | (SCRATCH << 5) | X17
+    call o4                         ; str x17, [dasar]
+.regs:
+    mov ecx, [fu_save]
+    mov edx, 1
+    call sv_fill
+    call sv_in
     mov eax, 0xD65F03C0
     call o4
     mov dword [fl_node], 0

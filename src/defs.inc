@@ -117,6 +117,7 @@
 %define SK_DEF      14
 %define SK_CALL     15
 %define SK_RET      16        ; abis sema jadi SK_ASSIGN ke variabel hasilnya
+%define SK_DEEP     17        ; dari rec.asm: berenti, rekursinya kedaleman
 
 %define BK_IF       1
 %define BK_LOOP     2
@@ -171,6 +172,7 @@
 %define FN_REGN     88
 %define FN_TMP      92        ; teks sementaranya mulai di sini
 %define FN_LINK     96        ; panggilan terakhir yang nunggu alamatnya, nyambung ke yang sebelumnya
+%define FN_BASE     100       ; rekursi tanpa call: tempat nyatet dasar stacknya
 %define FN_SIZE     128
 %define FF_VAL      1         ; ada return yang bawa nilai
 %define FF_BARE     2         ; ada return kosong
@@ -184,6 +186,7 @@
 %define FF_CALLED   512       ; ada yang manggil, selain dirinya sendiri
 %define FF_LOOP     1024      ; ada loopnya, sekalian yang ditempel di dalamnya
 %define FF_CALLS    2048      ; kalo ditempel, di dalamnya masih ada panggilan beneran
+%define FF_SOFT     4096      ; fungsi penjaga dari rec.asm: selalu ditempel, biarpun ikut rekursi
 %define PR_TOK      0         ; sesudah diperiksa: tempat nitip modal teksnya (fungsi rekursif)
 %define PR_TYPE     4         ; 0 = belum ketauan
 %define PR_DEF      8         ; node nilai bawaan

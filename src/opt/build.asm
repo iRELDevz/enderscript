@@ -1516,6 +1516,8 @@ FUNC b_range, 32
     je .aset
     cmp eax, SK_ADECL
     je .adecl
+    cmp eax, SK_DEEP
+    je .deep
     ; deklarasi / isi variabel
     mov esi, [r12 + S_VAR]
     mov edi, -1
@@ -1562,6 +1564,13 @@ FUNC b_range, 32
     call .root
     mov ecx, eax
     call b_call
+    jmp .next
+
+.deep:
+    mov ecx, O_DEEP
+    call nd_new
+    mov ecx, [bl_line]
+    mov [rax + N_D], ecx
     jmp .next
 
 .if:

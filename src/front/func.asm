@@ -1021,6 +1021,7 @@ FUNC fn_graph
     call diag_warn_tok
     jmp .idle
 .counted:
+    call rec_all
     ; variabel program yang disentuh fungsi dikasih nomor bit
     mov rcx, [g_nvars]
     inc rcx
@@ -1360,7 +1361,10 @@ FUNC fn_group
     mov ecx, [rax + rsi * 4]
     FNP rbx, ecx
     and dword [rbx + FN_FLAG], ~FF_OPEN
+    test dword [rbx + FN_FLAG], FF_SOFT
+    jnz .d_soft
     or [rbx + FN_FLAG], edi
+.d_soft:
     cmp ecx, r12d
     je .d_last
     call fb_of
@@ -1401,6 +1405,8 @@ FUNC fn_group
 
 ; fungsi rbx: segede apa, ditempel atau dipanggil beneran?
 FUNC fn_weigh
+    test dword [rbx + FN_FLAG], FF_SOFT
+    jnz .r
     mov esi, [rbx + FN_CLO]
     mov r12d, [rbx + FN_COST]
     xor r13d, r13d
