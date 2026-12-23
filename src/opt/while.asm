@@ -46,11 +46,18 @@ FUNC wh_mark
 .r:
     ENDF
 
-; kondisi keluar dari wh_form (ecx) -> eax = nilainya
+; kondisi keluar dari wh_form (ecx), punyanya if di statement edx -> eax = nilainya
 wh_cond:
     push rbx
     push rbx
     mov ebx, ecx
+    ; dihitungnya bisa di mana aja, tapi baris errornya tetep baris if-nya
+    STMT rax, edx
+    mov eax, [rax + S_TOK]
+    shl rax, 4
+    add rax, [g_tokens]
+    mov eax, [rax + T_LINE]
+    mov [bl_line], eax
     and ecx, 0x7FFFFFFF
     call b_cond
     test ebx, ebx
