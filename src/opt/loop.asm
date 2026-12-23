@@ -28,6 +28,7 @@ pl_new   resd 1         ; 1 = ada keputusan baru, bangun ulang
 ld_cost  resd 1
 ld_lcm   resd 1
 ld_rec   resd 1
+vr_read  resq 1         ; per variabel: 0 = ga pernah dibaca
 CODE
 
 ; loop dari statement r12 (for / loops). badan = ecx..edx, r8d = jumlah putaran (node)
@@ -62,7 +63,12 @@ FUNC b_loop, 112
     mov r14d, -1
     cmp word [r12 + S_KIND], SK_FOR
     jne .no_var
-    mov r14d, [r12 + S_VAR]
+    ; ga pernah dibaca: sama aja kayak loops
+    mov eax, [r12 + S_VAR]
+    mov rcx, [vr_read]
+    cmp dword [rcx + rax * 4], 0
+    je .no_var
+    mov r14d, eax
 .no_var:
     mov ecx, [L(0)]
     mov edx, [L(4)]
@@ -693,6 +699,18 @@ FUNC loop_core, 160
     mov [L(124)], eax
     mov eax, [bl_stmt]
     mov [L(80)], eax
+    ; simd, atau belum diputusin
+    mov eax, [ifj_all]
+    mov [L(148)], eax
+    or eax, [lc_vec]
+    mov rcx, [lc_plan]
+    test rcx, rcx
+    jz .known
+    cmp dword [rcx + PT_CNT], 0
+    jne .known
+    inc eax
+.known:
+    mov [ifj_all], eax
     mov r15d, [lc_count]
     mov r14d, [lc_var]
     mov dword [L(16)], 0
@@ -1026,6 +1044,12 @@ FUNC loop_core, 160
     mov edx, 1
     call wh_ends
     test eax, eax
+    jnz .ends
+    ND rcx, r15d
+    mov ecx, [rcx + N_LO]
+    call wh_index
+    test eax, eax
+.ends:
     mov rax, [L(72)]
     jz .wrong
     mov ecx, [L(0)]
@@ -1065,6 +1089,11 @@ FUNC loop_core, 160
     call wh_form
     test eax, eax
     jz .no_closed
+    ND rcx, r15d
+    mov ecx, [rcx + N_LO]
+    call wh_index
+    test eax, eax
+    jnz .useless
     call wh_first
     test eax, eax
     jz .no_closed
@@ -1075,6 +1104,7 @@ FUNC loop_core, 160
     call wh_ends
     test eax, eax
     jz .no_closed
+.useless:
     mov rax, [L(72)]
     mov dword [rax + PT_CNT], 1
     mov dword [rax + PT_LO], 1
@@ -1234,6 +1264,8 @@ FUNC loop_core, 160
     mov r12d, [L(20)]
     call .iv_stop
 .ret:
+    mov eax, [L(148)]
+    mov [ifj_all], eax
     ; isinya bisa punya loop sendiri. salinan berikutnya tetep loop yang ini
     mov eax, [L(80)]
     mov [bl_stmt], eax

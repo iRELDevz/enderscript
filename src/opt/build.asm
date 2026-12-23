@@ -1125,11 +1125,21 @@ FUNC cond_cost, 16
     mov edi, eax
     mov ecx, [rbx + V_DATA + 4]
     call b_expr
+    mov ecx, eax
     add rax, [ir]
     cmp dword [rax + N_LO], 1
-    jl .bad
+    jl .check
     cmp [rax + N_HI], r12d
-    jg .bad
+    jle .inside
+.check:
+    ; loop versi tanpa cek: indexnya udah dicek sebelum loopnya mulai
+    cmp dword [fc_phi], 0
+    je .bad
+    mov edx, r12d
+    call fc_try
+    test eax, eax
+    jz .bad
+.inside:
     lea eax, [rdi + 2]
     jmp .r
 .cmp:
@@ -1209,6 +1219,7 @@ FUNC b_cond
     mov ecx, [rbx + V_DATA]
     call b_cond
     mov edi, eax
+    call if_line
     mov ecx, [rbx + V_DATA + 4]
     call b_cond
     mov r8d, eax
@@ -1267,6 +1278,7 @@ FUNC b_jump_if
     call b_jump_if
     cmp dword [dead], 0
     jne .r
+    call if_line
     mov ecx, [rbx + V_DATA + 4]
     mov edx, esi
     mov r8, rdi
@@ -1282,6 +1294,7 @@ FUNC b_jump_if
     call b_jump_if
     cmp dword [dead], 0
     jne .joined
+    call if_line
     mov ecx, [rbx + V_DATA + 4]
     mov edx, esi
     mov r8, rdi
@@ -1366,6 +1379,18 @@ FUNC b_ifstmt, 32
     mov ecx, ebx
     mov r8d, eax
     call b_if
+    ; dari if_join: ditandain
+    mov ecx, [r12 + S_PARTS]
+    mov rdx, [g_roots]
+    mov ecx, [rdx + rcx * 4]
+    PART rcx, ecx
+    cmp byte [rcx + V_KIND], VK_AND
+    jne .single
+    movzx ecx, byte [rcx + V_NEG]
+    mov eax, [rax + CF_MARK]
+    add rax, [ir]
+    mov [rax + N_AUX], cx
+.single:
     lea ecx, [r13d + 1]
     mov edx, r14d
     call b_range

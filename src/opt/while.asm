@@ -178,6 +178,66 @@ wh_first:
     pop rbx
     ret
 
+; loop vx_mark..vx_end jalan paling dikit ecx putaran. ada cek batas array yang pasti kena duluan?
+; indexnya geser terus tiap putaran, jadi sesudah sebanyak elemennya pasti keluar jalur. eax = 1 kalo iya
+FUNC wh_index
+    mov r12d, ecx
+    mov esi, [vx_mark]
+.l:
+    call vstep
+    je .no
+    cmp byte [rbx + N_OP], O_CHECK
+    jne .l
+    ; harus kejalan di tiap putaran
+    mov eax, [rbx + N_RG]
+    cmp eax, [rg_cur]
+    jne .l
+    mov eax, [rbx + N_C]
+    add eax, 2
+    jo .l
+    cmp eax, r12d
+    jge .l
+    mov eax, [rbx + N_A]
+    test eax, eax
+    jz .l
+    call strip
+    cmp byte [rcx + N_OP], O_ADD
+    jne .phi
+    ND rdx, [rcx + N_B]
+    cmp byte [rdx + N_OP], O_CONST
+    jne .l
+    mov eax, [rcx + N_A]
+    call strip
+.phi:
+    cmp byte [rcx + N_OP], O_PHI
+    jne .l
+    mov edi, eax
+    mov eax, [rcx + N_B]
+    cmp eax, [vx_mark]
+    jne .l
+    ND rcx, [rcx + N_A]
+    mov eax, [rcx + N_C]
+    test eax, eax
+    jz .l
+    ND rcx, eax
+    mov eax, [rcx + N_A]
+    call strip
+    cmp byte [rcx + N_OP], O_ADD
+    jne .l
+    ND rdx, [rcx + N_B]
+    cmp byte [rdx + N_OP], O_CONST
+    jne .l
+    mov eax, [rcx + N_A]
+    call strip
+    cmp eax, edi
+    jne .l
+    mov eax, 1
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+
 ; ecx = kondisi, edx = 0: ngecek nilai awal putaran, 1: ngecek nilai buat putaran berikutnya.
 ; r8d = paling dikit berapa putaran. eax = 1 kalo sesudah segitu putaran kondisinya pasti bener (frame rbx)
 FUNC wh_ends, 48

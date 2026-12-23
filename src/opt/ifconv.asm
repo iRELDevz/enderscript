@@ -2,13 +2,219 @@
 ; hasilnya dipilih pakai cmov. cabang yang susah ditebak cpu jadi ga ada harganya.
 
 %define IFC_MAX 10
+%define IFJ_MAX 5
+%define IFJ_BODY 4
 
 BSS
 ifc_cost resd 1
+ifj_all  resd 1         ; 1 = loopnya (bakal) simd, isi if gabungan boleh mahal
 ifc_n    resd 1         ; simpanan ke array di dalam if-nya
 ifc_both resd 1         ; 1 = satu di tiap cabang, elemennya sama
 ifc_st   resb 4 * 24    ; node, cabang (1 = else), nilai lama, jangkauan
 CODE
+
+; ongkos kondisi ecx (node program) kalo dihitung terus, kepake apa ga. yang mahal: 100
+FUNC if_cheap
+    PART rbx, ecx
+    movzx eax, byte [rbx + V_KIND]
+    cmp eax, VK_ELEM
+    je .elem
+    cmp eax, VK_AND
+    je .and
+    cmp eax, VK_OR
+    je .two
+    cmp eax, VK_CMP
+    je .two
+    cmp eax, VK_EXPR
+    je .expr
+    cmp eax, VK_STR
+    je .no
+    cmp eax, VK_CALL
+    je .no
+    xor eax, eax
+    cmp byte [rbx + V_KIND], VK_VAR
+    jne .r
+    mov ecx, [rbx + V_DATA]
+    VARP rcx, ecx
+    cmp word [rcx + VR_TYPE], TY_STR
+    je .no
+    jmp .r
+.and:
+    ; udah gabungan: yang kanan udah lolos sendiri
+    cmp byte [rbx + V_NEG], 0
+    je .two
+    mov ecx, [rbx + V_DATA]
+    call if_cheap
+    jmp .r
+.elem:
+    mov ecx, [rbx + V_DATA]
+    VARP rcx, ecx
+    cmp word [rcx + VR_TYPE], TY_STR
+    je .no
+    mov ecx, [rbx + V_DATA + 4]
+    call if_cheap
+    add eax, 2
+    jmp .r
+.expr:
+    movzx eax, byte [rbx + V_NEG]
+    cmp eax, OP_ADD
+    je .two
+    cmp eax, OP_SUB
+    jne .no
+.two:
+    mov ecx, [rbx + V_DATA]
+    call if_cheap
+    mov esi, eax
+    mov ecx, [rbx + V_DATA + 4]
+    call if_cheap
+    lea eax, [rax + rsi + 1]
+    jmp .r
+.no:
+    mov eax, 100
+.r:
+    ENDF
+
+; kondisi ecx kayaknya jarang bener? eax = 1 kalo iya: 'is' sama selain 0 / 1, atau sisa bagi 'is' apa pun
+FUNC if_rare
+    PART rbx, ecx
+    movzx eax, byte [rbx + V_KIND]
+    cmp eax, VK_AND
+    je .two
+    cmp eax, VK_OR
+    je .two
+    cmp eax, VK_CMP
+    jne .no
+    cmp byte [rbx + V_NEG], CMP_IS
+    jne .no
+    mov ecx, [rbx + V_DATA + 4]
+    PART rcx, ecx
+    mov eax, [rcx + V_DATA]
+    cmp byte [rcx + V_KIND], VK_BOOL
+    je .side
+    cmp byte [rcx + V_KIND], VK_INT
+    jne .yes
+    cmp eax, 1
+    ja .yes
+.side:
+    mov ecx, [rbx + V_DATA]
+    PART rcx, ecx
+    cmp byte [rcx + V_KIND], VK_EXPR
+    jne .no
+    cmp byte [rcx + V_NEG], OP_MOD
+    jne .no
+.yes:
+    mov eax, 1
+    jmp .r
+.two:
+    mov ecx, [rbx + V_DATA]
+    call if_rare
+    test eax, eax
+    jnz .r
+    mov ecx, [rbx + V_DATA + 4]
+    call if_rare
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+
+; if yang isinya cuma if lagi (dua-duanya tanpa else) = satu if pakai and, asal kondisi dalemnya murah.
+; kalo kondisi luarnya jarang bener, yang di dalem mending tetep dilompatin.
+; if dalemnya tetep ada, kondisinya jadi true. baris if dalem dititipin ke node and-nya buat pesan error
+FUNC if_join
+    ; tiap if paling banyak nambah dua node
+    mov edx, dword [g_nparts]
+    mov eax, dword [g_nstmt]
+    lea r8d, [rdx + rax * 2 + 1]
+    shl r8, 4
+    shl rdx, 4
+    lea rcx, [g_parts]
+    call rc_grow
+    mov ebx, dword [g_nstmt]
+.l:
+    ; dari bawah: yang paling dalem duluan
+    dec ebx
+    js .r
+    STMT rsi, ebx
+    cmp word [rsi + S_KIND], SK_IF
+    jne .l
+    lea ecx, [rbx + 1]
+    mov r12d, [rsi + S_PIECES]
+    cmp ecx, r12d
+    jae .l
+    STMT rdi, ecx
+    cmp word [rdi + S_KIND], SK_IF
+    jne .l
+    cmp [rdi + S_PIECES], r12d
+    jne .l
+    call calls_in
+    test eax, eax
+    jnz .l
+    mov ecx, ebx
+    call calls_in
+    test eax, eax
+    jnz .l
+    cmp r12d, dword [g_nstmt]
+    jae .join
+    STMT rax, r12d
+    cmp word [rax + S_KIND], SK_ELSE
+    jne .join
+    cmp [rax + S_VAR], ebx
+    je .l
+.join:
+    mov rdx, [g_roots]
+    mov ecx, [rsi + S_PARTS]
+    mov ecx, [rdx + rcx * 4]
+    call if_rare
+    test eax, eax
+    jnz .l
+    mov rdx, [g_roots]
+    mov ecx, [rdi + S_PARTS]
+    mov ecx, [rdx + rcx * 4]
+    call if_cheap
+    cmp eax, IFJ_MAX
+    ja .l
+    mov r8d, dword [g_nparts]
+    add dword [g_nparts], 2
+    PART rax, r8d
+    mov ecx, [rdi + S_TOK]
+    mov byte [rax + V_KIND], VK_AND
+    mov byte [rax + V_NEG], 1
+    mov byte [rax + V_TYPE], TY_BOOL
+    mov byte [rax + V_BAD], 0
+    mov [rax + V_TOK], ecx
+    mov byte [rax + V_SIZE + V_KIND], VK_BOOL
+    mov byte [rax + V_SIZE + V_NEG], 0
+    mov byte [rax + V_SIZE + V_TYPE], TY_BOOL
+    mov byte [rax + V_SIZE + V_BAD], 0
+    mov [rax + V_SIZE + V_TOK], ecx
+    mov dword [rax + V_SIZE + V_DATA], 1
+    mov dword [rax + V_SIZE + V_DATA + 4], 0
+    mov rdx, [g_roots]
+    mov ecx, [rsi + S_PARTS]
+    mov r9d, [rdx + rcx * 4]
+    mov [rax + V_DATA], r9d
+    mov [rdx + rcx * 4], r8d
+    mov ecx, [rdi + S_PARTS]
+    mov r9d, [rdx + rcx * 4]
+    mov [rax + V_DATA + 4], r9d
+    inc r8d
+    mov [rdx + rcx * 4], r8d
+    jmp .l
+.r:
+    ENDF
+
+; and dari if_join (rbx): mulai dari sini barisnya baris if dalemnya
+if_line:
+    cmp byte [rbx + V_NEG], 0
+    je .r
+    mov eax, [rbx + V_TOK]
+    shl rax, 4
+    add rax, [g_tokens]
+    mov eax, [rax + T_LINE]
+    mov [bl_line], eax
+.r:
+    ret
 
 ; buang node rcx dari daftar
 nd_unlink:
@@ -355,6 +561,14 @@ FUNC if_flat, 16
     mov [L(0)], rbx
     mov [L(8)], eax
     mov dword [ifc_cost], 0
+    ; gabungan if: syarat luarnya bisa aja jarang bener
+    mov r15d, IFC_MAX
+    cmp word [rdi + N_AUX], 0
+    je .limit
+    cmp dword [ifj_all], 0
+    jne .limit
+    mov r15d, IFJ_BODY
+.limit:
     mov ebx, [rdi + N_NEXT]
 .cost:
     cmp ebx, r14d
@@ -363,7 +577,7 @@ FUNC if_flat, 16
     call node_cost
     add eax, [ifc_cost]
     mov [ifc_cost], eax
-    cmp eax, IFC_MAX
+    cmp eax, r15d
     ja .no_frame
     mov ebx, [rbx + N_NEXT]
     jmp .cost
