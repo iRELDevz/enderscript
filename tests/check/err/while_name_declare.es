@@ -1,0 +1,1 @@
+declare.while = int

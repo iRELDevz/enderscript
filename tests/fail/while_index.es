@@ -1,14 +1,9 @@
-a.int[50] =
-i.int = 0
-for k in range(50):
-  a[k] = k
-n.int = a[49] + 20
+// putarannya bisa dihitung duluan, tapi arraynya ga cukup
+a.int[10] = 1
+declare.i = int
 i = 1
-loops(100):
-  if i > n:
-    break
-  a[i] = a[i] + i
-  if i is 48:
-    print>>{a[1]}" "{a[48]}
-  i = i + 1
-print>>i
+while i < 30:
+  a[i] += i
+  print>>{a[i]}
+  i += 4
+print>>"ga nyampe"
