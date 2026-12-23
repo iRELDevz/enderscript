@@ -1116,6 +1116,9 @@ FUNC loop_core, 160
     mov dword [rax + PT_HI], 0
     mov dword [rax + PT_SAFE], 2
     mov dword [pl_new], 1
+    ; loop luarnya lagi dicoba jadi simd: jangan keburu nyerah gara-gara bentuk yang ini
+    mov eax, [ln_on]
+    or [pl_again], eax
 .skip:
     call sk_test
     mov [L(152)], eax
