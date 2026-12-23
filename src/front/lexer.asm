@@ -33,6 +33,8 @@ keywords:
     db 5, TK_BREAK, "break"
     db 8, TK_CONTINUE, "continue"
     db 5, TK_INPUT, "input"
+    db 7, TK_DECLARE, "declare"
+    db 8, TK_VARIABLE, "variable"
     db 0
 
 escape_chars db "nt0r\", 34, 39, 96, 0
