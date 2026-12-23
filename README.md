@@ -24,6 +24,7 @@ The compiler applies optimizations aimed at loops and arithmetic. All of them co
 - Arrays whose values fit are stored in 1 or 2 bytes per element.
 - Division and `%` by a constant never use a divide instruction. Chains of `%` are merged, and "divisible by" is tested without computing the remainder.
 - Variables and loop counters live in registers, and short `if`s become branchless code.
+- Small functions are placed right where they are called, so the call itself costs nothing.
 
 Benchmark results on Windows 32-bit (ms, fastest run, every language produces exactly the same output):
 
@@ -53,7 +54,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Small
 
-- The compiler is a single file: 131 KB for Windows x64, 184 KB for x86, and 171 KB for ARM64.
+- The compiler is a single file: 147 KB for Windows x64, 206 KB for x86, and 193 KB for ARM64.
 - The program `print>>"halo"` becomes a 4 KB exe.
 
 ### Easy to remember
@@ -75,7 +76,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Not available yet
 
-Functions and decimal numbers.
+Decimal numbers.
 
 ## Target
 
@@ -380,12 +381,44 @@ print>>nama[3]
 - Arrays are declared at the top level, not inside `if` or a loop. Declaring the same array again with the same type and size gives a warning and resets every element.
 - Inside a `for` loop, an index such as `i` that the compiler can prove is in range is used without the run-time check.
 
+### Functions
+
+```
+declare.akujawa = str
+
+def irel():
+  akujawa = "iii"
+  print>>akujawa
+
+irel()
+
+def tambah(a, b):
+  return a + b
+
+def cekumur(umur.int = 0):
+  if umur >= 17:
+    return "dewasa"
+  return "anak"
+
+print>>tambah(3, 4)
+print>>"umur 20: "{cekumur(20)}
+x.int = tambah(1, 2) * 10
+```
+
+- `def name(parameters):` creates a function, with its body indented. `name(values)` runs it. The call may come before the `def` line. Functions are created at the top level, not inside `if` or a loop.
+- A parameter is a variable that is filled by the call: in `tambah(3, 4)`, `a` is 3 and `b` is 4. Its type is guessed from the calls, or it can be written, as in `def tambah(a.int, b.int):`. A parameter such as `umur.int = 0` uses that value when the call leaves it out.
+- `return value` ends the function and sends the value back to the caller. `return` alone only ends it. The type of the result is guessed too, or it can be written, as in `def tambah.int(a, b):`. If such a function reaches its last line without `return`, the result is the default of the type.
+- A function can read and change variables created outside it. Variables created inside it, including parameters and the variable of its `for` loops, exist only there and start over at every call.
+- A function may call itself. Each call has its own variables. If the calls never stop, the program prints `runtime error: function calls nested too deep on line N` to stderr and exits with code 1.
+- Values are computed from left to right. When a `print>>` line calls functions, all its values are computed first and then printed.
+- Arrays cannot be parameters, but a function can use an array created outside it.
+
 ### General rules
 
 - One statement per line. Empty lines are ignored.
 - Comments start with `//` and run to the end of the line.
 - The program runs from the first line to the last, without a `main` function.
-- Keywords: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable`.
+- Keywords: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable def return`.
 
 ### Error messages
 
@@ -431,6 +464,7 @@ compilernya punya optimasi yang ngincer loop sama hitung-hitungan. semuanya dari
 - array yang isinya muat disimpen 1 atau 2 byte per elemen.
 - bagi sama `%` angka tetap ga pernah pake instruksi bagi. rantai `%` digabung, cek "habis dibagi" ga perlu ngitung sisanya.
 - variabel sama counter loop tinggal di register, `if` pendek jadi kode tanpa cabang.
+- fungsi kecil ditempel langsung di tempat manggilnya, jadi manggilnya gratis.
 
 hasil bench di windows 32-bit (ms, ambil yang paling cepet, output semua bahasa sama persis):
 
@@ -460,7 +494,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### kecil
 
-- compilernya cuma satu file: 131 KB buat windows x64, 184 KB buat x86, 171 KB buat arm64.
+- compilernya cuma satu file: 147 KB buat windows x64, 206 KB buat x86, 193 KB buat arm64.
 - program `print>>"halo"` jadinya exe 4 KB.
 
 ### gampang diinget
@@ -482,7 +516,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### yang belom ada
 
-fungsi sama bilangan pecahan.
+bilangan pecahan.
 
 ## target
 
@@ -787,12 +821,44 @@ print>>nama[3]
 - Array dideklarasikan di tingkat atas, tidak di dalam `if` atau loop. Deklarasi ulang array yang sama dengan tipe dan ukuran sama memberi warning dan mengosongkan semua elemen.
 - Di dalam loop `for`, index seperti `i` yang bisa dibuktikan compiler masih dalam batas dipakai tanpa pengecekan saat program jalan.
 
+### Fungsi
+
+```
+declare.akujawa = str
+
+def irel():
+  akujawa = "iii"
+  print>>akujawa
+
+irel()
+
+def tambah(a, b):
+  return a + b
+
+def cekumur(umur.int = 0):
+  if umur >= 17:
+    return "dewasa"
+  return "anak"
+
+print>>tambah(3, 4)
+print>>"umur 20: "{cekumur(20)}
+x.int = tambah(1, 2) * 10
+```
+
+- `def nama(modal):` membuat fungsi, badannya menjorok ke dalam. `nama(nilai)` menjalankannya. Fungsi boleh dipanggil sebelum baris `def`-nya. Fungsi dibuat di tingkat atas, tidak di dalam `if` atau loop.
+- Modal adalah variabel yang diisi oleh pemanggilnya: di `tambah(3, 4)`, `a` berisi 3 dan `b` berisi 4. Tipenya ditebak dari cara memanggilnya, atau ditulis sendiri seperti `def tambah(a.int, b.int):`. Modal seperti `umur.int = 0` memakai nilai itu kalau pemanggilnya tidak memberi nilai.
+- `return nilai` mengakhiri fungsi dan mengirim nilainya ke pemanggil. `return` saja hanya mengakhiri fungsi. Tipe hasilnya juga ditebak, atau ditulis seperti `def tambah.int(a, b):`. Kalau fungsi seperti itu sampai ke baris terakhir tanpa `return`, hasilnya default tipenya.
+- Fungsi boleh membaca dan mengubah variabel yang dibuat di luar fungsi. Variabel yang dibuat di dalam fungsi, termasuk modal dan variabel loop `for`-nya, hanya ada di situ dan mulai dari awal lagi di setiap panggilan.
+- Fungsi boleh memanggil dirinya sendiri. Tiap panggilan punya variabelnya sendiri. Kalau panggilannya tidak berhenti-berhenti, program mencetak `runtime error: function calls nested too deep on line N` ke stderr lalu keluar dengan exit code 1.
+- Nilai dihitung dari kiri ke kanan. Kalau satu baris `print>>` memanggil fungsi, semua nilainya dihitung dulu, baru dicetak.
+- Array tidak bisa jadi modal, tapi fungsi boleh memakai array yang dibuat di luar fungsi.
+
 ### Aturan umum
 
 - Satu statement per baris. Baris kosong diabaikan.
 - Komentar diawali `//` sampai akhir baris.
 - Program berjalan dari baris pertama sampai terakhir, tanpa fungsi `main`.
-- Keyword: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable`.
+- Keyword: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable def return`.
 
 ### Pesan error
 
@@ -838,6 +904,7 @@ EnderScript はインタプリタ、VM、ガベージコレクタ、大きなラ
 - 値が収まる配列は 1 要素あたり 1 または 2 バイトで格納します。
 - 定数による除算と `%` に除算命令を使いません。`%` の連鎖はまとめられ、「割り切れるか」は余りを計算せずに判定します。
 - 変数とループカウンタはレジスタに置かれ、短い `if` は分岐のないコードになります。
+- 小さい関数は呼び出した場所に直接展開されるので、呼び出し自体のコストはありません。
 
 Windows 32-bit でのベンチマーク結果 (ms、最速の実行、すべての言語で出力は完全に同じ):
 
@@ -867,7 +934,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 131 KB、x86 版 184 KB、ARM64 版 171 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 147 KB、x86 版 206 KB、ARM64 版 193 KB。
 - `print>>"halo"` のプログラムは 4 KB の exe になります。
 
 ### 覚えやすい構文
@@ -889,7 +956,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### まだないもの
 
-関数と小数。
+小数。
 
 ## ターゲット
 
@@ -1194,12 +1261,44 @@ print>>nama[3]
 - 配列はトップレベルで宣言します。`if` やループの中では宣言できません。同じ型と同じサイズで同じ配列を再宣言すると warning が出て、すべての要素がリセットされます。
 - `for` ループの中で `i` のように範囲内だとコンパイラが証明できる index は、実行時の検査なしで使われます。
 
+### 関数
+
+```
+declare.akujawa = str
+
+def irel():
+  akujawa = "iii"
+  print>>akujawa
+
+irel()
+
+def tambah(a, b):
+  return a + b
+
+def cekumur(umur.int = 0):
+  if umur >= 17:
+    return "dewasa"
+  return "anak"
+
+print>>tambah(3, 4)
+print>>"umur 20: "{cekumur(20)}
+x.int = tambah(1, 2) * 10
+```
+
+- `def 名前(引数):` は関数を作り、本体は字下げします。`名前(値)` で実行します。`def` の行より前で呼び出すこともできます。関数はトップレベルで作り、`if` やループの中では作れません。
+- 引数は呼び出し側が値を入れる変数です。`tambah(3, 4)` では `a` が 3、`b` が 4 になります。型は呼び出し方から推測されます。`def tambah(a.int, b.int):` のように書くこともできます。`umur.int = 0` のような引数は、呼び出しで省略するとその値になります。
+- `return 値` は関数を終了し、値を呼び出し元に返します。`return` だけなら終了するだけです。結果の型も推測されますが、`def tambah.int(a, b):` のように書くこともできます。そのような関数が `return` なしで最後の行まで進むと、結果は型のデフォルトになります。
+- 関数は、外で作られた変数を読み書きできます。中で作られた変数は、引数や `for` ループの変数も含めて関数の中だけにあり、呼び出すたびに最初からになります。
+- 関数は自分自身を呼び出せます。呼び出しごとに自分の変数を持ちます。呼び出しが止まらない場合は、`runtime error: function calls nested too deep on line N` を stderr に出して終了コード 1 で終了します。
+- 値は左から右の順に計算されます。`print>>` の行で関数を呼び出すと、すべての値を計算してから表示します。
+- 配列は引数にできませんが、関数は外で作られた配列を使えます。
+
 ### 一般的なルール
 
 - 1 行に 1 文です。空行は無視されます。
 - コメントは `//` から行末までです。
 - プログラムは `main` 関数なしで、最初の行から最後の行まで実行されます。
-- キーワード: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable`。
+- キーワード: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable def return`。
 
 ### エラーメッセージ
 
@@ -1245,6 +1344,7 @@ EnderScript 直接编译为机器码，没有解释器、虚拟机、垃圾回�
 - 值放得下的数组每个元素只用 1 或 2 字节存储。
 - 除以常量和对常量取 `%` 从不使用除法指令。连续的 `%` 会合并，判断"能否整除"无需计算余数。
 - 变量和循环计数器放在寄存器中，短的 `if` 变成无分支代码。
+- 小函数直接展开在调用的位置，所以调用本身没有开销。
 
 Windows 32-bit 上的基准测试结果 (ms，取最快一次，所有语言的输出完全相同):
 
@@ -1274,7 +1374,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 131 KB，x86 版 184 KB，ARM64 版 171 KB。
+- 编译器只有一个文件: Windows x64 版 147 KB，x86 版 206 KB，ARM64 版 193 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 4 KB。
 
 ### 语法好记
@@ -1296,7 +1396,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 尚未支持
 
-函数和小数。
+小数。
 
 ## 目标平台
 
@@ -1601,12 +1701,44 @@ print>>nama[3]
 - 数组在顶层声明，不能在 `if` 或循环内声明。用相同类型和大小再次声明同一个数组会给出 warning，并重置所有元素。
 - 在 `for` 循环中，编译器能证明在范围内的 index (例如 `i`) 不做运行时检查。
 
+### 函数
+
+```
+declare.akujawa = str
+
+def irel():
+  akujawa = "iii"
+  print>>akujawa
+
+irel()
+
+def tambah(a, b):
+  return a + b
+
+def cekumur(umur.int = 0):
+  if umur >= 17:
+    return "dewasa"
+  return "anak"
+
+print>>tambah(3, 4)
+print>>"umur 20: "{cekumur(20)}
+x.int = tambah(1, 2) * 10
+```
+
+- `def 名称(参数):` 创建一个函数，函数体需要缩进。`名称(值)` 运行它。调用可以写在 `def` 行之前。函数在顶层创建，不能在 `if` 或循环内创建。
+- 参数是由调用填入的变量: 在 `tambah(3, 4)` 中，`a` 是 3，`b` 是 4。类型根据调用推断，也可以写出来，例如 `def tambah(a.int, b.int):`。像 `umur.int = 0` 这样的参数在调用时省略就使用该值。
+- `return 值` 结束函数并把值交给调用者。单独的 `return` 只结束函数。结果的类型同样会推断，也可以写成 `def tambah.int(a, b):`。如果这样的函数没有 `return` 就运行到最后一行，结果是该类型的默认值。
+- 函数可以读取和修改在外面创建的变量。在函数内创建的变量，包括参数和 `for` 循环的变量，只存在于函数内，每次调用都重新开始。
+- 函数可以调用自己，每次调用都有自己的变量。如果调用一直不停，程序向 stderr 输出 `runtime error: function calls nested too deep on line N` 并以退出码 1 结束。
+- 值从左到右计算。如果一行 `print>>` 调用了函数，会先算出所有的值，再输出。
+- 数组不能作为参数，但函数可以使用在外面创建的数组。
+
 ### 通用规则
 
 - 每行一条语句。空行会被忽略。
 - 注释以 `//` 开头，直到行尾。
 - 程序从第一行运行到最后一行，不需要 `main` 函数。
-- 关键字: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable`。
+- 关键字: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable def return`。
 
 ### 错误信息
 
