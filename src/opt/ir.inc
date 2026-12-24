@@ -74,7 +74,7 @@
                         ; <kondisi> b. ga ada yang kena: hasilnya index di luar array
 %define FIND_BACK 0x800
 ; efek
-%define O_VLAST   36    ; lajur terakhir a, aux 1: lajur pertama
+%define O_VLAST   36    ; lajur terakhir a, aux 1: lajur pertama. kalo a isinya double: aux = lajur keberapa
 %define O_VACC    37    ; a (lajur 32 bit) + jumlah tetangga lajur sempit b. aux 1: dikurangin
 %define O_VMM     38    ; tiap lajur yang lebih gede dari a sama b. aux + 1: yang lebih kecil,
                         ; + 2: bisa negatif, + 4: muat 16 bit bertanda, + 8: urutannya sama kayak float
@@ -95,7 +95,7 @@
 %define O_STOREV  52    ; a = nilai, c = variabel
 %define O_STORE   53    ; a = index, b = nilai, c = variabel, d = tambahan index. x86, aux 1 / 2: isinya ditambah / dikurangin b
 %define O_CHECK   54    ; a = index, c = jumlah elemen, d = baris
-%define O_DIVCHK  55    ; a = yang ga boleh nol, d = baris. c = pesannya: bagi nol, atau GD_*
+%define O_DIVCHK  55    ; a = yang ga boleh nol, d = baris. c = pesannya: bagi nol, atau GD_*. a simd: tiap lajur dicek
 %define GD_STEP 1       ; langkah range
 %define GD_LONG 2       ; range kepanjangan
 %define O_PTEXT   56    ; c = posisi pool, d = panjang
@@ -239,6 +239,7 @@
 %define FL_NEAR 32      ; loadv: ga boleh dibaca langsung dari rumahnya
 %define FL_Y    32      ; simd: 32 byte (avx2), bukan 16
 %define FL_FLT  (FL_VEC | FL_BYTE) ; angka pecahan: satu double di register simd
+%define FL_PD   (FL_VEC | FL_L16 | FL_L8) ; simd: lajurnya double
 
 ; node di alamat %1 angka pecahan? z kalo iya. eax rusak
 %macro IS_FLT 1

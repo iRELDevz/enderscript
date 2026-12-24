@@ -3345,9 +3345,8 @@ phi_head:
     mov r8d, [rcx + RG_LOOP]
     mov [rax + N_B], r8d
     mov dword [rax + N_D], -1
-    ND rcx, esi
-    movzx ecx, byte [rcx + N_FL]
-    and ecx, FL_FLT
+    mov ecx, esi
+    call flt_flag
     mov [rax + N_FL], cl
     mov ecx, esi
     mov edx, ebx

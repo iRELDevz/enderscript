@@ -98,6 +98,24 @@ visible:
     cmp byte [rcx + RG_OPEN], 0
     ret
 
+; ecx = node -> ecx = FL_FLT kalo isinya pecahan (yang udah jadi simd juga), 0 kalo int. rax tetep
+flt_flag:
+    push rax
+    add rcx, [ir]
+    movzx eax, byte [rcx + N_FL]
+    xor ecx, ecx
+    and eax, FL_FLT | FL_PD
+    cmp eax, FL_PD
+    je .yes
+    and eax, FL_FLT
+    cmp eax, FL_FLT
+    jne .r
+.yes:
+    mov ecx, FL_FLT
+.r:
+    pop rax
+    ret
+
 ; rcx = frame, edx = marker penutup. gabungin semua lompatan -> rax = daftar nilai per slot
 FUNC cf_merge, 16
     mov rbx, rcx
@@ -156,9 +174,8 @@ FUNC cf_merge, 16
     mov r13d, edx
     mov [rax + N_B], r14d
     mov [rax + N_D], r12d
-    ND rcx, edi
-    movzx ecx, byte [rcx + N_FL]
-    and ecx, FL_FLT
+    mov ecx, edi
+    call flt_flag
     mov [rax + N_FL], cl
     mov dword [rax + N_LO], INT_MAX
     mov dword [rax + N_HI], INT_MIN
