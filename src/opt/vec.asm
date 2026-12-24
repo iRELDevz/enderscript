@@ -5874,10 +5874,29 @@ FUNC vec_exit, 24
     je .lin_up
     neg ecx
 .lin_up:
+    push rcx
+    push rcx
     call mk_const
+    pop rcx
+    pop rcx
     mov r8d, eax
     mov edx, [vx_acc]
-    jmp .sum
+    ; phi-nya sekarang isinya lajur pertama, jangkauan yang kecatet punya lajur terakhir: digeser juga
+    mov eax, [rsi + N_LO]
+    mov [mk_lo], eax
+    mov r9d, [rsi + N_HI]
+    mov [mk_hi], r9d
+    sub eax, ecx
+    jo .lin_any
+    sub r9d, ecx
+    jno .lin_rng
+.lin_any:
+    mov eax, INT_MIN
+    mov r9d, INT_MAX
+.lin_rng:
+    mov [rsi + N_LO], eax
+    mov [rsi + N_HI], r9d
+    jmp .sum_mk
 .red:
     mov ecx, [vx_fl4]
     or [rsi + N_FL], cl
@@ -5921,6 +5940,7 @@ FUNC vec_exit, 24
     mov [mk_lo], eax
     mov eax, [rsi + N_HI]
     mov [mk_hi], eax
+.sum_mk:
     xor r9d, r9d
     mov ecx, O_ADD
     call mk_r
