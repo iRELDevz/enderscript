@@ -187,13 +187,15 @@ use_tab:
     db 3, 3, 3, 3, 3, 3             ; add sub mul and or xor
     db 1, 1, 1, 1                   ; neg shl shr sar
     db 3, 3, 3, 7                   ; div mod cmp sel
-    db 1, 1, 0, 3, 3, 1, 3, 1, 1    ; load pi phi mulh vquo sqrt gcd vsplat vsum
+    db 1, 1, 0, 3, 3, 1, 3          ; load pi phi mulh vquo sqrt gcd
+    db 0, 3, 3, 3, 3, 3, 1, 3       ; fconst fadd fsub fmul fdiv fneg i2f fcmp
+    db 1, 1                         ; vsplat vsum
     db 7, 3, 1, 3, 3, 1, 7, 1       ; input streq vlast vacc vmm vrot vdot vrev
     db 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 ; arg if else endif loop endloop exit block endblk br
     db 1, 3, 1, 1                   ; storev store check divchk
     db 0, 1, 1, 1, 1, 3, 1, 3       ; ptext pint pbool pstr strset strcpy instr fill
     db 1, 0, 0, 3, 1                ; ret deep flush stradd strrep
-    times 64 - ($ - use_tab) db 0
+    times 128 - ($ - use_tab) db 0
 CODE_AFTER_RODATA
 
 ; x / k sama x % k dengan k yang sama: baginya sekali aja, sisanya x - hasil * k.
@@ -1119,6 +1121,8 @@ FUNC ra_clean
     movzx eax, byte [rbx + N_OP]
     cmp eax, O_IF
     je .c_use
+    cmp eax, O_DIVCHK
+    je .c_chk
     cmp eax, O_SEL
     jne .c1
 .c_use:
@@ -1127,9 +1131,16 @@ FUNC ra_clean
     test byte [rcx + N_FL], FL_VEC
     jnz .c1
     movzx eax, byte [rcx + N_OP]
+    cmp eax, O_FCMP
+    je .c_count
     cmp eax, O_CMP
     je .c_count
     cmp eax, O_AND
+    je .c_count
+    jmp .c1
+.c_chk:
+    ND rcx, [rbx + N_A]
+    cmp byte [rcx + N_OP], O_FCMP
     jne .c1
 .c_count:
     inc dword [rcx + N_MAP]
@@ -1739,7 +1750,11 @@ FUNC ra_run, 32
     mov dword [rax + N_SEG], 0
     mov dword [rax + N_MAP], 0
     mov dword [rax + N_USE], 0
-    and byte [rax + N_FL], ~(FL_BYTE | FL_GROUP) & 0xFF
+    test byte [rax + N_FL], FL_VEC
+    jnz .no_byte                    ; FL_BYTE di situ artinya pecahan
+    and byte [rax + N_FL], ~FL_BYTE & 0xFF
+.no_byte:
+    and byte [rax + N_FL], ~FL_GROUP & 0xFF
 %ifndef CPU_ARM64
     ; ada yang di stack: lea ga bisa baca memori, gabungannya dilepas
     cmp dword [ra_tight], 0
@@ -2229,6 +2244,8 @@ FUNC ra_union, 16
     movzx eax, byte [rax + N_OP]
     cmp eax, O_CONST
     je .r
+    cmp eax, O_FCONST
+    je .r
     mov eax, edx
     add rax, [ir]
     test byte [rax + N_FL], FL_FUSE
@@ -2453,6 +2470,8 @@ FUNC ra_park, 16
     je .l_no
     test byte [rcx + N_FL], FL_VEC
     jz .l_no
+    test byte [rcx + N_FL], FL_BYTE
+    jnz .l_no
     call ra_root
     cmp dword [rax + N_LOC], LOC_STACK
     ret
@@ -2527,6 +2546,14 @@ FUNC ra_park, 16
 
 ; pilih register buat node rbx
 FUNC ra_pick
+%ifndef CPU_ARM64
+    ; konstanta pecahan yang ga kepake di dalam loop: dibaca langsung dari memori
+    cmp byte [rbx + N_OP], O_FCONST
+    jne .want
+    cmp dword [rbx + N_W], 8
+    jb .const
+.want:
+%endif
     ; ikut tujuan salinannya
     mov eax, [rbx + N_MAP]
     test eax, eax
@@ -2596,12 +2623,36 @@ FUNC ra_pick
     jnz .r
     jmp .list
 .spill:
+    IS_FLT rbx
+    je .flt
     cmp byte [rbx + N_OP], O_LOADV
     jne .stack
     test byte [rbx + N_FL], FL_NEAR | FL_GROUP
     jnz .stack
     mov dword [rbx + N_LOC], LOC_HOME
     jmp .spilled
+    ; pecahan: 8 byte, ga butuh register bantu
+.flt:
+%ifndef CPU_ARM64
+    cmp byte [rbx + N_OP], O_FCONST
+    je .const
+%endif
+    cmp byte [rbx + N_OP], O_LOADV
+    jne .flt_slot
+    test byte [rbx + N_FL], FL_NEAR | FL_GROUP
+    jnz .flt_slot
+.const:
+    mov dword [rbx + N_LOC], LOC_HOME
+    jmp .r
+.flt_slot:
+    mov dword [rbx + N_LOC], LOC_STACK
+    mov eax, [ra_frame]
+    add eax, 7
+    and eax, -8
+    mov [rbx + N_W], eax
+    add eax, 8
+    mov [ra_frame], eax
+    jmp .r
 .stack:
 %ifndef CPU_ARM64
     ; (kotaknya dipake bareng semua unit, jadi ga boleh kalo ada panggilan di tengahnya)

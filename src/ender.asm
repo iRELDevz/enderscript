@@ -77,9 +77,11 @@ CODE
 %ifdef CPU_ARM64
 %include "emit/arm64.asm"
 %include "emit/arm64v.asm"
+%include "emit/arm64f.asm"
 %else
 %include "emit/x86.asm"
 %include "emit/x86v.asm"
+%include "emit/x86f.asm"
 %endif
 %include "opt/unit.asm"
 %include "front/main.asm"

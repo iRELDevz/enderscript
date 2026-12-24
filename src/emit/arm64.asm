@@ -13,6 +13,8 @@ cc_tab db 0, 1, 11, 10, 13, 12, 3, 2, 9, 8
 CODE_AFTER_RODATA
 
 %define V31 31               ; register simd bantu
+%define F30 30               ; dua register bantu pecahan
+%define F31 31
 %define R_CALL (7 << 9)
 %define IMG_VA (T_RVA + T_OFF - P_HEAD)
 %define X8  8
@@ -416,6 +418,8 @@ mem_stk:
 
 %define LDR_W 0xB9400000
 %define STR_W 0xB9000000
+%define LDR_D 0xFD400000
+%define STR_D 0xFD000000
 
 ; ecx = variabel -> eax = alamatnya
 var_va:
@@ -629,6 +633,9 @@ c_align:
 
 ; phi ecx = node edx
 c_move:
+    ND rax, ecx
+    IS_FLT rax
+    je f_move
     push rbx
     mov ebx, ecx
     add rbx, [ir]
@@ -659,8 +666,13 @@ c_move:
 FUNC c_swap
     mov ebx, ecx
     mov esi, edx
-    mov eax, ebx
-    add rax, [ir]
+    ND rax, ecx
+    IS_FLT rax
+    jne .int
+    call f_swap
+    jmp .r
+.int:
+    ND rax, ebx
     test byte [rax + N_FL], FL_VEC
     jz .plain
     mov ecx, ebx
@@ -726,6 +738,8 @@ FUNC c_cond
     jz .value
     cmp eax, O_AND
     je .and
+    cmp eax, O_FCMP
+    je .float
     movzx r12d, word [rbx + N_AUX]
     mov edi, [rbx + N_A]
     mov r13d, [rbx + N_B]
@@ -738,6 +752,10 @@ FUNC c_cond
     mov rbx, rax
 .and:
     call .test
+    jmp .done
+.float:
+    call f_cond
+    mov r12d, eax
     jmp .done
 .value:
     mov ecx, esi
@@ -879,6 +897,8 @@ cpu_info:
     ret
 .out:
     mov dword [ci_late], R_CALL
+    IS_FLT rbx
+    je .r
     mov dword [ci_out], 9
     ret
 
@@ -897,10 +917,17 @@ FUNC c_value, 16
     je .vec
     cmp eax, O_SQRT
     je .vec
+    IS_FLT rbx
+    je .flt
     test byte [rbx + N_FL], FL_VEC
     jz .plain
 .vec:
     call v_value
+    jmp .r
+.flt:
+    cmp byte [rbx + N_OP], O_INPUT
+    je .input
+    call f_value
     jmp .r
 .plain:
     mov r12d, [rbx + N_LOC]
@@ -931,6 +958,8 @@ FUNC c_value, 16
     jbe .div
     cmp r13d, O_CMP
     je .cmp
+    cmp r13d, O_FCMP
+    je .cmp_set
     cmp r13d, O_SEL
     je .sel
     cmp r13d, O_LOAD
@@ -1179,12 +1208,22 @@ FUNC c_value, 16
     mov ecx, 11
     mov edx, [rbx + N_D]
     call mov_ri
+    cmp byte [rbx + N_AUX], 4
+    je .in_flt
     RT p_input_int
 .from_out:
+    IS_FLT rbx
+    je .from_flt
     mov ecx, r12d
     mov edx, 9
     call mov_rr
     jmp .store
+.in_flt:
+    RT p_input_flt
+.from_flt:
+    mov edx, F30
+    call f_set
+    jmp .r
 
 .fn:
     call fn_args
@@ -1464,6 +1503,10 @@ FUNC elem
     mov ecx, [rbx + N_C]
     call el_size
     shr eax, 1
+    cmp eax, 4
+    jne .log
+    dec eax
+.log:
     mov edi, eax                    ; log2 ukuran
     mov ecx, [rbx + N_C]
     call var_va
@@ -1473,11 +1516,15 @@ FUNC elem
     mov esi, edi
     shl esi, 30
     or esi, 0x39000000
+    cmp edi, 3
+    jne .no_flt
+    or esi, 0x04000000              ; pecahan: register simd
+.no_flt:
     test r13d, r13d
     jz .op
     or esi, 0x00400000
     cmp edi, 2
-    je .op
+    jae .op
     ; elemen sempit yang bisa negatif: tandanya ikut dilebarin
     mov eax, [rbx + N_C]
     mov rcx, [av_range]
@@ -1629,6 +1676,13 @@ FUNC c_effect, 16
 .ret:
     test esi, esi
     jz .ret_go
+    call .is_flt
+    jne .ret_int
+    mov ecx, F30
+    mov edx, esi
+    call f_get
+    jmp .ret_go
+.ret_int:
     mov ecx, 9
     mov edx, esi
     call mov_rn
@@ -1636,7 +1690,18 @@ FUNC c_effect, 16
     call c_leave
     jmp .r
 
+; node esi pecahan? z kalo iya
+.is_flt:
+    ND rcx, esi
+    IS_FLT rcx
+    ret
+
 .storev:
+    call .is_flt
+    jne .sv_int
+    call f_storev
+    jmp .r
+.sv_int:
     mov ecx, esi
     mov edx, SCRATCH
     call reg_of
@@ -1656,6 +1721,17 @@ FUNC c_effect, 16
     call v_store
     jmp .r
 .st_one:
+    ND rcx, edi
+    IS_FLT rcx
+    jne .st_int
+    mov ecx, F30
+    mov edx, edi
+    call f_reg
+    mov ecx, eax
+    xor edx, edx
+    call elem
+    jmp .r
+.st_int:
     mov ecx, edi
     mov edx, SCRATCH
     call reg_of
@@ -1712,6 +1788,18 @@ FUNC c_effect, 16
     mov edx, [rbx + N_D]
     call stub_label
     mov r13d, eax
+    ND rcx, esi
+    cmp byte [rcx + N_OP], O_FCMP
+    jne .dc_int
+    test byte [rcx + N_FL], FL_FUSE
+    jz .dc_int
+    mov ecx, esi
+    call c_cond
+    xor eax, 1
+    mov ecx, r13d
+    call c_jcc
+    jmp .r
+.dc_int:
     mov ecx, esi
     mov edx, SCRATCH
     call reg_of
@@ -1734,18 +1822,29 @@ FUNC c_effect, 16
     RT p_text
     jmp .r
 .pint:
+    call .is_flt
+    jne .pi_int
+    mov ecx, F30
+    mov edx, esi
+    call f_get
+    call .pi_tail
+    RT p_float
+    jmp .r
+.pi_int:
     mov ecx, 9
     mov edx, esi
     call mov_rn
+    call .pi_tail
+    RT p_int
+    jmp .r
+.pi_tail:
     mov ecx, 10
     mov edx, [rbx + N_C]
     add edx, [pool_va]
     call adr_to
     mov ecx, 11
     mov edx, [rbx + N_D]
-    call mov_ri
-    RT p_int
-    jmp .r
+    jmp mov_ri
 .pbool:
     mov ecx, 9
     mov edx, esi
@@ -2032,6 +2131,8 @@ FUNC c_effect, 16
     mov ecx, [rbx + N_C]
     call el_size
     mov r12d, eax
+    cmp r12d, 8
+    je .f_flt
     mov r13d, 1
     cmp r12d, 4
     je .f_val
@@ -2062,6 +2163,35 @@ FUNC c_effect, 16
 .f_call:
     call .f_args
     RT p_fill
+    jmp .r
+.f_flt:
+    shl r14d, 3
+    ND rax, esi
+    cmp byte [rax + N_OP], O_FCONST
+    jne .f_flt_go
+    mov edx, [rax + N_C]
+    or edx, [rax + N_D]
+    test edx, edx
+    jnz .f_flt_go
+    mov ecx, 9
+    call mov_ri
+    jmp .f_call
+.f_flt_go:
+    ; polanya disusun di tempat pola runtime: stp d, d, [x9]
+    mov ecx, F30
+    mov edx, esi
+    call f_reg
+    mov r12d, eax
+    mov ecx, 9
+    mov edx, S_RVA + S_PAT
+    call adr_to
+    mov eax, r12d
+    shl eax, 10
+    or eax, r12d
+    or eax, 0x6D000000 | (9 << 5)
+    call o4
+    call .f_args
+    RT p_fill16
     jmp .r
 .f_args:
     mov ecx, [rbx + N_C]

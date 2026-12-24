@@ -16,6 +16,7 @@ keywords:
     db 3, TK_KINT,  "int"
     db 3, TK_KSTR,  "str"
     db 4, TK_KBOOL, "bool"
+    db 5, TK_KFLOAT, "float"
     db 4, TK_TRUE,  "true"
     db 5, TK_FALSE, "false"
     db 4, TK_NULL,  "null"
@@ -407,17 +408,64 @@ FUNC lex
     cmp byte [rsi], '9'
     jbe .num_frac
 .num_float:
+    call .expo
+.num_dec:
     mov rdx, rsi
     sub rdx, r8
     mov ecx, TK_FNUM
     EMIT_TOK
     jmp .next
 .num_int:
+    call .expo
+    jnz .num_dec
     mov rdx, rsi
     sub rdx, r8
     mov ecx, TK_INT
     EMIT_TOK
     jmp .next
+
+; pangkat di belakang angka: 1e5, 2.5e-3. ZF = ga ada
+.expo:
+    cmp rsi, r12
+    jae .expo_no
+    mov al, [rsi]
+    or al, 0x20
+    cmp al, 'e'
+    jne .expo_no
+    lea rdx, [rsi + 1]
+    cmp rdx, r12
+    jae .expo_no
+    mov al, [rdx]
+    cmp al, '-'
+    je .expo_sign
+    cmp al, '+'
+    jne .expo_first
+.expo_sign:
+    inc rdx
+    cmp rdx, r12
+    jae .expo_no
+    mov al, [rdx]
+.expo_first:
+    sub al, '0'
+    cmp al, 9
+    ja .expo_no
+.expo_l:
+    inc rdx
+    cmp rdx, r12
+    jae .expo_yes
+    mov al, [rdx]
+    sub al, '0'
+    cmp al, 9
+    jbe .expo_l
+.expo_yes:
+    mov rsi, rdx
+    mov eax, 1
+    test eax, eax
+    ret
+.expo_no:
+    xor eax, eax
+    test eax, eax
+    ret
 
 .string:
     mov r8, rsi

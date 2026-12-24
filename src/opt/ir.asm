@@ -27,6 +27,7 @@ fw_d    resq 1
 fw_val  resq 1
 av_sz   resq 1          ; byte per elemen
 hash    resd HASH_SIZE
+ff_val  resd 2          ; hasil hitungan pecahan pas compile
 CODE
 
 %define H_FIRST 64
@@ -180,6 +181,87 @@ mk_const:
     pop rbx
     ret
 
+; edx:ecx = isi double -> eax = node konstanta pecahan
+mk_fconst:
+    push rbx
+    push rsi
+    push rdi
+    push rdi
+    mov ebx, ecx
+    mov edi, edx
+    imul ecx, ecx, 0x9E3779B1
+    add ecx, edx
+    imul ecx, ecx, 0x85EBCA6B
+    shr ecx, 18
+    lea rsi, [hash]
+    lea rsi, [rsi + rcx * 4]
+    mov eax, [rsi]
+.find:
+    test eax, eax
+    jz .new
+    mov ecx, eax
+    add rcx, [ir]
+    cmp byte [rcx + N_OP], O_FCONST
+    jne .step
+    cmp [rcx + N_C], ebx
+    jne .step
+    cmp [rcx + N_D], edi
+    je .r
+.step:
+    mov eax, [rcx + N_MAP]
+    jmp .find
+.new:
+    mov ecx, O_FCONST
+    call nd_raw
+    mov [rax + N_C], ebx
+    mov [rax + N_D], edi
+    mov byte [rax + N_FL], FL_FLT
+    mov ecx, [rsi]
+    mov [rax + N_MAP], ecx
+    mov [rsi], edx
+    call nd_first
+    mov eax, edx
+.r:
+    pop rdi
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+
+; node eax dijadiin pecahan kalo belum
+to_flt:
+    ND rcx, eax
+    mov edx, eax
+    IS_FLT rcx
+    mov eax, edx
+    je .r
+    MK O_I2F, eax, 0, 0
+.r:
+    ret
+
+; nilai eax mau ditaruh di variabel ecx: int buat variabel float dijadiin pecahan
+fit_var:
+    VARP rdx, ecx
+    cmp word [rdx + VR_TYPE], TY_FLOAT
+    je to_flt
+    ret
+
+; node eax isinya nol, dan variabelnya emang mulai dari itu? z kalo iya. eax tetep
+is_blank:
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_CONST
+    je .int
+    cmp byte [rcx + N_OP], O_FCONST
+    jne .r
+    mov edx, [rcx + N_C]
+    or edx, [rcx + N_D]
+    test edx, edx
+    ret
+.int:
+    cmp dword [rcx + N_LO], 0
+.r:
+    ret
+
 ; taruh node rax/edx paling depan (konstanta sama isi awal variabel)
 nd_first:
     mov dword [rax + N_RG], H_ROOT
@@ -201,6 +283,8 @@ nd_first:
 
 ; hitung [rl, rh] buat op r12d dengan operand rsi = a, rdi = b (alamat node), r15d = c, ebx = aux
 range_of:
+    cmp r12d, O_FCMP
+    je .bool
     cmp r12d, O_ADD
     je .add
     cmp r12d, O_SUB
@@ -505,6 +589,119 @@ range_of:
     mov eax, [rax]
     jmp .set
 
+; op pecahan r12d dengan operand konstan rsi, rdi, kondisi ebx -> [ff_val], atau eax kalo perbandingan
+fold_float:
+%ifdef CPU_ARM64
+    dd 0xFC400000 | (N_C << 12) | (20 << 5)         ; ldur d0, [rsi + N_C]
+    dd 0xFC400000 | (N_C << 12) | (21 << 5) | 1
+%else
+    movsd xmm0, [rsi + N_C]
+    movsd xmm1, [rdi + N_C]
+%endif
+    cmp r12d, O_FADD
+    je .add
+    cmp r12d, O_FSUB
+    je .sub
+    cmp r12d, O_FMUL
+    je .mul
+    cmp r12d, O_FDIV
+    je .div
+    cmp r12d, O_FNEG
+    je .neg
+    cmp r12d, O_I2F
+    je .i2f
+    cmp ebx, FC_EQ
+    jae .eq
+    cmp ebx, FC_LE
+    jae .le
+%ifdef CPU_ARM64
+    dd 0x1E612000                                   ; fcmp d0, d1
+    dd 0x1A9F57E9                                   ; cset w9, mi
+    jmp .bool
+.le:
+    dd 0x1E612000
+    dd 0x1A9F87E9                                   ; ls
+    jmp .bool
+.eq:
+    dd 0x1E612000
+    dd 0x1A9F17E9                                   ; eq
+.bool:
+    mov ecx, ebx
+    and ecx, 1
+    xor eax, ecx
+    ret
+.add:
+    dd 0x1E612800
+    jmp .put
+.sub:
+    dd 0x1E613800
+    jmp .put
+.mul:
+    dd 0x1E610800
+    jmp .put
+.div:
+    dd 0x1E611800
+    jmp .put
+.neg:
+    dd 0x1E614000
+    jmp .put
+.i2f:
+    mov eax, [rsi + N_LO]
+    dd 0x1E620120                                   ; scvtf d0, w9
+.put:
+    dd 0x9E660009                                   ; fmov x9, d0
+    mov [ff_val], eax
+    shr rax, 32
+    mov [ff_val + 4], eax
+    ret
+%else
+    xor eax, eax
+    ucomisd xmm1, xmm0
+    seta al
+    jmp .bool
+.le:
+    xor eax, eax
+    ucomisd xmm1, xmm0
+    setae al
+    jmp .bool
+.eq:
+    mov eax, 0
+    ucomisd xmm0, xmm1
+    jp .bool
+    jne .bool
+    inc eax
+.bool:
+    mov ecx, ebx
+    and ecx, 1
+    xor eax, ecx
+    ret
+.add:
+    addsd xmm0, xmm1
+    jmp .put
+.sub:
+    subsd xmm0, xmm1
+    jmp .put
+.mul:
+    mulsd xmm0, xmm1
+    jmp .put
+.div:
+    divsd xmm0, xmm1
+    jmp .put
+.neg:
+    movsd xmm1, xmm0
+    movd eax, xmm1
+    mov [ff_val], eax
+    mov eax, [rsi + N_D]
+    xor eax, 0x80000000
+    mov [ff_val + 4], eax
+    ret
+.i2f:
+    cvtsi2sd xmm0, dword [rsi + N_LO]
+.put:
+    movsd [ff_val], xmm0
+    ret
+%endif
+
 ; op r12d dengan operand konstan rsi, rdi, geseran r15d, kondisi ebx -> eax = hasilnya
 fold_const:
     mov eax, [rsi + N_LO]
@@ -683,6 +880,14 @@ FUNC mk_r, 32
     add rsi, [ir]
     mov edi, r14d
     add rdi, [ir]
+    lea eax, [r12d - O_FADD]
+    cmp eax, O_FCMP - O_FADD
+    jbe .float
+    cmp r12d, O_SEL
+    jne .not_fsel
+    IS_FLT rdi
+    je .f_sel
+.not_fsel:
     cmp r12d, O_XOR
     ja .no_swap
     cmp r12d, O_SUB
@@ -2059,6 +2264,156 @@ FUNC mk_r, 32
     mov eax, [rax + rcx * 4]
     jmp .wrap
 
+; ---- pecahan. yang dipake cuma aturan yang hasilnya persis sama sampai bit terakhir
+.f_sel:
+    cmp r14d, r15d
+    je .f_b
+    cmp byte [rsi + N_OP], O_CONST
+    jne .f_sel_go
+    cmp dword [rsi + N_LO], 0
+    jne .f_b
+    mov r14d, r15d
+.f_b:
+    mov eax, r14d
+    jmp .wrap
+.f_sel_go:
+    call range_of
+    jmp .gvn
+.float:
+    call range_of
+    call range_meet
+    cmp r12d, O_I2F
+    je .f_i2f
+%ifndef CPU_ARM64
+    cmp r12d, O_FNEG
+    jne .f_go
+    test r14d, r14d
+    jnz .f_go
+    xor ecx, ecx
+    mov edx, 0x80000000
+    call mk_fconst
+    mov r14d, eax
+    ND rdi, eax
+.f_go:
+%endif
+    cmp byte [rsi + N_OP], O_FCONST
+    jne .f_right
+    cmp r12d, O_FNEG
+    je .f_fold
+    cmp byte [rdi + N_OP], O_FCONST
+    jne .f_left
+.f_fold:
+    call fold_float
+    cmp r12d, O_FCMP
+    jne .f_num
+    mov ecx, eax
+    call mk_const
+    jmp .ret
+.f_num:
+    mov ecx, [ff_val]
+    mov edx, [ff_val + 4]
+    call mk_fconst
+    jmp .ret
+.f_i2f:
+    cmp byte [rsi + N_OP], O_CONST
+    je .f_fold
+    jmp .gvn
+.f_left:
+    ; konstanta di kanan
+    cmp r12d, O_FADD
+    je .f_swap
+    cmp r12d, O_FMUL
+    jne .gvn
+.f_swap:
+    xchg r13d, r14d
+    xchg rsi, rdi
+.f_right:
+    cmp r12d, O_FNEG
+    je .f_neg
+    cmp byte [rdi + N_OP], O_FCONST
+    jne .f_vars
+    cmp dword [rdi + N_C], 0
+    jne .gvn
+    mov edx, [rdi + N_D]
+    cmp r12d, O_FADD
+    je .f_add
+    cmp r12d, O_FSUB
+    je .f_sub
+    cmp r12d, O_FMUL
+    je .f_mul
+    cmp r12d, O_FDIV
+    jne .gvn
+    ; bagi pangkat dua = kali kebalikannya
+    cmp edx, 0x3FF00000
+    je .f_a
+    test edx, 0xFFFFF
+    jnz .gvn
+    mov eax, edx
+    and eax, 0x7FF00000
+    cmp eax, 0x00100000
+    jb .gvn
+    cmp eax, 0x7FD00000
+    ja .gvn
+    and edx, 0x80000000
+    or edx, 0x7FE00000
+    sub edx, eax
+    xor ecx, ecx
+    call mk_fconst
+    mov r14d, eax
+    mov r12d, O_FMUL
+    jmp .again
+.f_mul:
+    cmp edx, 0x3FF00000
+    je .f_a
+    mov eax, O_FNEG
+    cmp edx, 0xBFF00000
+    je .f_neg_1
+    cmp edx, 0x40000000
+    jne .gvn
+    mov r14d, r13d
+    mov r12d, O_FADD
+    jmp .again
+.f_neg_1:
+    mov r12d, eax
+    xor r14d, r14d
+    jmp .again
+.f_add:
+    cmp edx, 0x80000000             ; x + -0
+    jne .gvn
+.f_a:
+    TO_A
+.f_sub:
+    test edx, edx                   ; x - 0
+    jz .f_a
+    jmp .gvn
+.f_neg:
+    cmp byte [rsi + N_OP], O_FNEG
+    jne .gvn
+    mov eax, [rsi + N_A]
+    jmp .wrap
+.f_vars:
+    cmp r12d, O_FADD
+    je .f_minus
+    cmp r12d, O_FMUL
+    jne .gvn
+.f_order:
+    cmp r13d, r14d
+    jbe .gvn
+    xchg r13d, r14d
+    jmp .gvn
+.f_minus:
+    ; a + -b = a - b
+    cmp byte [rdi + N_OP], O_FNEG
+    je .f_minus_b
+    cmp byte [rsi + N_OP], O_FNEG
+    jne .f_order
+    xchg r13d, r14d
+    xchg rsi, rdi
+.f_minus_b:
+    mov r14d, [rdi + N_A]
+    mov r12d, O_FSUB
+    jmp .again
+
 ; ---- cari yang kembar, kalo ga ada baru dibikin
 .gvn:
     mov eax, r13d
@@ -2168,6 +2523,26 @@ FUNC mk_r, 32
     mov [rax + N_AUX], bx
     mov ecx, [L(0)]
     mov [rax + N_D], ecx
+    lea ecx, [r12d - O_FADD]
+    cmp ecx, O_I2F - O_FADD
+    jbe .mark
+    cmp r12d, O_SEL
+    jne .not_sel
+    ND rcx, r14d
+    movzx ecx, byte [rcx + N_FL]
+    and ecx, FL_FLT
+    cmp ecx, FL_FLT
+    je .mark
+    jmp .marked
+.not_sel:
+    cmp r12d, O_LOAD
+    jne .marked
+    VARP rcx, r15d
+    cmp word [rcx + VR_TYPE], TY_FLOAT
+    jne .marked
+.mark:
+    mov byte [rax + N_FL], FL_FLT
+.marked:
     mov rdi, rax
     mov [L(4)], edx
     test esi, esi

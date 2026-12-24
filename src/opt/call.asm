@@ -372,6 +372,8 @@ FUNC fn_hint
     test eax, eax
     jz .l
     ND rdx, eax
+    test byte [rdx + N_FL], FL_VEC
+    jnz .l
     cmp dword [rdx + N_MAP], 0
     jne .l
     inc ecx
@@ -607,6 +609,10 @@ FUNC fn_body, 8
     mov eax, 2
     cmp dword [rbx + PR_TYPE], TY_STR
     je .is
+    ; pecahan ga lewat register
+    mov eax, 1
+    cmp dword [rbx + PR_TYPE], TY_FLOAT
+    je .is
     xor eax, eax
     inc edi
     cmp edi, FPAR_MAX
@@ -630,6 +636,10 @@ FUNC fn_body, 8
     inc r8d
     mov [rax + N_AUX], r8w
 .typed:
+    cmp dword [rbx + PR_TYPE], TY_FLOAT
+    jne .no_flt
+    or byte [rax + N_FL], FL_FLT
+.no_flt:
     cmp dword [rbx + PR_TYPE], TY_BOOL
     jne .set
     mov dword [rax + N_LO], 0
@@ -694,8 +704,11 @@ FUNC fn_fresh
     jnz .n
     mov ecx, esi
     call var_touch
-    mov rax, [cur]
-    mov [rax + rsi * 4], edi
+    mov eax, edi
+    mov ecx, esi
+    call fit_var
+    mov rcx, [cur]
+    mov [rcx + rsi * 4], eax
 .n:
     inc esi
     jmp .l
@@ -808,6 +821,8 @@ FUNC b_call, 80
     je .arg_str
     mov ecx, ebx
     call b_expr
+    mov ecx, [r13 + PR_VAR]
+    call fit_var
     jmp .arg_put
 .arg_str:
     ; modal sesudahnya manggil fungsi lagi? bisa jadi fungsi yang ini, jadi dititipin dulu
@@ -1031,6 +1046,8 @@ FUNC b_call, 80
     inc esi
     cmp dword [rcx + PR_TYPE], TY_STR
     je .r_par
+    cmp dword [rcx + PR_TYPE], TY_FLOAT
+    je .r_mem
     cmp ebx, FPAR_MAX
     jae .r_mem
     lea rax, [L(40)]
@@ -1061,6 +1078,10 @@ FUNC b_call, 80
     sub rcx, [g_fns]
     shr rcx, 7
     mov [rax + N_D], ecx
+    cmp dword [r12 + FN_TYPE], TY_FLOAT
+    jne .r_int
+    mov byte [rax + N_FL], FL_FLT
+.r_int:
     cmp dword [r12 + FN_TYPE], TY_BOOL
     jne .r_typed
     mov dword [rax + N_LO], 0

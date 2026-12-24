@@ -156,6 +156,10 @@ FUNC cf_merge, 16
     mov r13d, edx
     mov [rax + N_B], r14d
     mov [rax + N_D], r12d
+    ND rcx, edi
+    movzx ecx, byte [rcx + N_FL]
+    and ecx, FL_FLT
+    mov [rax + N_FL], cl
     mov dword [rax + N_LO], INT_MAX
     mov dword [rax + N_HI], INT_MIN
     mov esi, [rbx + CF_EDGE]
@@ -335,11 +339,18 @@ var_read:
     cmp ecx, [rax + rbx * 4]
     jne .node
     call mk_const
+    mov ecx, ebx
+    call fit_var
     jmp .set
 .node:
     mov ecx, O_LOADV
     call nd_raw
     mov [rax + N_C], ebx
+    VARP rcx, ebx
+    cmp word [rcx + VR_TYPE], TY_FLOAT
+    jne .int
+    mov byte [rax + N_FL], FL_FLT
+.int:
     mov rcx, [v_lo]
     mov ecx, [rcx + rbx * 4]
     mov [rax + N_LO], ecx
@@ -798,7 +809,12 @@ b_br_if:
 
 ; ---- ekspresi
 
-; ecx = nomor node ekspresi (int / bool) -> eax = nilai
+; sama, tapi hasilnya pasti pecahan
+b_flt:
+    call b_expr
+    jmp to_flt
+
+; ecx = nomor node ekspresi (int / float / bool) -> eax = nilai
 FUNC b_expr, 16
     PART rbx, ecx
     movzx eax, byte [rbx + V_KIND]
@@ -813,10 +829,48 @@ FUNC b_expr, 16
     cmp eax, VK_CALL
     je .call
     mov ecx, [rbx + V_DATA]
+    cmp eax, VK_FLT
+    je .flt
     call mk_const
+    jmp .r
+.flt:
+    mov edx, [rbx + V_DATA + 4]
+    call mk_fconst
     jmp .r
 .call:
     call b_call
+    jmp .r
+.fop:
+    mov ecx, [rbx + V_DATA]
+    call b_flt
+    mov esi, eax
+    movzx r12d, byte [rbx + V_NEG]
+    cmp r12d, OP_NEG
+    je .fneg
+    mov ecx, [rbx + V_DATA + 4]
+    call b_flt
+    mov edi, eax
+    cmp r12d, OP_DIV
+    je .fdiv
+    lea ecx, [r12d + O_FADD - OP_ADD]
+    mov edx, esi
+    mov r8d, edi
+    xor r9d, r9d
+    call mk
+    jmp .r
+.fneg:
+    MK O_FNEG, esi, 0, 0
+    jmp .r
+.fdiv:
+    ; pembagi nol dicek lewat perbandingannya, jadi semua urusan cek int kepake juga
+    xor ecx, ecx
+    xor edx, edx
+    call mk_fconst
+    MK O_FCMP, edi, eax, 0, FC_EQ + 1
+    mov ecx, eax
+    mov edx, [bl_line]
+    call mk_divchk
+    MK O_FDIV, esi, edi, 0
     jmp .r
 .zero:
     xor ecx, ecx
@@ -838,6 +892,8 @@ FUNC b_expr, 16
     MK O_LOAD, eax, 0, [rbx + V_DATA]
     jmp .r
 .op:
+    cmp byte [rbx + V_TYPE], TY_FLOAT
+    je .fop
     mov ecx, [rbx + V_DATA]
     call b_expr
     mov esi, eax
@@ -1440,6 +1496,8 @@ FUNC b_leaf, 32
     call is_str
     test eax, eax
     jnz .str
+    cmp byte [rbx + V_TYPE], TY_FLOAT
+    je .float
     mov ecx, esi
     call b_expr
     mov esi, eax
@@ -1452,6 +1510,43 @@ FUNC b_leaf, 32
     shl ecx, 8
     or ecx, O_CMP
     mov edx, esi
+    xor r9d, r9d
+    call mk
+    jmp .r
+.float:
+    mov ecx, esi
+    call b_flt
+    mov esi, eax
+    mov ecx, edi
+    call b_flt
+    mov edi, eax
+    ; bekas 'not' (CMP_FLIP): yang dibandingin aslinya kebalikannya, soalnya nan bikin
+    ; "bukan <" ga sama kayak ">="
+    mov eax, r12d
+    and eax, 7
+    test r12d, CMP_FLIP
+    jz .f_op
+    neg eax
+    add eax, 9
+    cmp eax, 7
+    jb .f_op
+    sub eax, 6
+.f_op:
+    dec eax
+    lea rcx, [fcmp_conds]
+    movzx ecx, byte [rcx + rax]
+    ; > sama >= dibalik operandnya
+    test ecx, 8
+    jz .f_go
+    xchg esi, edi
+    and ecx, 7
+.f_go:
+    shr r12d, 3
+    xor ecx, r12d
+    shl ecx, 8
+    or ecx, O_FCMP
+    mov edx, esi
+    mov r8d, edi
     xor r9d, r9d
     call mk
     jmp .r
@@ -1544,6 +1639,7 @@ FUNC b_leaf, 32
 
 RODATA
 cmp_conds db C_EQ, C_NE, C_LT, C_GT, C_LE, C_GE
+fcmp_conds db FC_EQ, FC_EQ + 1, FC_LT, FC_LT + 8, FC_LE, FC_LE + 8
 CODE_AFTER_RODATA
 
 ; node ecx teks?
@@ -2127,6 +2223,8 @@ FUNC b_range, 32
     call mk_const
 .put:
     mov ecx, esi
+    call fit_var
+    mov ecx, esi
     mov edx, eax
     call var_write
     jmp .next
@@ -2331,6 +2429,8 @@ FUNC b_range, 32
     xor r13d, r13d
     cmp edi, TY_INT
     je .in_int
+    cmp edi, TY_FLOAT
+    je .in_int
     cmp dword [r12 + S_MODETOK], NO_TOKEN
     je .in_str
     mov ecx, esi
@@ -2350,6 +2450,11 @@ FUNC b_range, 32
     call nd_new
     mov ecx, [bl_line]
     mov [rax + N_D], ecx
+    cmp edi, TY_FLOAT
+    jne .in_got
+    mov word [rax + N_AUX], 4
+    mov byte [rax + N_FL], FL_FLT
+.in_got:
     mov edi, edx
     cmp dword [r12 + S_MODETOK], NO_TOKEN
     jne .in_elem
@@ -2411,6 +2516,8 @@ b_setelem:
     xor ecx, ecx
     call mk_const
 .put:
+    mov ecx, esi
+    call fit_var
     mov ecx, ebx
     mov edx, eax
     mov r8d, esi
@@ -2549,6 +2656,8 @@ FUNC b_out, 32
     cmp r15d, TY_STR
     je .str
     cmp r15d, TY_INT
+    je .int
+    cmp r15d, TY_FLOAT
     je .int
     mov ecx, O_PBOOL
     call nd_new
@@ -2785,6 +2894,8 @@ FUNC b_adecl, 32
     je .eval_str
     mov ecx, esi
     call b_expr
+    mov ecx, r14d
+    call fit_var
     jmp .eval_put
 .eval_str:
     ; teks yang diambil dari array ini sendiri disalin dulu ke tempat sementara
@@ -2849,12 +2960,11 @@ FUNC b_adecl, 32
     cmp dword [r12 + S_NPIECES], 0
     jne .st_do
     mov eax, edx
-    add rax, [ir]
-    cmp byte [rax + N_OP], O_CONST
-    jne .st_do
-    cmp dword [rax + N_LO], 0
+    call is_blank
     je .st_next
 .st_do:
+    mov rcx, [L(0)]
+    mov edx, [rcx + rbx * 4]
     mov ecx, esi
     mov r8d, r14d
     call mk_store
@@ -2894,13 +3004,12 @@ FUNC b_adecl, 32
     je .all_str
     mov ecx, esi
     call b_expr
+    mov ecx, r14d
+    call fit_var
     mov esi, eax
     cmp dword [r12 + S_NPIECES], 0
     jne .all_do
-    add rax, [ir]
-    cmp byte [rax + N_OP], O_CONST
-    jne .all_do
-    cmp dword [rax + N_LO], 0
+    call is_blank
     je .r
 .all_do:
     mov ecx, O_FILL

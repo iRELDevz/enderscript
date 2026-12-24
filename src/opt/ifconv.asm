@@ -228,6 +228,12 @@ nd_unlink:
     mov [rax + N_PREV], edx
     ret
 
+; node eax pecahan? z kalo iya
+flt_node:
+    ND rcx, eax
+    IS_FLT rcx
+    ret
+
 ; ongkos node rbx. eax >= 100 kalo ga boleh dihitung di luar cabangnya
 node_cost:
     movzx eax, byte [rbx + N_OP]
@@ -241,6 +247,8 @@ node_cost:
     je .store
     cmp eax, O_PUREEND
     ja .no
+    cmp eax, O_FCONST
+    jae .float
     cmp eax, O_MUL
     je .mul
     cmp eax, O_DIV
@@ -258,8 +266,17 @@ node_cost:
 .zero:
     xor eax, eax
     ret
+.float:
+    cmp eax, O_FDIV
+    je .no
 .mul:
+    mov eax, 2
+    ret
 .store:
+    ; milih pecahan tanpa lompat belum ada
+    mov eax, [rbx + N_B]
+    call flt_node
+    je .no
     mov eax, 2
     ret
 .div:
@@ -584,6 +601,23 @@ FUNC if_flat, 16
     mov ebx, [rbx + N_NEXT]
     jmp .cost
 .cost_ok:
+    ; hasilnya ada yang pecahan?
+    mov rbx, [L(0)]
+    xor esi, esi
+.kind:
+    cmp esi, [rbx + CF_N]
+    jae .kind_ok
+    mov eax, [r12 + rsi * 4 + EG_VALS]
+    mov ecx, [r13 + rsi * 4 + EG_VALS]
+    inc esi
+    test eax, eax
+    jz .kind
+    cmp eax, ecx
+    je .kind
+    call flt_node
+    jne .kind
+    jmp .no_frame
+.kind_ok:
     mov ecx, [L(8)]
     mov edx, r14d
     call if_stores

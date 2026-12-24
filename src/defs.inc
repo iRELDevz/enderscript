@@ -13,53 +13,55 @@
 %define TK_RBRACE   10
 %define TK_PRINT    11
 %define TK_SHOW     12
+; urutannya sama kayak TY_INT, TY_STR, TY_BOOL, TY_FLOAT
 %define TK_KINT     13
 %define TK_KSTR     14
 %define TK_KBOOL    15
-%define TK_TRUE     16
-%define TK_FALSE    17
-%define TK_NULL     18
-%define TK_PLUS     19
-%define TK_STAR     20
-%define TK_SLASH    21
-%define TK_PERCENT  22
-%define TK_LPAREN   23
-%define TK_RPAREN   24
-%define TK_FNUM     25
-%define TK_IF       26
-%define TK_IS       27
-%define TK_ISNOT    28
-%define TK_OR       29
-%define TK_LT       30
-%define TK_GT       31
-%define TK_COLON    32
-%define TK_INDENT   33
-%define TK_DEDENT   34
-%define TK_FOR      35
-%define TK_IN       36
-%define TK_RANGE    37
-%define TK_LOOPS    38
-%define TK_ELSE     39
-%define TK_AND      40
-%define TK_LE       41
-%define TK_GE       42
-%define TK_ELIF     43
-%define TK_COMMA    44
-%define TK_BREAK    45
-%define TK_CONTINUE 46
-%define TK_INPUT    47
-%define TK_LBRACK   48
-%define TK_RBRACK   49
-%define TK_DECLARE  50
-%define TK_VARIABLE 51
-%define TK_DEF      52
-%define TK_RETURN   53
-%define TK_WHILE    54
-%define TK_NOT      55
+%define TK_KFLOAT   16
+%define TK_TRUE     17
+%define TK_FALSE    18
+%define TK_NULL     19
+%define TK_PLUS     20
+%define TK_STAR     21
+%define TK_SLASH    22
+%define TK_PERCENT  23
+%define TK_LPAREN   24
+%define TK_RPAREN   25
+%define TK_FNUM     26
+%define TK_IF       27
+%define TK_IS       28
+%define TK_ISNOT    29
+%define TK_OR       30
+%define TK_LT       31
+%define TK_GT       32
+%define TK_COLON    33
+%define TK_INDENT   34
+%define TK_DEDENT   35
+%define TK_FOR      36
+%define TK_IN       37
+%define TK_RANGE    38
+%define TK_LOOPS    39
+%define TK_ELSE     40
+%define TK_AND      41
+%define TK_LE       42
+%define TK_GE       43
+%define TK_ELIF     44
+%define TK_COMMA    45
+%define TK_BREAK    46
+%define TK_CONTINUE 47
+%define TK_INPUT    48
+%define TK_LBRACK   49
+%define TK_RBRACK   50
+%define TK_DECLARE  51
+%define TK_VARIABLE 52
+%define TK_DEF      53
+%define TK_RETURN   54
+%define TK_WHILE    55
+%define TK_NOT      56
 ; urutannya sama kayak OP_ADD, OP_SUB, OP_MUL
-%define TK_ADDEQ    56
-%define TK_SUBEQ    57
-%define TK_MULEQ    58
+%define TK_ADDEQ    57
+%define TK_SUBEQ    58
+%define TK_MULEQ    59
 
 %define T_KIND      0
 %define T_COL       2
@@ -71,22 +73,24 @@
 %define TY_INT      1
 %define TY_STR      2
 %define TY_BOOL     3
-%define TY_NULL     4
+%define TY_FLOAT    4
+%define TY_NULL     5
 
 %define VK_INT      1
 %define VK_STR      2
 %define VK_BOOL     3
 %define VK_NULL     4
-%define VK_VAR      5
-%define VK_EXPR     6
-%define VK_CMP      7
-%define VK_OR       8
-%define VK_AND      9
-%define VK_TAKE     10
-%define VK_ELEM     11
-%define VK_LEN      12
-%define VK_CALL     13        ; panggilan: data = fungsinya, data + 4 = VK_ARG pertama
-%define VK_ARG      14        ; data = nilainya, data + 4 = VK_ARG berikutnya
+%define VK_FLT      5         ; data = 8 byte double-nya
+%define VK_VAR      6
+%define VK_EXPR     7
+%define VK_CMP      8
+%define VK_OR       9
+%define VK_AND      10
+%define VK_TAKE     11
+%define VK_ELEM     12
+%define VK_LEN      13
+%define VK_CALL     14        ; panggilan: data = fungsinya, data + 4 = VK_ARG pertama
+%define VK_ARG      15        ; data = nilainya, data + 4 = VK_ARG berikutnya
 
 %define CMP_IS      1
 %define CMP_ISNOT   2
@@ -104,6 +108,8 @@
 ; V_NEG perbandingan yang baru dibaca parser, dibuang sema
 %define CMP_LONE    0x80      ; ga ditulis perbandingannya: 'if a' = a is true
 %define CMP_SHARE   0x40      ; numpang perbandingan di belakangnya: 'a or b is 3'
+; asalnya kebalikan (dari not). buat int udah beres di kodenya, buat float beda kalo ada nan
+%define CMP_FLIP    8
 %define VB_LIT      1
 %define VB_FAIL     2
 %define V_TOK       4
@@ -281,3 +287,22 @@
 %define NL_BYTES 13, 10
 %define NL_LEN 2
 %endif
+
+; tempat kerja float.asm (baca tulis angka pecahan)
+%define F_BIG 400               ; satu angka gede: 100 dword, dari yang paling kecil
+%define F_A   0
+%define F_B   F_BIG
+%define F_M   (F_BIG * 2)
+%define F_T   (F_BIG * 3)
+%define F_N   1600              ; banyak dwordnya
+%define F_NB  1604
+%define F_X   1608              ; pangkat 2
+%define F_E   1612              ; pangkat 10
+%define F_SIG 1616
+%define F_DOT 1620
+%define F_MORE 1624
+%define F_Q   1632
+%define F_ODD 1640
+%define F_ASY 1644
+%define F_OUT 1648
+%define F_WORK 1664
