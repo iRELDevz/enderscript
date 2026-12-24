@@ -192,7 +192,7 @@ use_tab:
     db 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 ; arg if else endif loop endloop exit block endblk br
     db 1, 3, 1, 1                   ; storev store check divchk
     db 0, 1, 1, 1, 1, 3, 1, 3       ; ptext pint pbool pstr strset strcpy instr fill
-    db 1                            ; ret
+    db 1, 0, 0, 3, 1                ; ret deep flush stradd strrep
     times 64 - ($ - use_tab) db 0
 CODE_AFTER_RODATA
 

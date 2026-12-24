@@ -1,0 +1,1 @@
+range_text.es:2:19: type error: loop count must be int, got str

@@ -39,6 +39,29 @@ kr_seg   resd 1
 kr_sum   resd 1
 CODE
 
+; ecx = jenis error -> rcx = alamat cetakan fungsinya
+fail_of:
+    lea rax, [p_div_zero]
+    test ecx, ecx
+    jz .r
+    lea rax, [p_index]
+    cmp ecx, 2
+    jb .r
+    lea rax, [p_step]
+    je .r
+    lea rax, [p_long]
+.r:
+    mov rcx, rax
+    ret
+; node cek nol rbx -> ecx = jenis errornya
+chk_kind:
+    mov ecx, [rbx + N_C]
+    test ecx, ecx
+    jz .r
+    inc ecx
+.r:
+    ret
+
 ; ecx = variabel array -> eax = byte per elemen
 el_size:
     mov rax, [av_sz]
@@ -166,10 +189,10 @@ add_fix:
     pop rbx
     ret
 
-; label buat pesan error: ecx = jenis (0 bagi nol, 1 index), edx = baris -> eax
+; label buat pesan error: ecx = jenis (urutan fail_tab), edx = baris -> eax
 stub_label:
     push rbx
-    lea ebx, [rcx + rdx * 2]
+    lea ebx, [rcx + rdx * 4]
     mov rdx, [stub_tab]
     mov ecx, [stub_n]
     ; yang barisnya sama kayak sebelumnya dipake bareng
@@ -690,8 +713,8 @@ FUNC emit_unit, 16
     mov rdx, [stub_tab]
     mov ecx, [rdx + rbx * 8 + 4]
     mov edx, ecx
-    shr edx, 1
-    and ecx, 1
+    shr edx, 2
+    and ecx, 3
     call c_fail
     inc ebx
     jmp .st

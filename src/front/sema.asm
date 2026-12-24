@@ -22,10 +22,13 @@ s_overflow   db "integer overflow in constant expression, the result wraps to ",
 s_div_zero   db "division by zero", 0
 s_operator   db "operator '", 0
 s_needs_bin  db "' needs int operands, got ", 0
+s_needs_two  db "' needs two int or two str operands, got ", 0
+s_and        db " and ", 0
 s_needs_un   db "' needs an int operand, got ", 0
 op_chars     db " +-*/%-"
 s_cmp1       db "cannot compare ", 0
 s_with       db " with ", 0
+s_need_cond  db "condition needs a bool or a comparison like 'x is 1', got ", 0
 s_in_if1     db "variable '", 0
 s_in_if2     db "' must be declared before the if block", 0
 s_str_if1    db "cannot declare str variable '", 0
@@ -33,6 +36,9 @@ s_str_if2    db "' inside an if block", 0
 s_in_loop2   db "' must be declared before the loop", 0
 s_str_loop2  db "' inside a loop", 0
 s_count1     db "loop count must be int, got ", 0
+s_range_int  db "range needs int values, got ", 0
+s_range_0    db "range step cannot be 0", 0
+s_range_big  db "range is longer than 2147483647", 0
 s_in_bool    db "cannot read input into bool variable '", 0
 s_lvar1      db "loop variable '", 0
 s_lvar2      db "' must be int, it is declared as ", 0
@@ -70,6 +76,12 @@ last_hash resd 2
 ca_arr    resq 1
 sm_carry  resq 1
 sm_bdepth resq 1
+g_join    resd 1         ; ada teks yang disambung pas jalan
+sm_lone   resd 1         ; ada yang tadinya numpang perbandingan ternyata bool yang berdiri sendiri
+cj_and    resd 1
+cj_or     resd 1
+cj_orn    resd 1
+cj_pend   resd 1
 sm_bstack resq MAX_NEST + 1
 sm_bkind  resq MAX_NEST + 1
 
@@ -189,7 +201,12 @@ FUNC check_expr
     mov rcx, r13
     call value_finish
     cmp r14d, TY_INT
+    je .left_ok
+    cmp r12d, OP_ADD
     jne .bad_operand
+    cmp r14d, TY_STR
+    jne .bad_operand
+.left_ok:
     cmp r12d, OP_NEG
     je .unary
     mov ecx, [rbx + V_DATA + 4]
@@ -200,6 +217,13 @@ FUNC check_expr
     mov r14d, eax
     mov rcx, r15
     call value_finish
+    cmp r12d, OP_ADD
+    jne .ints
+    cmp byte [r13 + V_TYPE], TY_STR
+    je .text
+    cmp r14d, TY_STR
+    je .bad_pair
+.ints:
     cmp r14d, TY_INT
     jne .bad_operand
     xor esi, esi
@@ -404,6 +428,53 @@ FUNC check_expr
     mov eax, TY_INT
     ENDF
 
+    ; teks + teks
+.text:
+    cmp r14d, TY_STR
+    jne .bad_pair
+    cmp byte [r15 + V_KIND], VK_STR
+    jne .join
+    mov rcx, r13
+    cmp byte [r13 + V_KIND], VK_STR
+    je .glue
+    ; x + "a" + "b" = x + "ab"
+    cmp byte [r13 + V_KIND], VK_EXPR
+    jne .join
+    mov ecx, [r13 + V_DATA + 4]
+    call node_ptr
+    mov rcx, rax
+    cmp byte [rcx + V_KIND], VK_STR
+    jne .join
+    ; dua konstanta yang dibaca berurutan di pool udah nempel sendiri
+.glue:
+    mov eax, [rcx + V_DATA]
+    mov edx, [rcx + V_DATA + 4]
+    add eax, edx
+    cmp eax, [r15 + V_DATA]
+    jne .join
+    add edx, [r15 + V_DATA + 4]
+    cmp rcx, r13
+    je .glue_put
+    cmp edx, TX_MAX
+    ja .join
+.glue_put:
+    mov [rcx + V_DATA + 4], edx
+    mov rcx, r13
+    call copy_node
+    cmp byte [rbx + V_KIND], VK_STR
+    jne .str_result
+    cmp dword [rbx + V_DATA + 4], TX_MAX
+    jbe .str_result
+    mov byte [rbx + V_BAD], VB_LIT
+    jmp .str_result
+.join:
+    mov byte [rbx + V_NEG], OP_JOIN
+    mov byte [rbx + V_BAD], VB_FAIL ; bisa kepanjangan
+    mov dword [g_join], 1
+.str_result:
+    mov eax, TY_STR
+    ENDF
+
 .div_zero:
     call msg_reset
     lea rcx, [s_div_zero]
@@ -412,7 +483,33 @@ FUNC check_expr
     mov edx, [rbx + V_TOK]
     call diag_error_tok
 
+    ; teks + yang bukan teks
+.bad_pair:
+    call .op_name
+    lea rcx, [s_needs_two]
+    call msg_addz
+    movzx ecx, byte [r13 + V_TYPE]
+    call type_name
+    mov rcx, rax
+    call msg_addz
+    lea rcx, [s_and]
+    jmp .bad_got
 .bad_operand:
+    call .op_name
+    lea rcx, [s_needs_bin]
+    cmp r12d, OP_NEG
+    jne .bad_got
+    lea rcx, [s_needs_un]
+.bad_got:
+    call msg_addz
+    mov ecx, r14d
+    call type_name
+    mov rcx, rax
+    call msg_addz
+    lea rcx, [s_type]
+    mov edx, [rbx + V_TOK]
+    call diag_error_tok
+.op_name:
     call msg_reset
     lea rcx, [s_operator]
     call msg_addz
@@ -424,22 +521,94 @@ FUNC check_expr
     shl rax, 4
     add rax, [g_tokens]
     cmp word [rax + T_KIND], TK_ADDEQ
-    jb .bad_plain
+    jb .op_r
     mov cl, '='
     call msg_addc
-.bad_plain:
-    lea rcx, [s_needs_bin]
-    cmp r12d, OP_NEG
-    jne .bad_msg
-    lea rcx, [s_needs_un]
-.bad_msg:
+.op_r:
+    ret
+
+; statement r12 itu for yang pakai range(a, b)? z kalo iya
+is_from:
+    mov eax, [r12 + S_KIND]
+    and eax, 0xFFFF | FOR_FROM << 16
+    cmp eax, SK_FROM
+    ret
+
+; range(a, b, c) di node rcx: kalo angka semua, langsung jadi jumlah putarannya
+FUNC check_range
+    mov rbx, rcx
+    PART r13, [rbx + V_DATA]
+    PART rsi, [rbx + V_DATA + 4]
+    PART r14, [rsi + V_DATA]
+    PART r15, [rsi + V_DATA + 4]
+    mov byte [rsi + V_TYPE], TY_INT
+    mov byte [rbx + V_TYPE], TY_INT
+    mov byte [rbx + V_BAD], VB_FAIL
+    mov rcx, r13
+    call .value
+    mov rcx, r14
+    call .value
+    mov rcx, r15
+    call .value
+    cmp byte [r15 + V_KIND], VK_INT
+    jne .r
+    mov ecx, [r15 + V_DATA]
+    test ecx, ecx
+    jz .zero
+    jns .up
+    xchg r13, r14
+    neg ecx
+.up:
+    ; mulai dari angka positif, atau langkahnya gede: pasti ga kepanjangan
+    cmp ecx, 3
+    jae .short
+    cmp byte [r13 + V_KIND], VK_INT
+    jne .r
+    cmp dword [r13 + V_DATA], 1
+    jl .all
+.short:
+    mov byte [rbx + V_BAD], 0
+.all:
+    cmp byte [r13 + V_KIND], VK_INT
+    jne .r
+    cmp byte [r14 + V_KIND], VK_INT
+    jne .r
+    xor r10d, r10d
+    mov eax, [r14 + V_DATA]
+    cmp eax, [r13 + V_DATA]
+    jl .set
+    sub eax, [r13 + V_DATA]
+    xor edx, edx
+    div ecx
+    lea r10d, [rax + 1]
+    cmp r10d, 0
+    jle .big
+.set:
+    mov byte [rbx + V_KIND], VK_INT
+    mov byte [rbx + V_NEG], 0
+    mov byte [rbx + V_BAD], 0
+    mov [rbx + V_DATA], r10d
+.r:
+    ENDF
+.value:
+    push rcx
+    call check_value
+    pop rcx
+    jmp value_finish
+.zero:
+    call msg_reset
+    lea rcx, [s_range_0]
     call msg_addz
-    mov ecx, r14d
-    call type_name
-    mov rcx, rax
+    mov rcx, r15
+    jmp .err
+.big:
+    call msg_reset
+    lea rcx, [s_range_big]
     call msg_addz
-    lea rcx, [s_type]
-    mov edx, [rbx + V_TOK]
+    mov rcx, r14
+.err:
+    call value_pos
+    lea rcx, [s_semantic]
     call diag_error_tok
 
 ; nama di token ecx: punya fungsi yang lagi diperiksa dulu, baru variabel program -> eax, -1 = ga ada
@@ -972,6 +1141,8 @@ FUNC sema
     je .ret_stmt
     cmp eax, SK_KEEP
     je .keep_stmt
+    cmp eax, SK_SPAN
+    je .span_stmt
     jmp .out
 
     ; badannya diperiksa belakangan
@@ -1000,6 +1171,7 @@ FUNC sema
     call .first_value
     mov edx, r14d
     call check_index
+.keep_it:
     mov ecx, [r12 + S_TOK]
     mov edx, TY_INT
     call var_anon
@@ -1007,6 +1179,18 @@ FUNC sema
     mov word [r12 + S_KIND], SK_ASSIGN
     mov word [r12 + S_MODE], TY_INT
     jmp .jump_stmt
+
+.span_stmt:
+    call .first_value
+    mov rbx, rcx
+    call check_value
+    mov r14d, eax
+    mov rcx, rbx
+    call value_finish
+    cmp r14d, TY_INT
+    je .keep_it
+    lea rsi, [s_range_int]
+    jmp .bad_count
 
 .ret_stmt:
     STMT rcx, [r12 + S_VAR]
@@ -1469,12 +1653,8 @@ FUNC sema
 
 .if_stmt:
     mov qword [sm_carry], 0
-    mov eax, [r12 + S_PARTS]
-    mov rdx, [g_roots]
-    mov ecx, [rdx + rax * 4]
-    shl rcx, 4
-    add rcx, [g_parts]
-    call check_cond
+    mov ecx, [r12 + S_PARTS]
+    call check_if
     mov rcx, [sm_bdepth]
     lea rdx, [sm_bstack]
     mov eax, [r12 + S_PIECES]
@@ -1513,10 +1693,16 @@ FUNC sema
     mov byte [rbx + V_TYPE], TY_INT ; angkanya cuma pajangan
     mov dword [rbx + V_DATA], INT_MAX
 .loop_count:
+    call is_from
+    jne .loop_value
+    call check_range
+    mov rcx, rbx
+.loop_value:
     call check_value
     mov r14d, eax
     mov rcx, rbx
     call value_finish
+    lea rsi, [s_count1]
     cmp r14d, TY_INT
     jne .bad_count
     mov rax, [g_vars_size]
@@ -1550,6 +1736,13 @@ FUNC sema
     call var_insert
     mov [r12 + S_VAR], eax
 .loop_push:
+    call is_from
+    jne .loop_in
+    mov ecx, [r12 + S_TOK]
+    mov edx, TY_INT
+    call var_anon
+    mov [r12 + S_VAR], eax
+.loop_in:
     mov rcx, [sm_bdepth]
     lea rdx, [sm_bstack]
     mov eax, [r12 + S_PIECES]
@@ -1560,7 +1753,7 @@ FUNC sema
     jmp .next
 .bad_count:
     call msg_reset
-    lea rcx, [s_count1]
+    mov rcx, rsi
     call msg_addz
     mov ecx, r14d
     call type_name
@@ -1672,7 +1865,11 @@ FUNC sema
     cmp eax, VK_CALL
     je .part_elem
     cmp eax, VK_EXPR
-    je .part_expr
+    jne .part_plain
+    cmp edi, TY_STR
+    je .part_elem
+    jmp .part_expr
+.part_plain:
     cmp eax, VK_VAR
     je .part_var
     cmp eax, VK_INT
@@ -2093,6 +2290,106 @@ pool_equal:
     xor eax, eax
     ret
 
+; kondisi di akar nomor ecx
+FUNC check_if
+    mov ebx, ecx
+    mov rax, [g_roots]
+    mov esi, [rax + rbx * 4]
+    mov ecx, esi
+    call cond_types
+    test eax, eax
+    jz .check
+    mov dword [cj_and], -1
+    mov dword [cj_or], -1
+    mov ecx, esi
+    call cond_join
+    call cond_flush
+    mov esi, [cj_or]
+    mov rax, [g_roots]
+    mov [rax + rbx * 4], esi
+.check:
+    PART rcx, esi
+    call check_cond
+    ENDF
+
+; periksa semua perbandingan di node ecx. eax = 1 kalo ada bool yang ternyata berdiri sendiri:
+; 'menang or x is 3' itu menang atau x is 3, soalnya menang ga bisa dibandingin sama 3
+FUNC cond_types
+    PART rbx, ecx
+    movzx eax, byte [rbx + V_KIND]
+    cmp eax, VK_OR
+    je .pair
+    cmp eax, VK_AND
+    je .pair
+    mov dword [sm_lone], 0
+    mov rcx, rbx
+    call check_cond
+    mov eax, [sm_lone]
+    jmp .r
+.pair:
+    mov ecx, [rbx + V_DATA]
+    call cond_types
+    mov esi, eax
+    mov ecx, [rbx + V_DATA + 4]
+    call cond_types
+    or eax, esi
+    test eax, eax
+    jz .r
+    mov byte [rbx + V_NEG], 0       ; kelompoknya bubar
+.r:
+    ENDF
+
+; susun ulang and/or di node ecx: and duluan, kelompok yang masih utuh ga dibongkar
+FUNC cond_join
+    mov ebx, ecx
+    PART rsi, ecx
+    movzx eax, byte [rsi + V_KIND]
+    cmp eax, VK_OR
+    je .pair
+    cmp eax, VK_AND
+    jne .atom
+.pair:
+    cmp byte [rsi + V_NEG], 0
+    jne .atom
+    mov edi, [rsi + V_DATA + 4]
+    mov ecx, [rsi + V_DATA]
+    call cond_join
+    mov [cj_pend], ebx
+    mov ecx, edi
+    call cond_join
+    ENDF
+.atom:
+    cmp dword [cj_and], -1
+    je .set
+    mov edi, [cj_pend]
+    PART rsi, edi
+    cmp byte [rsi + V_KIND], VK_AND
+    jne .or
+    mov eax, [cj_and]
+    mov [rsi + V_DATA], eax
+    mov [rsi + V_DATA + 4], ebx
+    mov ebx, edi
+    jmp .set
+.or:
+    call cond_flush
+    mov [cj_orn], edi
+.set:
+    mov [cj_and], ebx
+    ENDF
+
+cond_flush:
+    mov eax, [cj_and]
+    cmp dword [cj_or], -1
+    je .r
+    PART rcx, [cj_orn]
+    mov [rcx + V_DATA + 4], eax
+    mov eax, [cj_or]
+    mov [rcx + V_DATA], eax
+    mov eax, [cj_orn]
+.r:
+    mov [cj_or], eax
+    ret
+
 FUNC check_cond
     mov rbx, rcx
     cmp byte [rbx + V_KIND], VK_OR
@@ -2102,6 +2399,9 @@ FUNC check_cond
     cmp byte [rbx + V_KIND], VK_BOOL
     je .bool
     movzx r12d, byte [rbx + V_NEG]
+    mov edi, r12d
+    and r12d, 7
+    mov [rbx + V_NEG], r12b
     mov ecx, [rbx + V_DATA]
     call node_ptr
     mov r13, rax
@@ -2110,6 +2410,11 @@ FUNC check_cond
     mov r14d, eax
     mov rcx, r13
     call value_finish
+    cmp r14d, TY_BOOL
+    je .left_bool
+    test edi, CMP_LONE
+    jnz .bad_lone
+.left_bool:
     mov ecx, [rbx + V_DATA + 4]
     call node_ptr
     mov r15, rax
@@ -2118,6 +2423,22 @@ FUNC check_cond
     mov esi, eax
     mov rcx, r15
     call value_finish
+    cmp r14d, TY_BOOL
+    jne .kinds
+    cmp esi, TY_BOOL
+    je .kinds
+    test edi, CMP_SHARE
+    jz .kinds
+    ; ga nyambung sama perbandingannya, jadi maksudnya 'is true'
+    mov dword [sm_lone], 1
+    mov dword [rbx + V_DATA + 4], 0
+    mov r12d, CMP_IS
+    mov [rbx + V_NEG], r12b
+    mov r15, [g_parts]
+    mov rcx, r15
+    call check_value
+    mov esi, eax
+.kinds:
     cmp r12d, CMP_LT
     jae .ordered
     cmp r14d, esi
@@ -2203,18 +2524,11 @@ FUNC check_cond
     mov eax, 1
     jmp .fold_eq
 .fold_str:
+    ; cuma yang dua-duanya teks konstan atau null
     cmp edi, VK_VAR
-    je .done
+    jae .done
     cmp ecx, VK_VAR
-    je .done
-    cmp edi, VK_ELEM
-    je .done
-    cmp ecx, VK_ELEM
-    je .done
-    cmp edi, VK_CALL
-    je .done
-    cmp ecx, VK_CALL
-    je .done
+    jae .done
     cmp edi, ecx
     jne .fold_diff
     cmp edi, VK_NULL
@@ -2237,12 +2551,13 @@ FUNC check_cond
     call make_bool_const
 .done:
     ENDF
-    ; while true
+    ; udah ketauan hasilnya
 .bool:
     mov byte [rbx + V_TYPE], TY_BOOL
     ENDF
 
 .or:
+    mov byte [rbx + V_NEG], 0
     mov ecx, [rbx + V_DATA]
     call node_ptr
     mov r13, rax
@@ -2282,6 +2597,7 @@ FUNC check_cond
     ENDF
 
 .and:
+    mov byte [rbx + V_NEG], 0
     mov ecx, [rbx + V_DATA]
     call node_ptr
     mov r13, rax
@@ -2316,6 +2632,19 @@ FUNC check_cond
     ENDF
 .and_done:
     jmp .or_done
+
+.bad_lone:
+    call msg_reset
+    lea rcx, [s_need_cond]
+    call msg_addz
+    mov ecx, r14d
+    call type_name
+    mov rcx, rax
+    call msg_addz
+    mov rcx, r13
+    call value_pos
+    lea rcx, [s_type]
+    call diag_error_tok
 
 .bad_ordered_left:
     mov esi, r14d

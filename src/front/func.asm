@@ -350,7 +350,23 @@ FUNC fn_guess
     je .name
     cmp ecx, VK_CALL
     je .call
-    mov eax, TY_INT                 ; hitungan selalu angka
+    cmp ecx, VK_EXPR
+    jne .int
+    cmp byte [r15 + V_NEG], OP_ADD
+    jne .int
+    ; salah satunya teks: hasilnya teks
+    mov ecx, [r15 + V_DATA]
+    mov edx, r12d
+    call fn_guess
+    cmp eax, TY_STR
+    je .r
+    mov ecx, [r15 + V_DATA + 4]
+    mov edx, r12d
+    call fn_guess
+    cmp eax, TY_STR
+    je .r
+.int:
+    mov eax, TY_INT                 ; hitungan lain selalu angka
     jmp .r
 .name:
     FNP r13, r12d
@@ -1595,6 +1611,12 @@ FUNC fn_spare
     jz .f
     cmp dword [rbx + FN_TYPE], TY_STR
     jne .pars
+    ; semua jalannya berakhir di return nilai? abis variabel hasilnya diisi ga ada yang dipanggil lagi,
+    ; jadi rumahnya boleh satu dipake bareng
+    mov eax, [rbx + FN_FLAG]
+    and eax, FF_TAIL | FF_BARE
+    cmp eax, FF_TAIL
+    je .pars
     mov ecx, [rbx + FN_TOK]
     mov edx, TY_STR
     call var_anon

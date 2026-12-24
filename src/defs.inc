@@ -55,10 +55,11 @@
 %define TK_DEF      52
 %define TK_RETURN   53
 %define TK_WHILE    54
+%define TK_NOT      55
 ; urutannya sama kayak OP_ADD, OP_SUB, OP_MUL
-%define TK_ADDEQ    55
-%define TK_SUBEQ    56
-%define TK_MULEQ    57
+%define TK_ADDEQ    56
+%define TK_SUBEQ    57
+%define TK_MULEQ    58
 
 %define T_KIND      0
 %define T_COL       2
@@ -100,6 +101,9 @@
 %define V_NEG       1
 %define V_TYPE      2
 %define V_BAD       3
+; V_NEG perbandingan yang baru dibaca parser, dibuang sema
+%define CMP_LONE    0x80      ; ga ditulis perbandingannya: 'if a' = a is true
+%define CMP_SHARE   0x40      ; numpang perbandingan di belakangnya: 'a or b is 3'
 %define VB_LIT      1
 %define VB_FAIL     2
 %define V_TOK       4
@@ -124,6 +128,7 @@
 %define SK_RET      16        ; abis sema jadi SK_ASSIGN ke variabel hasilnya
 %define SK_DEEP     17        ; dari rec.asm: berenti, rekursinya kedaleman
 %define SK_KEEP     18        ; index 'a[f()] += ..' dititipin dulu. abis sema jadi SK_ASSIGN
+%define SK_SPAN     19        ; nilai di range(a, b, c) dititipin dulu. abis sema jadi SK_ASSIGN
 
 %define BK_IF       1
 %define BK_LOOP     2
@@ -143,6 +148,10 @@
 %define S_PIECES    28
 %define S_SIZE      32
 
+; S_KIND + S_MODE for yang pakai range(a, b, c): variabelnya penghitung titipan, statement sesudahnya
+; yang ngisi variabel aslinya
+%define FOR_FROM    4
+%define SK_FROM     (SK_FOR | FOR_FROM << 16)
 ; S_KIND + S_MODE loop yang asalnya while: mode 1 = ada jalan keluarnya, 2 = putarannya ga ada batesnya
 %define SK_WHILE    (SK_LOOPS | 3 << 16)
 
@@ -183,6 +192,7 @@
 %define FN_LINK     96        ; panggilan terakhir yang nunggu alamatnya, nyambung ke yang sebelumnya
 %define FN_BASE     100       ; rekursi tanpa call: tempat nyatet dasar stacknya
 %define FN_SPARE    104       ; variabel cadangan buat fold.asm, 0 = ga ada
+%define FN_STRS     108       ; di FN_REG, teksnya mulai dari sini sampai habis
 %define FN_SIZE     128
 %define FF_VAL      1         ; ada return yang bawa nilai
 %define FF_BARE     2         ; ada return kosong
@@ -209,7 +219,13 @@
 %define PK_STR      4
 %define PK_EXPR     5
 %define PK_ELEM     6
-%define PK_CALL     7
+%define PK_CALL     7         ; atau teks yang disambung
+
+; satu tempat teks (16 byte): alamat, panjang, terus panjang yang muat di tempatnya. 0 = isinya pinjeman
+; (teks konstan, input), selain itu isinya di tempat milik dia sendiri
+%define TX_LEN      8
+%define TX_OWN      12
+%define TX_MAX      65535
 
 %define P_KIND      0
 %define P_A         4
@@ -222,6 +238,9 @@
 %define OP_DIV      4
 %define OP_MOD      5
 %define OP_NEG      6
+%define OP_RANGE    7         ; banyak putaran range(a, b, c): kiri a, kanan OP_PAIR
+%define OP_PAIR     8         ; b, c
+%define OP_JOIN     9         ; + antar teks: disambung. dibikin sema dari OP_ADD
 
 %define NO_TOKEN    0xFFFFFFFF
 %define NO_EXPR     0xFFFFFFFF
