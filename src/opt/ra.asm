@@ -2730,8 +2730,10 @@ FUNC ra_pick
     test eax, eax
     jnz .t_r
 %ifdef CPU_X86
-    test byte [rbx + N_FL], FL_BYTE
-    jz .t_byte
+    mov al, [rbx + N_FL]
+    and al, FL_BYTE | FL_VEC
+    cmp al, FL_BYTE                 ; dua-duanya nyala artinya pecahan
+    jne .t_byte
     cmp ecx, 4
     jae .t_r
 .t_byte:
