@@ -317,6 +317,9 @@ wh_cond:
 
 ; badan ecx..edx diawali 'if kondisi: break' yang murah, atau cuma satu if yang ditandain?
 ; eax = akar kondisinya (bit 31 = keluarnya kalo salah), 0 kalo bukan
+BSS
+wh_any  resd 1                  ; 1 = yang mahal juga boleh
+CODE
 FUNC wh_form
     xor esi, esi
     lea eax, [ecx + 2]
@@ -351,11 +354,14 @@ FUNC wh_form
     cmp dword [g_ncalls], 0
     jne .calls
 .pure:
+    cmp dword [wh_any], 0
+    jne .cheap
     mov ecx, ebx
     mov edx, 1
     call cond_cost
     cmp eax, 12
     ja .no
+.cheap:
     mov eax, ebx
     or eax, esi
     jmp .r
@@ -1283,9 +1289,6 @@ iv_term:
 ; loops(n) yang diawali 'if i > n: break' (atau isinya cuma if i <= n: ..), kalo i-nya naik / turun rata:
 ; berapa putaran sampai keluarnya bisa dihitung duluan, jadi loopnya loop biasa tanpa break.
 ; yang dianggap rata itu kata bangunan sebelumnya (PT_SAFE variabelnya), dibuktiin lagi sama loop_core
-%define TR_NEXT 0               ; kondisi lain yang udah dibuang dari loop yang sama
-%define TR_LEAF 4               ; perbandingannya (node ekspresi)
-%define TR_INV  8               ; 1 = keluarnya kalo salah
 %define TR_LAST 12              ; node: isi variabel for pas loopnya abis
 %define TR_N    16
 %define TR_LIST 20              ; variabel, naiknya, entri tebakannya
@@ -1330,7 +1333,9 @@ FUNC tr_slope
     cmp eax, VK_EXPR
     jne .no
     movzx r12d, byte [rbx + V_NEG]
-    cmp r12d, OP_MOD
+    cmp r12d, OP_SLEN
+    je .len
+    cmp r12d, OP_NEG
     ja .no
     mov ecx, [rbx + V_DATA]
     call tr_slope
@@ -1374,6 +1379,15 @@ FUNC tr_slope
     ja .no
     imul edi, eax
     jmp .lim
+    ; panjang teks yang ga berubah di loop ini
+.len:
+    PART rcx, [rbx + V_DATA]
+    cmp byte [rcx + V_KIND], VK_VAR
+    jne .no
+    mov ecx, [rcx + V_DATA]
+    call tr_text
+    jz .no
+    jmp .yes
 .neg:
     neg edi
     jmp .yes
@@ -1448,6 +1462,36 @@ FUNC tr_slope
 .int_no:
     xor eax, eax
 .int_r:
+    test eax, eax
+    ret
+
+; teks variabel ecx pasti tetep selama loop bl_stmt? nz kalo iya
+tr_text:
+    mov rax, [tw_head]
+    mov eax, [rax + rcx * 4]
+    cmp eax, -1
+    je .no
+    mov ecx, [bl_stmt]
+    STMT rdx, ecx
+    mov edx, [rdx + S_PIECES]
+.l:
+    test eax, eax
+    jz .yes
+    dec eax
+    cmp eax, ecx
+    jbe .skip
+    cmp eax, edx
+    jb .no
+.skip:
+    mov r8, [tw_next]
+    mov eax, [r8 + rax * 4]
+    jmp .l
+.yes:
+    mov eax, 1
+    test eax, eax
+    ret
+.no:
+    xor eax, eax
     test eax, eax
     ret
 
@@ -1649,7 +1693,10 @@ FUNC tr_make, 16
     cmp dword [rax + N_LO], 1
     jl .no
 .form:
+    ; yang dihitung duluan cuma satu perbandingannya, sisanya tetep dicek tiap putaran
+    mov dword [wh_any], 1
     call wh_form
+    mov dword [wh_any], 0
     test eax, eax
     jz .no
     mov ebx, eax

@@ -19,6 +19,7 @@ lc_vf    resd 1         ; putaran per salinan
 lc_while resd 1         ; akar kondisi keluarnya kalo loopnya jalan tanpa counter
 lc_more  resd 1         ; 1 = sisa putarannya dilanjutin salinan loop yang lain
 lc_trip  resd 1         ; kondisi keluar yang udah kehitung di jumlah putarannya (TR_*)
+tr_known resd 1         ; punyanya badan yang lagi dibangun: pasti belum kena
 lc_dep   resd 1         ; 1 = loop simdnya dibungkus if yang ngecek jarak
 lc_lane  resd 1         ; 1 = simd bertopeng: loop dalamnya boleh berenti beda-beda
 lc_fast  resd 1         ; 1 = cek batas array dipindah ke sebelum loop
@@ -2448,9 +2449,16 @@ FUNC loop_core, 176
     call b_block
     mov dword [rax + CF_KIND], 4    ; tujuan continue
 .body:
-    mov ecx, [L(0) + 32]
-    mov edx, [L(4) + 32]
+    push qword [tr_known]
+    push qword [tr_known]
+    mov eax, [L(136) + 48]
+    mov [tr_known], eax
+    mov ecx, [L(0) + 48]
+    mov edx, [L(4) + 48]
     call b_range
+    pop rax
+    pop rax
+    mov [tr_known], eax
     cmp dword [L(36) + 32], 0
     je .copy_n
     call b_endblock
@@ -3727,7 +3735,7 @@ FUNC loop_plan, 16
     test eax, eax
     jnz .lane_ok
     cmp dword [pl_again], 0
-    je .r
+    je .find_no
 .undecided:
     mov [r12 + PT_LO], eax          ; belum jadi diputusin
     mov [r12 + PT_CNT], eax
@@ -3738,6 +3746,16 @@ FUNC loop_plan, 16
     mov ecx, eax
     test ecx, ecx
     jnz .v_go
+    jmp .r
+    ; belum bisa simd: siapa tau cuma gara-gara cek batasnya
+.find_no:
+    cmp r13d, 2
+    jne .r
+    call fc_worth
+    test eax, eax
+    jz .r
+    mov [r12 + PT_SAFE], eax
+    mov dword [pl_new], 1
     jmp .r
 .many:
     mov esi, [ld_lcm]

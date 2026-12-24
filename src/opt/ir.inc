@@ -246,6 +246,11 @@
     call mk
 %endmacro
 
+; kondisi keluar loop yang udah kehitung di jumlah putarannya, sisanya di while.asm
+%define TR_NEXT 0               ; kondisi lain yang udah dibuang dari loop yang sama
+%define TR_LEAF 4               ; perbandingannya (node ekspresi)
+%define TR_INV  8               ; 1 = keluarnya kalo salah
+
 ; bendera node (N_FL) sesudah dirapihin
 %define FL_LIVE 1
 %define FL_FUSE 2       ; nilainya dihitung di tempat pemakainya, ga punya register
