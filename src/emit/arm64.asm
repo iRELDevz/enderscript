@@ -850,6 +850,8 @@ cpu_info:
     jb .r
     cmp eax, O_DEEP
     je .r
+    cmp eax, O_FLUSH
+    je .r
     cmp eax, O_STRCPY
     ja .call
     cmp eax, O_STRSET
@@ -1612,9 +1614,14 @@ FUNC c_effect, 16
     je .fill
     cmp eax, O_RET
     je .ret
+    cmp eax, O_FLUSH
+    je .flush
     cmp eax, O_DEEP
     jne .r
     call c_deep
+    jmp .r
+.flush:
+    call c_flush
     jmp .r
 
 .ret:

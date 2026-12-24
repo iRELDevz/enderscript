@@ -465,6 +465,7 @@ FUNC v_value, 16
     push r8
     call rm_reg
     pop rdx
+    mov dword [e_ilen], 1
     mov ecx, 0x70 | VX
     call vins1
     mov eax, 0xEE

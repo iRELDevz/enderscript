@@ -941,6 +941,19 @@ FUNC loop_core, 176
     mov dword [L(140)], 0
     jmp .close
 .real:
+    ; while paling luar yang belum tentu kelar: yang udah dicetak harus keliatan duluan. node-nya sendiri,
+    ; soalnya konstanta simd yang dikeluarin dari loop harus ditaruh sesudahnya
+    cmp dword [L(160)], 2
+    jne .no_flush
+    mov eax, [sweep]
+    or eax, [fu_id]
+    ND rcx, [rg_cur]
+    or eax, [rcx + RG_DEP]
+    test eax, eax
+    jnz .no_flush
+    mov ecx, O_FLUSH
+    call nd_new
+.no_flush:
     mov eax, [ver_no]
     mov [L(104)], eax
     mov ecx, 2

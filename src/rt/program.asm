@@ -308,6 +308,16 @@ CODE_AFTER_RODATA
 %else
     dd 0xA9BF0780, 0xA9BF0F82, 0xA9BF1784, 0xA9BF1F86   ; stp x0,x1 .. x6,x7, [x28, -16]!
     dd 0xA9BF378C, 0xA9BF3F8E                           ; stp x12,x13 x14,x15
+    %ifdef OS_WINDOWS
+    ; windows boleh ngerusak register simd: stp q0,q1 .. q6,q7 q16,q17 .. q28,q29
+        %assign i 0
+        %rep 15
+            %if i < 8 || i >= 16
+    dd 0xADBF0380 | (i + 1) << 10 | i
+            %endif
+            %assign i i + 2
+        %endrep
+    %endif
 %endif
     mov rbx, rsp
     and rsp, -16
@@ -324,6 +334,15 @@ CODE_AFTER_RODATA
     POP ebp
     POP ebp
 %else
+    %ifdef OS_WINDOWS
+        %assign i 28
+        %rep 15
+            %if i < 8 || i >= 16
+    dd 0xACC10380 | (i + 1) << 10 | i
+            %endif
+            %assign i i - 2
+        %endrep
+    %endif
     dd 0xA8C13F8E, 0xA8C1378C
     dd 0xA8C11F86, 0xA8C11784, 0xA8C10F82, 0xA8C10780
 %endif
