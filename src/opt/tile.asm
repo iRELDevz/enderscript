@@ -1030,6 +1030,50 @@ FUNC pk_row
 
 ; node ecx op, a edx, b r8d, bendera pk_pf -> eax. geseran: r8d-nya angka
 pk_op:
+    cmp dword [pk_pf], 0
+    jne .new
+    ; emitter cuma mau konstanta di operan kedua. dua-duanya konstanta: dihitung di sini aja
+    ND r9, edx
+    cmp byte [r9 + N_OP], O_CONST
+    jne .new
+    mov eax, [r9 + N_LO]
+    cmp ecx, O_SHL
+    je .f_shl
+    cmp ecx, O_SHR
+    je .f_shr
+    ND r9, r8d
+    cmp byte [r9 + N_OP], O_CONST
+    jne .turn
+    mov r9d, [r9 + N_LO]
+    cmp ecx, O_AND
+    je .f_and
+    cmp ecx, O_OR
+    je .f_or
+    cmp ecx, O_ADD
+    jne .new
+    add eax, r9d
+    jmp .f_ok
+.f_and:
+    and eax, r9d
+    jmp .f_ok
+.f_or:
+    or eax, r9d
+    jmp .f_ok
+.f_shl:
+    mov ecx, r8d
+    shl eax, cl
+    jmp .f_ok
+.f_shr:
+    mov ecx, r8d
+    shr eax, cl
+.f_ok:
+    mov ecx, eax
+    jmp mk_const
+.turn:
+    cmp ecx, O_OR
+    jne .new
+    xchg edx, r8d
+.new:
     push rbx
     push rsi
     mov ebx, edx
