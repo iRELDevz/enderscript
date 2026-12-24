@@ -4,6 +4,7 @@
 %define IFC_MAX 10
 %define IFJ_MAX 5
 %define IFJ_BODY 4
+%define IFK_MAX 4
 
 BSS
 ifc_cost resd 1
@@ -11,6 +12,8 @@ ifj_all  resd 1         ; 1 = loopnya (bakal) simd, isi if gabungan boleh mahal
 ifc_n    resd 1         ; simpanan ke array di dalam if-nya
 ifc_both resd 1         ; 1 = satu di tiap cabang, elemennya sama
 ifc_st   resb 4 * 24    ; node, cabang (1 = else), nilai lama, jangkauan
+ifk_n    resd 2         ; cek index di tiap cabang
+ifk_tab  resd 2 * IFK_MAX
 CODE
 
 ; ongkos kondisi ecx (node program) kalo dihitung terus, kepake apa ga. yang mahal: 100
@@ -216,6 +219,310 @@ if_line:
 .r:
     ret
 
+; if a and b[i] < c: S1 else: S2, yang kanan cuma boleh dihitung kalo yang kiri lolos. kalo S1 sama S2 cuma
+; beberapa simpanan dibangun jadi bertingkat:
+;   if a: (if b[i] < c: S1 else: S2) else: S2
+; if yang dalem tinggal milih nilai, jadi bisa dilebur if_flat. yang susah ditebak cpu itu yang dalem
+%define IP_STMTS 4              ; paling banyak segini statement tiap cabang
+%define IP_NODES 16             ; sama segini node di kondisinya
+%define IP_LEAVES 4
+
+BSS
+ip_nleaf resd 1
+ip_elem  resd 1                 ; 1 = kondisinya baca isi array
+ip_slot  resd 1                 ; yang diisi di dalamnya, sama banyaknya
+ip_nslot resd 1
+ip_n     resd 1
+; lanjutan: jenis, x, y, z. jenis 0: statement x..sebelum y. 1: kondisi kanannya node x, terus ke y / z
+ip_tab   resd 4 * (IP_LEAVES + 2)
+CODE
+
+; kondisi ecx boleh dibangun bertingkat? eax = banyak nodenya, 100 kalo ga boleh
+FUNC ip_scan
+    PART rbx, ecx
+    movzx eax, byte [rbx + V_KIND]
+    cmp eax, VK_AND
+    je .two
+    cmp eax, VK_OR
+    je .two
+    cmp eax, VK_ELEM
+    je .elem
+    cmp eax, VK_EXPR
+    je .expr
+    cmp eax, VK_CMP
+    je .cmp
+    cmp eax, VK_VAR
+    je .var
+    cmp eax, VK_INT
+    je .one
+    cmp eax, VK_BOOL
+    je .one
+    cmp eax, VK_FLT
+    je .one
+.no:
+    mov eax, 100
+    jmp .r
+.var:
+    call .text
+    je .no
+.one:
+    mov eax, 1
+    jmp .r
+.elem:
+    call .text
+    je .no
+    mov dword [ip_elem], 1
+    mov ecx, [rbx + V_DATA + 4]
+    call ip_scan
+    inc eax
+    jmp .cap
+.expr:
+    movzx eax, byte [rbx + V_NEG]
+    cmp eax, OP_MUL
+    ja .no
+    jmp .pair
+.cmp:
+    inc dword [ip_nleaf]
+    jmp .pair
+.two:
+    cmp dword [ip_nleaf], IP_LEAVES
+    ja .no
+.pair:
+    mov ecx, [rbx + V_DATA]
+    call ip_scan
+    mov esi, eax
+    mov ecx, [rbx + V_DATA + 4]
+    call ip_scan
+    lea eax, [rax + rsi + 1]
+.cap:
+    cmp eax, 100
+    jbe .r
+    mov eax, 100
+.r:
+    ENDF
+; variabel / array di node rbx isinya teks? z kalo iya
+.text:
+    mov ecx, [rbx + V_DATA]
+    VARP rcx, ecx
+    cmp word [rcx + VR_TYPE], TY_STR
+    ret
+
+; statement ecx..sebelum edx cuma simpanan angka, dan ga kebanyakan? eax = 1 kalo iya
+FUNC ip_body
+    mov ebx, ecx
+    mov edi, edx
+    xor r12d, r12d
+.l:
+    cmp ebx, edi
+    jae .yes
+    STMT rsi, ebx
+    mov ecx, ebx
+    inc ebx
+    call calls_in
+    test eax, eax
+    jnz .no
+    cmp dword [rsi + S_KIND], SK_IF
+    je .if
+    movzx eax, word [rsi + S_KIND]
+    cmp eax, SK_ASSIGN
+    je .set
+    cmp eax, SK_ASET
+    jne .no
+.set:
+    mov ecx, [rsi + S_VAR]
+    VARP rcx, ecx
+    cmp word [rcx + VR_TYPE], TY_STR
+    je .no
+    inc r12d
+    cmp r12d, IP_STMTS
+    jbe .l
+.no:
+    xor eax, eax
+    jmp .r
+.if:
+    ; sisa if_join: kondisinya udah pindah ke if di luarnya
+    mov eax, [rsi + S_PARTS]
+    mov rdx, [g_roots]
+    PART rcx, [rdx + rax * 4]
+    cmp byte [rcx + V_KIND], VK_BOOL
+    jne .no
+    cmp dword [rcx + V_DATA], 1
+    je .l
+    jmp .no
+.yes:
+    mov eax, 1
+.r:
+    ENDF
+
+; lanjutan baru: edx, r8d, r9d = isinya, ecx = jenisnya -> eax = nomornya
+ip_new:
+    mov eax, [ip_n]
+    inc dword [ip_n]
+    push rax
+    shl eax, 4
+    lea r10, [ip_tab]
+    add r10, rax
+    mov [r10], ecx
+    mov [r10 + 4], edx
+    mov [r10 + 8], r8d
+    mov [r10 + 12], r9d
+    pop rax
+    ret
+
+; if di statement ecx, cabang benarnya sampai edx, semuanya sampai r8d. eax = 1 kalo jadi dibangun bertingkat
+FUNC ip_try, 8
+    mov r12d, ecx
+    mov r13d, edx
+    mov r14d, r8d
+    mov dword [ip_nleaf], 0
+    mov dword [ip_elem], 0
+    call calls_in
+    test eax, eax
+    jnz .no
+    STMT rbx, r12d
+    mov eax, [rbx + S_PARTS]
+    mov rdx, [g_roots]
+    mov ebx, [rdx + rax * 4]
+    mov ecx, ebx
+    call ip_scan
+    cmp eax, IP_NODES
+    ja .no
+    cmp dword [ip_nleaf], IP_LEAVES
+    ja .no
+    cmp dword [ip_elem], 0
+    je .no
+    lea ecx, [r12d + 1]
+    mov edx, r13d
+    call ip_body
+    test eax, eax
+    jz .no
+    ; else-nya mulai sesudah statement else
+    mov r15d, r13d
+    cmp r13d, r14d
+    jae .no_else
+    inc r15d
+    mov ecx, r15d
+    mov edx, r14d
+    call ip_body
+    test eax, eax
+    jz .no
+.no_else:
+    lea ecx, [r12d + 1]
+    mov edx, r14d
+    mov r8d, -1
+    call scan_mod
+    mov [ip_slot], eax
+    mov [ip_nslot], edx
+    mov dword [ip_n], 0
+    xor ecx, ecx
+    lea edx, [r12d + 1]
+    mov r8d, r13d
+    call ip_new
+    mov esi, eax
+    xor ecx, ecx
+    mov edx, r15d
+    mov r8d, r14d
+    call ip_new
+    mov r8d, eax
+    mov edx, esi
+    mov ecx, ebx
+    call ip_cond
+    mov eax, 1
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+
+; kondisi ecx: kalo benar lanjut ke edx, kalo salah ke r8d
+FUNC ip_cond, 8
+    mov ebx, ecx
+    mov esi, edx
+    mov edi, r8d
+    PART rax, ecx
+    movzx r12d, byte [rax + V_KIND]
+    cmp r12d, VK_AND
+    je .pair
+    cmp r12d, VK_OR
+    jne .leaf
+.pair:
+    mov edx, 1
+    call cond_cost
+    cmp eax, 12
+    jbe .leaf
+    mov ecx, 1
+    mov edx, ebx
+    mov r8d, esi
+    mov r9d, edi
+    call ip_new
+    PART rcx, ebx
+    mov ecx, [rcx + V_DATA]
+    mov edx, eax
+    mov r8d, edi
+    cmp r12d, VK_AND
+    je .left
+    mov edx, esi
+    mov r8d, eax
+.left:
+    call ip_cond
+    jmp .r
+.leaf:
+    mov eax, [bl_line]
+    mov [L(0)], eax
+    mov ecx, ebx
+    call b_cond
+    mov ecx, eax
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .branch
+    cmp dword [rax + N_LO], 0
+    jne .known
+    mov esi, edi
+.known:
+    mov ecx, esi
+    call .go
+    jmp .r
+.branch:
+    mov edx, [ip_nslot]
+    mov r8d, [ip_slot]
+    call b_if
+    mov ecx, esi
+    call .go
+    call b_else
+    mov eax, [L(0)]
+    mov [bl_line], eax
+    mov ecx, edi
+    call .go
+    call b_endif
+.r:
+    ENDF
+; jalanin lanjutan ecx
+.go:
+    shl ecx, 4
+    lea rax, [ip_tab]
+    add rax, rcx
+    mov ecx, [rax + 4]
+    mov edx, [rax + 8]
+    cmp dword [rax], 0
+    jne .go_right
+    cmp ecx, edx
+    jae .go_r
+    jmp b_range
+.go_right:
+    push rbx
+    mov r8d, [rax + 12]
+    PART rbx, ecx
+    push rdx
+    push r8
+    call if_line
+    pop r8
+    pop rdx
+    mov ecx, [rbx + V_DATA + 4]
+    call ip_cond
+    pop rbx
+.go_r:
+    ret
+
 ; buang node rcx dari daftar
 nd_unlink:
     mov eax, [rcx + N_PREV]
@@ -234,11 +541,152 @@ flt_node:
     IS_FLT rcx
     ret
 
+; node eax sama edx pasti sama isinya? eax = 1 kalo iya. yang satu di cabang benar, yang satu di cabang salah,
+; jadi hitungan yang kembar nodenya bisa beda
+FUNC same_val
+    push rdx
+    push rdx
+    call strip
+    mov esi, eax
+    mov rbx, rcx
+    pop rax
+    pop rax
+    call strip
+    cmp eax, esi
+    je .yes
+    movzx eax, byte [rbx + N_OP]
+    cmp al, [rcx + N_OP]
+    jne .no
+    mov edx, [rbx + N_LO]
+    cmp eax, O_CONST
+    je .const
+    cmp eax, O_ADD
+    jb .no
+    cmp eax, O_MUL
+    ja .no
+    mov rdi, rcx
+    mov eax, [rbx + N_A]
+    mov edx, [rdi + N_A]
+    call same_val
+    test eax, eax
+    jz .r
+    mov eax, [rbx + N_B]
+    mov edx, [rdi + N_B]
+    call same_val
+    jmp .r
+.const:
+    cmp edx, [rcx + N_LO]
+    je .yes
+.no:
+    xor eax, eax
+    jmp .r
+.yes:
+    mov eax, 1
+.r:
+    ENDF
+
+; cek index di if (marker ecx, endif edx): kalo dua cabangnya ngecek yang sama persis, cukup sekali di luar.
+; eax = 0 kalo ada yang beda, atau ga ada cek sama sekali
+FUNC if_checks
+    mov r12d, edx
+    xor r13d, r13d                  ; 1 = lagi di else
+    lea rdi, [ifk_n]
+    mov dword [rdi], 0
+    mov dword [rdi + 4], 0
+    mov ebx, ecx
+.l:
+    add rbx, [ir]
+    mov ebx, [rbx + N_NEXT]
+    cmp ebx, r12d
+    je .listed
+    ND rcx, ebx
+    movzx eax, byte [rcx + N_OP]
+    cmp eax, O_ELSE
+    jne .chk
+    mov r13d, 1
+    jmp .l
+.chk:
+    cmp eax, O_CHECK
+    jne .l
+    cmp word [rcx + N_AUX], 0
+    jne .no
+    mov eax, [rdi + r13 * 4]
+    cmp eax, IFK_MAX
+    jae .no
+    inc dword [rdi + r13 * 4]
+    lea eax, [rax + rax]
+    add eax, r13d
+    lea rdx, [ifk_tab]
+    mov [rdx + rax * 4], ebx
+    jmp .l
+.listed:
+    mov r12d, [rdi]
+    cmp r12d, [rdi + 4]
+    jne .no
+    lea rsi, [ifk_tab]
+.same:
+    test r12d, r12d
+    jz .yes
+    ND rbx, [rsi]
+    ND rcx, [rsi + 4]
+    mov eax, [rbx + N_C]
+    cmp eax, [rcx + N_C]
+    jne .no
+    mov eax, [rbx + N_A]
+    mov edx, [rcx + N_A]
+    call same_val
+    test eax, eax
+    jz .r
+    add rsi, 8
+    dec r12d
+    jmp .same
+.yes:
+    mov eax, [rdi]
+    jmp .r
+.no:
+    mov dword [rdi], 0
+    xor eax, eax
+.r:
+    ENDF
+
+; cek index ebx (alamat rbx) punya if yang lagi dilebur, kondisinya node edx. yang di cabang benar dipake terus,
+; barisnya nyimpen dua-duanya. eax = 0 kalo node ini dibuang (yang di else)
+if_check:
+    mov ecx, [ifk_n]
+    lea r8, [ifk_tab]
+.l:
+    mov eax, [r8 + 4]
+    add rax, [ir]
+    cmp rax, rbx
+    je .drop
+    mov r9d, [r8]
+    add r9, [ir]
+    add r8, 8
+    cmp r9, rbx
+    je .keep
+    dec ecx
+    jnz .l
+.drop:
+    xor eax, eax
+    ret
+.keep:
+    mov eax, [rax + N_D]
+    cmp eax, [rbx + N_D]
+    je .one_line
+    mov [rbx + N_HI], eax
+    mov [rbx + N_B], edx
+    mov word [rbx + N_AUX], 1
+.one_line:
+    mov eax, 1
+    ret
+
 ; ongkos node rbx. eax >= 100 kalo ga boleh dihitung di luar cabangnya
 node_cost:
     movzx eax, byte [rbx + N_OP]
     cmp eax, O_ARG
     je .zero
+    cmp eax, O_CHECK
+    je .check
     cmp eax, O_ELSE
     je .zero
     cmp eax, O_PI
@@ -272,6 +720,11 @@ node_cost:
 .mul:
     mov eax, 2
     ret
+.check:
+    cmp dword [ifk_n], 0
+    je .no
+    mov eax, 1
+    ret
 .store:
     ; milih pecahan tanpa lompat belum ada
     mov eax, [rbx + N_B]
@@ -297,25 +750,48 @@ node_cost:
     mov eax, [rbx + N_A]
     test eax, eax
     jz .load_ok
-    push rdx
-    call strip
-    pop rdx
+    ; udah dicek sebelum if-nya: aman juga
+.load_pi:
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_PI
+    jne .load_raw
+    mov eax, [rcx + N_RG]
+    add rax, [ir]
+    cmp byte [rax + RG_OPEN], 0
+    je .load_deep
+    call .load_in
+    jz .load_ok
+.load_deep:
+    mov eax, [rcx + N_A]
+    jmp .load_pi
+.load_raw:
     mov eax, [rcx + N_RG]
     add rax, [ir]
     cmp byte [rax + RG_OPEN], 0
     je .no
-    mov eax, [rcx + N_LO]
-    add eax, [rbx + N_D]
-    jo .no
-    cmp eax, 1
-    jl .no
-    mov eax, [rcx + N_HI]
-    add eax, [rbx + N_D]
-    jo .no
-    cmp eax, edx
-    jg .no
+    call .load_in
+    jnz .no
 .load_ok:
     mov eax, 2
+    ret
+; index rcx + tambahannya pasti 1..edx? z kalo iya
+.load_in:
+    mov eax, [rcx + N_LO]
+    add eax, [rbx + N_D]
+    jo .li_no
+    cmp eax, 1
+    jl .li_r
+    mov eax, [rcx + N_HI]
+    add eax, [rbx + N_D]
+    jo .li_no
+    cmp eax, edx
+    jg .li_r
+    cmp eax, eax
+.li_r:
+    ret
+.li_no:
+    mov eax, 1
+    test eax, eax
     ret
 .no:
     mov eax, 100
@@ -586,11 +1062,14 @@ FUNC if_flat, 16
     ND rdi, eax
     mov [L(0)], rbx
     mov [L(8)], eax
+    mov ecx, eax
+    mov edx, r14d
+    call if_checks
     mov dword [ifc_cost], 0
     ; gabungan if: syarat luarnya bisa aja jarang bener
     mov r15d, IFC_MAX
-    cmp word [rdi + N_AUX], 0
-    je .limit
+    cmp word [rdi + N_AUX], 1
+    jne .limit
     cmp dword [ifj_all], 0
     jne .limit
     mov r15d, IFJ_BODY
@@ -677,9 +1156,21 @@ FUNC if_flat, 16
     je .drop
     cmp eax, O_STORE
     je .drop
+    cmp eax, O_CHECK
+    je .check
     mov ecx, [rg_cur]
     mov [rbx + N_RG], ecx
     call nd_rerange
+    jmp .move_n
+.check:
+    mov ecx, [L(8) + 16]
+    add rcx, [ir]
+    mov edx, [rcx + N_A]
+    call if_check
+    test eax, eax
+    jz .drop
+    mov ecx, [rg_cur]
+    mov [rbx + N_RG], ecx
     jmp .move_n
 .drop:
     mov rcx, rbx
@@ -704,6 +1195,11 @@ FUNC if_flat, 16
 .late_ok:
     pop rdi
     pop rdi
+    ; simpanannya duluan: milih nilainya bisa pake flag perbandingannya langsung, sebelum ketimpa tambah kurang
+    mov ecx, [L(8)]
+    add rcx, [ir]
+    mov ecx, [rcx + N_A]
+    call put_stores
     mov rbx, [L(0)]
     xor esi, esi
 .sel:
@@ -737,10 +1233,6 @@ FUNC if_flat, 16
     inc esi
     jmp .sel
 .done:
-    mov ecx, [L(8)]
-    add rcx, [ir]
-    mov ecx, [rcx + N_A]
-    call put_stores
     sub qword [cf_top], CF_SIZE
     mov eax, 1
     jmp .r

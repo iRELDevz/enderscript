@@ -232,6 +232,25 @@ chr_label:
     mov [rcx + 8], edx
     ret
 
+; label buat cek index rbx -> eax. yang barisnya ada dua milih dulu di jalur lambatnya
+chk_label:
+    cmp word [rbx + N_AUX], 0
+    jne .two
+    mov ecx, 1
+    mov edx, [rbx + N_D]
+    jmp stub_label
+.two:
+    call chr_label
+    push rax
+    push rcx
+    mov ecx, 1
+    mov edx, [rbx + N_HI]
+    call stub_label
+    pop rcx
+    mov [rcx + 4], eax
+    pop rax
+    ret
+
 ; ---- konstanta di register
 
 ; edx = angka -> eax = register yang isinya angka itu, -1 kalo ga ada
@@ -742,7 +761,20 @@ FUNC emit_unit, 16
     ND rbx, [rsi + 8]
     cmp byte [rbx + N_OP], O_STRADD
     je .cs_add
+    cmp byte [rbx + N_OP], O_CHECK
+    je .cs_check
     call c_chr_slow
+    jmp .cs_back
+.cs_check:
+    ; barisnya tergantung cabang yang mana
+    mov ecx, 1
+    mov edx, [rbx + N_D]
+    call stub_label
+    mov r13d, eax
+    mov ecx, [rbx + N_B]
+    call c_cond
+    mov ecx, r13d
+    call c_jcc
     jmp .cs_back
 .cs_add:
     call c_effect.add_slow
@@ -1160,11 +1192,18 @@ FUNC emit_node, 32
     je .self
     add rcx, [ir]
     movzx eax, byte [rcx + N_OP]
+    movzx r8d, word [rcx + N_AUX]
     mov ecx, [rcx + N_NEXT]
     cmp eax, O_ENDBLK
     je .br_near
     cmp eax, O_ENDIF
     je .br_near
+    cmp eax, O_ENDLOOP
+    jne .br_far
+    ; loop yang ga pernah muter balik: ujungnya ga ada isinya
+    test r8d, r8d
+    jnz .br_near
+.br_far:
     call .br_target
     call c_jmp
     jmp .self
@@ -1200,8 +1239,19 @@ FUNC emit_node, 32
     mov [rbx + N_HI], eax
     test eax, eax
     jnz .loop_top
+    ; ga pernah muter balik: ga usah diratain
+    mov eax, [rbx + N_B]
+    add rax, [ir]
+    mov eax, [rax + N_PREV]
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_ENDLOOP
+    jne .loop_go
+    cmp word [rax + N_AUX], 0
+    jne .loop_put
+.loop_go:
     mov ecx, esi
     call c_align
+.loop_put:
     mov ecx, [rbx + N_LO]
     call put_label
     jmp .self
@@ -1325,9 +1375,6 @@ FUNC emit_node, 32
     jne .exit_plain
     mov [L(4)], ecx
     ; kondisinya dihitung duluan, salinan ga ngerusak flag
-    mov ecx, [rbx + N_A]
-    call c_cond
-    mov [L(8)], eax
     mov eax, [mv_n]
     mov [L(12)], eax
     mov ecx, [L(4)]
@@ -1345,17 +1392,16 @@ FUNC emit_node, 32
     jne .tail_moves
 .tail_top:
     mov ecx, edx
-    mov eax, [L(8)]
-    xor eax, 1
-    call c_jcc
+    xor r8d, r8d
+    call .branch
     jmp .tail_exit
 .tail_moves:
     ; jcc keluar; salinan; jmp atas; keluar:
     cmp dword [L(12)], 0
     jne .tail_both
     mov ecx, [L(0)]
-    mov eax, [L(8)]
-    call c_jcc
+    mov r8d, 1
+    call .branch
     call do_moves
     mov ecx, [L(16)]
     call c_jmp
@@ -1364,8 +1410,8 @@ FUNC emit_node, 32
     call new_label
     mov [L(20)], eax
     mov ecx, eax
-    mov eax, [L(8)]
-    call c_jcc
+    mov r8d, 1
+    call .branch
     call do_moves
     mov ecx, [L(16)]
     call c_jmp
@@ -1381,12 +1427,11 @@ FUNC emit_node, 32
     mov eax, edi
     jmp .ret
 .exit_plain:
-    mov ecx, [rbx + N_A]
-    call c_cond
-    mov ecx, [L(0)]
     cmp dword [mv_n], 0
     jne .exit_moves
-    call c_jcc
+    mov ecx, [L(0)]
+    mov r8d, 1
+    call .branch
     mov eax, r14d
     jmp .ret
 .exit_moves:
@@ -1395,7 +1440,6 @@ FUNC emit_node, 32
     add rcx, [ir]
     cmp dword [rcx + RG_DEP], 0
     je .exit_near
-    mov edi, eax
     call new_label
     mov ecx, eax
     mov eax, [xst_n]
@@ -1407,18 +1451,16 @@ FUNC emit_node, 32
     mov [rax + 4], edx
     mov edx, [L(0)]
     mov [rax + 8], edx
-    mov eax, edi
-    call c_jcc
+    mov r8d, 1
+    call .branch
     mov eax, r14d
     jmp .ret
 .exit_near:
-    xor eax, 1
-    mov edi, eax
     call new_label
     mov [L(20)], eax
     mov ecx, eax
-    mov eax, edi
-    call c_jcc
+    xor r8d, r8d
+    call .branch
     call do_moves
     mov ecx, [L(0)]
     call c_jmp
@@ -1433,14 +1475,13 @@ FUNC emit_node, 32
     call new_label
     mov [rbx + N_LO], eax           ; label endif
     ; cabang benar kosong total: langsung lompat ke ujung
-    mov ecx, [rbx + N_A]
-    call c_cond
     cmp r12d, [rbx + N_B]
     jne .if_then
     cmp dword [mv_n], 0
     jne .if_then
     mov ecx, [rbx + N_LO]
-    call c_jcc
+    mov r8d, 1
+    call .branch
     mov ecx, [rbx + N_W]
     call put_label
     mov eax, [rbx + N_B]
@@ -1454,9 +1495,9 @@ FUNC emit_node, 32
     mov eax, [rbx + N_B]
     jmp .ret
 .if_then:
-    xor eax, 1
     mov ecx, [rbx + N_W]
-    call c_jcc
+    xor r8d, r8d
+    call .branch
     ; else sama endif perlu tau labelnya
     mov eax, [rbx + N_B]
     add rax, [ir]
@@ -1491,8 +1532,8 @@ FUNC emit_node, 32
     test eax, eax
     jnz .else_label
     mov ecx, [rbx + N_B]
-    add rcx, [ir]
-    mov ecx, [rcx + N_W]
+    call jump_end
+    mov ecx, eax
     call c_jmp
 .else_label:
     mov ecx, [rbx + N_W]
@@ -1504,6 +1545,112 @@ FUNC emit_node, 32
     call put_label
     jmp .self
 .ret:
+    ENDF
+; lompat ke label ecx kalo kondisi if rbx benar (r8d = 1) / salah (0)
+.branch:
+    mov edx, [rbx + N_A]
+    jmp c_branch
+
+; lompatan ke endif ecx -> eax = label. kalo di sana cuma ada lompatan lagi, langsung ke tujuan akhirnya
+FUNC jump_end
+    mov ebx, ecx
+.l:
+    add rbx, [ir]
+    mov edi, [rbx + N_W]
+.next:
+    mov ecx, [rbx + N_NEXT]
+    call gather
+    cmp dword [mv_n], 0
+    jne .r
+    mov ebx, eax
+    add rbx, [ir]
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_ENDIF
+    je .next
+    cmp eax, O_ELSE
+    jne .r
+    mov ebx, [rbx + N_B]
+    jmp .l
+.r:
+    mov eax, edi
+    ENDF
+
+; lompat ke label ecx kalo kondisi edx benar (r8d = 1) / salah (0)
+FUNC c_branch
+    mov esi, ecx
+    mov edi, edx
+    mov r12d, r8d
+    mov ebx, edi
+.look:
+    add rbx, [ir]
+    movzx r13d, byte [rbx + N_OP]
+    test byte [rbx + N_FL], FL_FUSE
+    jz .plain
+    cmp r13d, O_CMP
+    je .cmp
+    cmp r13d, O_AND
+    je .gate
+    cmp r13d, O_OR
+    jne .plain
+.gate:
+    cmp word [rbx + N_AUX], CH_MARK
+    jne .plain
+    ; and: satu aja salah udah pasti salah. or: satu aja benar udah pasti benar
+    sub r13d, O_AND
+    cmp r12d, r13d
+    jne .all
+    mov r14d, esi
+    call .first
+    call .last
+    jmp .r
+    ; harus sampai yang terakhir. yang gagal di tengah nyambung ke instruksi sesudahnya
+.all:
+    call new_label
+    mov r14d, eax
+    call .first
+    call .last
+    mov ecx, r14d
+    call put_label
+    jmp .r
+.first:
+    mov ecx, r14d
+    mov edx, [rbx + N_A]
+    mov r8d, r13d
+    jmp c_branch
+.last:
+    mov ecx, esi
+    mov edx, [rbx + N_B]
+    mov r8d, r12d
+    jmp c_branch
+.cmp:
+    ; (rantai) == 0
+    cmp word [rbx + N_AUX], C_NE
+    ja .plain
+    mov ecx, [rbx + N_A]
+    add rcx, [ir]
+    cmp word [rcx + N_AUX], CH_MARK
+    jne .plain
+    test byte [rcx + N_FL], FL_FUSE
+    jz .plain
+    cmp byte [rcx + N_OP], O_AND
+    je .under
+    cmp byte [rcx + N_OP], O_OR
+    jne .plain
+.under:
+    movzx eax, word [rbx + N_AUX]
+    xor eax, 1
+    xor r12d, eax
+    mov ebx, [rbx + N_A]
+    mov edi, ebx
+    jmp .look
+.plain:
+    mov ecx, edi
+    call c_cond
+    xor eax, 1
+    xor eax, r12d
+    mov ecx, esi
+    call c_jcc
+.r:
     ENDF
 
 ; ---- bagi

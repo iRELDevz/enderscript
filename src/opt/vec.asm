@@ -876,8 +876,12 @@ FUNC vx_scan
     cmp eax, O_STORE
     je .p1_store
     cmp eax, O_CHECK
-    je .p1_ok
+    je .p1_chk
     cmp eax, O_DIVCHK
+    jne .no
+    jmp .p1_ok
+.p1_chk:
+    cmp word [rbx + N_AUX], 0
     jne .no
 .p1_ok:
     mov eax, esi
@@ -2988,6 +2992,71 @@ FUNC vec_flip
     cmp eax, VC_REV
 .o_r:
     ret
+
+; putaran loop vx_* yang udah jalan boleh diulang? eax = 1 kalo iya: isinya cuma ngisi array, ga ada nilai
+; yang dibawa antar putaran, dan array yang diisi ga dibaca. jadi diulang berapa kali juga hasilnya sama
+FUNC vec_redo
+    call vx_scan
+    test eax, eax
+    jz .no
+    mov esi, [vx_mark]
+.l:
+    call vstep
+    je .yes
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_PHI
+    je .phi
+    cmp eax, O_PUREEND
+    jbe .l
+    cmp eax, O_ARG
+    je .l
+    ; jalan keluarnya cuma yang di ujung putaran
+    cmp eax, O_IF
+    je .if
+    cmp eax, O_ELSE
+    je .l
+    cmp eax, O_ENDIF
+    je .l
+    cmp eax, O_BR
+    je .l
+    cmp eax, O_STORE
+    jne .no
+    cmp word [rbx + N_AUX], 0
+    jne .no
+    mov edi, [rbx + N_C]
+    mov r12d, esi
+    mov esi, [vx_mark]
+.read:
+    call vstep
+    je .next
+    cmp byte [rbx + N_OP], O_LOAD
+    jne .read
+    cmp [rbx + N_C], edi
+    jne .read
+    jmp .no
+.next:
+    mov esi, r12d
+    jmp .l
+.if:
+    mov eax, [rbx + N_A]
+    cmp eax, [vx_cmp]
+    je .l
+    jmp .no
+.phi:
+    ND rcx, [vx_mark]
+    cmp [rcx + N_C], esi
+    je .l
+    mov eax, esi
+    call vent
+    test dword [rax], VF_LIVE
+    jz .l
+.no:
+    xor eax, eax
+    jmp .r
+.yes:
+    mov eax, 1
+.r:
+    ENDF
 
 ; ubah loop di vx_* jadi lajur ecx byte. eax = 1 kalo jadi
 FUNC vec_apply, 16
