@@ -1,0 +1,1 @@
+text_len_assign.es:2:3: syntax error: unknown type 'len', expected int, float, str, or bool
