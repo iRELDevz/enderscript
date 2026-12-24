@@ -2834,6 +2834,13 @@ FUNC b_ifstmt, 32
     call b_endif
     jmp .r
 .jumps:
+    ; isinya cuma beberapa simpanan: dibangun bertingkat
+    mov ecx, r13d
+    mov edx, r14d
+    mov r8d, r15d
+    call ip_try
+    test eax, eax
+    jnz .r
     ; and/or panjang atau yang urutannya penting: pakai lompatan
     mov ecx, r13d
     call calls_in

@@ -97,7 +97,10 @@
 %define O_VREV    42    ; urutan lajur a dibalik
 
 %define O_ARG     43    ; a = nilai, b = phi, c = arg berikutnya dari phi yang sama
-%define O_IF      44    ; a = kondisi, b = else
+%define O_IF      44    ; a = kondisi, b = else. aux 1: dari if_join, atau IFH_*
+%define IFH_NO    8     ; hampir pasti salah
+%define IFH_YES   9     ; hampir pasti benar
+%define CH_MARK   0x5C  ; aux and / or yang udah FL_FUSE: dites satu-satu, langsung lompat begitu ketauan
 %define O_ELSE    45    ; b = endif
 %define O_ENDIF   46
 %define O_LOOP    47    ; a = nilai counter terakhir, b = exit, c = phi counter, d = langkah
@@ -109,6 +112,7 @@
 %define O_STOREV  53    ; a = nilai, c = variabel
 %define O_STORE   54    ; a = index, b = nilai, c = variabel, d = tambahan index. x86, aux 1 / 2: isinya ditambah / dikurangin b
 %define O_CHECK   55    ; a = index, c = jumlah elemen, d = baris
+                        ; aux 1: punya dua cabang if yang udah dilebur. b ga nol: baris d, b nol: baris hi
 %define O_DIVCHK  56    ; a = yang ga boleh nol, d = baris. c = pesannya: bagi nol, atau GD_*. a simd: tiap lajur dicek
 %define GD_STEP 1       ; langkah range
 %define GD_LONG 2       ; range kepanjangan

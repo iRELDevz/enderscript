@@ -201,7 +201,7 @@ use_tab:
     db 1, 1                         ; vsplat vsum
     db 7, 3, 1, 3, 3, 1, 7, 1       ; input streq vlast vacc vmm vrot vdot vrev
     db 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 ; arg if else endif loop endloop exit block endblk br
-    db 1, 3, 1, 1                   ; storev store check divchk
+    db 1, 3, 3, 1                   ; storev store check divchk
     db 0, 1, 1, 1, 1, 3, 1, 3       ; ptext pint pbool pstr strset strcpy instr fill
     db 1, 0, 0, 3, 1                ; ret deep flush stradd strrep
     times 128 - ($ - use_tab) db 0
@@ -1018,6 +1018,99 @@ FUNC ra_twin, 24
     inc eax
     ret
 
+; kondisi ecx hampir selalu edx (0 / 1). kalo itu artinya semua bagiannya juga selalu sama, dites satu-satu aja:
+; cpu-nya ga bakal salah tebak, dan ga usah dikumpulin dulu di register. eax = 1 kalo jadi
+FUNC ra_chain
+    mov esi, edx
+    ND rbx, ecx
+    test byte [rbx + N_FL], FL_VEC
+    jnz .no
+    cmp dword [rbx + N_USE], 1
+    jne .no
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_CMP
+    je .cmp
+    ; 'and' yang benar atau 'or' yang salah
+    mov ecx, O_OR
+    sub ecx, esi
+    cmp eax, ecx
+    jne .no
+    mov eax, [rbx + N_A]
+    call .bool
+    jnz .no
+    mov eax, [rbx + N_B]
+    call .bool
+    jnz .no
+    or byte [rbx + N_FL], FL_FUSE
+    mov word [rbx + N_AUX], CH_MARK
+    mov edi, [rbx + N_A]
+    call .leaf
+    mov edi, [rbx + N_B]
+    call .leaf
+    jmp .yes
+    ; dibanding nol
+.cmp:
+    movzx eax, word [rbx + N_AUX]
+    cmp eax, C_NE
+    ja .no
+    ND rcx, [rbx + N_B]
+    cmp byte [rcx + N_OP], O_CONST
+    jne .no
+    cmp dword [rcx + N_LO], 0
+    jne .no
+    mov edx, eax
+    xor edx, 1
+    xor edx, esi
+    mov ecx, [rbx + N_A]
+    call ra_chain
+    test eax, eax
+    jz .no
+    or byte [rbx + N_FL], FL_FUSE
+.yes:
+    mov eax, 1
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+; node eax isinya cuma 0 / 1? z kalo iya
+.bool:
+    ND rcx, eax
+    mov eax, [rcx + N_LO]
+    cmp byte [rcx + N_OP], O_FCMP
+    je .b_r
+    cmp byte [rcx + N_OP], O_CONST
+    je .b_no
+    test byte [rcx + N_FL], FL_VEC
+    jnz .b_r
+    or eax, [rcx + N_HI]
+    cmp eax, 1
+.b_r:
+    ret
+.b_no:
+    test rcx, rcx
+    ret
+.leaf:
+    mov ecx, edi
+    mov edx, esi
+    call ra_chain
+    test eax, eax
+    jnz .l_r
+    ND rcx, edi
+    movzx eax, byte [rcx + N_OP]
+    cmp eax, O_FCMP
+    je .l_cmp
+    cmp eax, O_CMP
+    jne .l_r
+.l_cmp:
+    inc dword [rcx + N_MAP]
+    mov eax, [rcx + N_MAP]
+    cmp eax, [rcx + N_USE]
+    jne .l_r
+    or byte [rcx + N_FL], FL_FUSE
+.l_r:
+    ret
+
 ; buang yang ga kepake dari daftar, gabung perbandingan ke pemakainya, kasih nomor posisi
 FUNC ra_clean
     mov esi, H_FIRST
@@ -1191,11 +1284,37 @@ FUNC ra_clean
     jz .c2_start
     movzx eax, byte [rbx + N_OP]
     cmp eax, O_IF
-    je .c_use
+    je .c_if
     cmp eax, O_DIVCHK
     je .c_chk
     cmp eax, O_SEL
     jne .c1
+    jmp .c_use
+.c_if:
+    movzx edx, word [rbx + N_AUX]
+    cmp edx, IFH_NO
+    jae .c_sure
+    ; keluar dari loop: cuma sekali, jadi anggep aja selalu salah
+    mov edx, IFH_NO
+    mov ecx, [rbx + N_NEXT]
+.c_br:
+    ND rcx, ecx
+    cmp byte [rcx + N_OP], O_BR
+    je .c_exit
+    cmp byte [rcx + N_OP], O_ARG
+    jne .c_use
+    mov ecx, [rcx + N_NEXT]
+    jmp .c_br
+.c_exit:
+    ND rcx, [rcx + N_B]
+    cmp byte [rcx + N_OP], O_LOOP
+    jne .c_use
+.c_sure:
+    and edx, 1
+    mov ecx, [rbx + N_A]
+    call ra_chain
+    test eax, eax
+    jnz .c1
 .c_use:
     mov ecx, [rbx + N_A]
     add rcx, [ir]
@@ -1248,6 +1367,53 @@ FUNC ra_clean
     mov [rcx + N_AUX], dx
     jmp .c1
 .c2_start:
+    ; c ? x : x + 1 = (x + 1) - c, dan c ? x : x - 1 = (x - 1) + c, asal c-nya emang udah jadi angka 0 / 1.
+    ; x-nya jadi ga usah nunggu lompatan atau dites lagi
+    mov esi, H_FIRST
+.s1:
+    call .step
+    jz .s_done
+    cmp byte [rbx + N_OP], O_SEL
+    jne .s1
+    test byte [rbx + N_FL], FL_VEC
+    jnz .s1
+    ND rdx, [rbx + N_A]
+    test byte [rdx + N_FL], FL_FUSE | FL_VEC
+    jnz .s1
+    movzx eax, byte [rdx + N_OP]
+    cmp eax, O_CMP
+    je .s_bool
+    cmp eax, O_FCMP
+    jne .s1
+.s_bool:
+    ND rcx, [rbx + N_C]
+    cmp byte [rcx + N_OP], O_ADD
+    jne .s1
+    mov eax, [rbx + N_B]
+    cmp [rcx + N_A], eax
+    jne .s1
+    ND r8, eax
+    ND rdx, [rcx + N_B]
+    cmp byte [rdx + N_OP], O_CONST
+    jne .s1
+    mov edx, [rdx + N_LO]
+    mov eax, O_SUB
+    cmp edx, 1
+    je .s_go
+    mov eax, O_ADD
+    cmp edx, -1
+    jne .s1
+.s_go:
+    dec dword [r8 + N_USE]
+    mov [rbx + N_OP], al
+    mov eax, [rbx + N_A]
+    mov ecx, [rbx + N_C]
+    mov [rbx + N_A], ecx
+    mov [rbx + N_B], eax
+    xor eax, eax
+    mov [rbx + N_C], eax
+    jmp .s1
+.s_done:
     ; tambah yang bisa nyatu jadi satu instruksi
     mov esi, H_FIRST
 .c3:

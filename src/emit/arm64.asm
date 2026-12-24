@@ -1952,9 +1952,7 @@ FUNC c_effect, 16
     jmp .r
 
 .check:
-    mov ecx, 1
-    mov edx, [rbx + N_D]
-    call stub_label
+    call chk_label
     mov r13d, eax
     mov r14d, [rbx + N_C]
     mov ecx, esi

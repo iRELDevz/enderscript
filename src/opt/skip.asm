@@ -822,6 +822,54 @@ FUNC sk_exit
     mov [ins_at], r12d
     test eax, eax
     jz .r                           ; berubah pikiran: loopnya dibiarin
+    call sk_block
+.r:
+    ENDF
+
+; loop vx_* cuma jalan sekali dan udah ditutup: jadi blok biasa. keluarnya cuma lewat vx_cmp di ujung
+FUNC sk_once
+    xor eax, eax
+    mov [sk_num], eax
+    mov [sk_side], eax
+    mov esi, [vx_mark]
+.l:
+    call vstep
+    je .r
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_PHI
+    je .phi
+    cmp eax, O_IF
+    jne .l
+    mov eax, [rbx + N_A]
+    cmp eax, [vx_cmp]
+    jne .l
+    mov [sk_if], esi
+.br:
+    mov esi, [rbx + N_NEXT]
+    ND rbx, esi
+    cmp byte [rbx + N_OP], O_ARG
+    je .br
+    mov [sk_br], esi
+    call sk_block
+.r:
+    ENDF
+.phi:
+    mov eax, [rbx + N_B]
+    cmp eax, [vx_mark]
+    jne .l
+    mov eax, [rbx + N_RG]
+    mov [sk_rg], eax
+    ND rcx, [rbx + N_A]
+    mov eax, [rcx + N_A]
+    mov [rbx + N_POS], eax
+    call strip
+    cmp byte [rcx + N_OP], O_CONST
+    jne .l
+    mov dword [sk_num], 1
+    jmp .l
+
+; loop vx_* dipotong di jalan keluar sk_if / sk_br. nilai awal phi-nya ada di N_POS
+FUNC sk_block
     mov esi, [vx_mark]
 .p:
     call vstep
