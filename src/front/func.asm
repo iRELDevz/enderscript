@@ -756,6 +756,18 @@ FUNC fn_next
 .close:
     dec eax
     FNP rbx, eax
+    mov ecx, [rbx + FN_STMT]
+    call lf_want
+    test eax, eax
+    jz .closed
+    mov eax, dword [g_nvars]
+    mov [rbx + FN_SPARE], eax
+%rep 5
+    mov ecx, [rbx + FN_TOK]
+    mov edx, TY_INT
+    call var_anon
+%endrep
+.closed:
     mov rax, [g_nvars]
     mov [rbx + FN_VHI], eax
     mov eax, [g_ncalls]
@@ -1022,6 +1034,18 @@ FUNC fn_graph
     jmp .idle
 .counted:
     call rec_all
+    ; return yang bisa jadi break biasa
+    xor ebx, ebx
+.tails:
+    cmp ebx, dword [g_nfn]
+    jae .tailed
+    FNP rax, ebx
+    mov ecx, [rax + FN_STMT]
+    call fn_tail
+    inc ebx
+    jmp .tails
+.tailed:
+    call lp_fold
     ; variabel program yang disentuh fungsi dikasih nomor bit
     mov rcx, [g_nvars]
     inc rcx
@@ -1250,6 +1274,111 @@ FUNC fn_graph
     or [rdx], eax
 .sb_r:
     ret
+
+; loop yang jadi ujung fungsi (def-nya statement ecx): return di dalamnya sama aja kayak break
+FUNC fn_tail
+    mov r12d, ecx
+    STMT r13, ecx
+    test word [r13 + S_MODE], 2
+    jz .r
+    inc ecx
+    mov edx, [r13 + S_PIECES]
+    call .block
+    ; masih ada return yang lompat?
+    mov ecx, r12d
+    mov edx, [r13 + S_PIECES]
+.left:
+    inc ecx
+    cmp ecx, edx
+    jae .none
+    STMT rax, ecx
+    cmp word [rax + S_KIND], SK_BREAK
+    jne .left
+    cmp word [rax + S_MODE], 0
+    je .left
+    cmp [rax + S_VAR], r12d
+    jne .left
+    jmp .r
+.none:
+    movzx eax, word [r13 + S_MODE]
+    and eax, ~2
+    mov [r13 + S_MODE], ax
+.r:
+    ENDF
+; statement ecx..edx ada di ujung: cari yang paling belakang
+.block:
+    cmp ecx, edx
+    jae .b_r
+.b_l:
+    mov esi, ecx
+    STMT rax, ecx
+    inc ecx
+    movzx r8d, word [rax + S_KIND]
+    cmp r8d, SK_IF
+    je .b_skip
+    cmp r8d, SK_FOR
+    je .b_skip
+    cmp r8d, SK_LOOPS
+    je .b_skip
+    cmp r8d, SK_ELSE
+    je .b_skip
+    cmp r8d, SK_GROUP
+    jne .b_n
+.b_skip:
+    mov ecx, [rax + S_PIECES]
+.b_n:
+    cmp ecx, edx
+    jb .b_l
+    cmp r8d, SK_FOR
+    je .loop
+    cmp r8d, SK_LOOPS
+    je .loop
+    cmp r8d, SK_IF
+    je .b_in
+    cmp r8d, SK_GROUP
+    je .b_in
+    cmp r8d, SK_ELSE
+    jne .b_r
+    push qword [rax + S_VAR]
+    lea ecx, [esi + 1]
+    mov edx, [rax + S_PIECES]
+    call .block
+    pop rsi
+    mov esi, esi
+    STMT rax, esi
+.b_in:
+    lea ecx, [esi + 1]
+    mov edx, [rax + S_PIECES]
+    jmp .block
+.b_r:
+    ret
+; loop esi (alamat rax). loop di dalamnya lagi ga ikut: break-nya cuma keluar satu lapis
+.loop:
+    mov edi, [rax + S_PIECES]
+    lea ecx, [esi + 1]
+.l_l:
+    cmp ecx, edi
+    jae .b_r
+    STMT rdx, ecx
+    inc ecx
+    movzx r8d, word [rdx + S_KIND]
+    cmp r8d, SK_FOR
+    je .l_skip
+    cmp r8d, SK_LOOPS
+    je .l_skip
+    cmp r8d, SK_BREAK
+    jne .l_l
+    cmp word [rdx + S_MODE], 0
+    je .l_l
+    cmp [rdx + S_VAR], r12d
+    jne .l_l
+    mov word [rdx + S_MODE], 0
+    mov [rdx + S_VAR], esi
+    or word [rax + S_MODE], 1
+    jmp .l_l
+.l_skip:
+    mov ecx, [rdx + S_PIECES]
+    jmp .l_l
 
 ; kelompok fungsi yang saling manggil, mulai dari ecx. tumpukannya di belakang fb_stack
 FUNC fn_scc

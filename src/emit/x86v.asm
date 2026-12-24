@@ -182,15 +182,34 @@ v_size:
     mov [v_len], eax
     ret
 
-; ecx = tujuan, edx = asal
+; ecx = tujuan, edx = asal. dari memori ke memori lewat xmm0
 v_mov:
     cmp ecx, edx
     je .r
+    cmp ecx, LOC_VMEM
+    jb .load
+    cmp edx, LOC_VMEM
+    jb .store
+    push rcx
+    push rcx
+    mov ecx, VEC0
+    call .load
+    pop rcx
+    pop rcx
+    mov edx, VEC0
+.store:
+    push rdx
+    call rm_reg
+    pop rdx
+    mov ecx, 0x29 | X0F
+    jmp .put
+.load:
     push rcx
     mov ecx, edx
     call rm_reg
     pop rdx
     mov ecx, 0x28 | X0F
+.put:
     cmp dword [v_avx], 0
     je ins
     ; pindahan antar node: 32 byte aja selalu
@@ -448,11 +467,11 @@ FUNC v_value, 16
     jmp .r
 ; separo atas register edx -> register ecx
 .top:
-    cmp edx, LOC_VMEM
-    jae v_mov                       ; di memori: isinya sama semua
     mov r8d, ecx
     cmp dword [v_len], 0
     je .top_16
+    cmp edx, LOC_VMEM
+    jae .top_mem
     push rdx
     call rm_reg
     pop rdx
@@ -460,6 +479,17 @@ FUNC v_value, 16
     call vins1
     mov eax, 1
     jmp o1
+.top_mem:
+    push r8
+    mov ecx, edx
+    call rm_reg
+    add dword [m_disp], 16
+    pop rdx
+    mov dword [v_len], 0
+    mov ecx, 0x28 | X0F
+    call vins1
+    mov dword [v_len], 1
+    ret
 .top_16:
     mov ecx, edx
     push r8
@@ -927,6 +957,15 @@ FUNC v_value, 16
     ret
 
 .splat:
+    cmp word [rbx + N_AUX], VS_GET
+    jb .sp_new
+    mov ecx, [rbx + N_A]
+    call v_loc
+    mov edx, eax
+    mov ecx, r12d
+    call v_mov
+    jmp .r
+.sp_new:
     cmp r12d, LOC_VMEM
     jb .sp_go
     mov r12d, VEC0

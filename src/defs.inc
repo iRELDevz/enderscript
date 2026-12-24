@@ -182,6 +182,7 @@
 %define FN_TMP      92        ; teks sementaranya mulai di sini
 %define FN_LINK     96        ; panggilan terakhir yang nunggu alamatnya, nyambung ke yang sebelumnya
 %define FN_BASE     100       ; rekursi tanpa call: tempat nyatet dasar stacknya
+%define FN_SPARE    104       ; variabel cadangan buat fold.asm, 0 = ga ada
 %define FN_SIZE     128
 %define FF_VAL      1         ; ada return yang bawa nilai
 %define FF_BARE     2         ; ada return kosong

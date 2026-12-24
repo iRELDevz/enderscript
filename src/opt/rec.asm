@@ -4146,6 +4146,7 @@ FUNC rec_all
     mov ecx, [rbx + FN_VLO]
     cmp ecx, [rdi + FN_VLO]
     je .dead
+    mov dword [rdi + FN_SPARE], 0
 .dead_v:
     cmp ecx, [rbx + FN_VHI]
     jae .dead

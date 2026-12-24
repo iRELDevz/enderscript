@@ -16,6 +16,7 @@
 %define PT_HASH 1024
 %define NW_MAX  256
 %define WD_MAX  24
+%define SQ_MAX  46340           ; yang lebih gede dari ini dikuadratin udah ga muat
 
 BSS
 pt_tab   resq 1
@@ -39,6 +40,7 @@ wd_n     resd 1         ; angka dari kondisi-kondisi di loop yang lagi dicek: te
 wd_tab   resd WD_MAX
 wd_slot  resq 1         ; variabel yang berubah di loopnya
 wd_sn    resd 1
+wd_if    resd 1         ; kondisi if-nya ikut dicatet (while), bukan cuma sisa bagi
 nw_n     resd 1
 nw_tab   resd NW_MAX * 4        ; entri tebakan, bawah, atas
 CODE
@@ -388,7 +390,7 @@ FUNC phi_check, 16
     mov edx, r14d
     mov r8d, r15d
     ; while: siapa tau udah ketahan kondisinya duluan
-    cmp dword [wd_n], 0
+    cmp dword [wd_if], 0
     je .d_put
     cmp dword [r12 + PT_CNT], 8
     ja .d_put
@@ -470,7 +472,27 @@ wd_up:
 .r:
     ret
 
-; angka di perbandingan-perbandingan if di statement ecx..edx dicatet di wd_tab. r8 = frame loopnya
+; akar ecx (>= 0) dibuletin ke bawah -> edx, satu bit satu bit dari atas
+isqrt:
+    xor edx, edx
+    mov r8d, 32768
+.l:
+    lea r9d, [edx + r8d]
+    mov eax, r9d
+    imul eax, r9d
+    test eax, eax
+    js .n
+    cmp eax, ecx
+    jg .n
+    mov edx, r9d
+.n:
+    shr r8d, 1
+    test r8d, r8d
+    jnz .l
+    ret
+
+; angka di perbandingan-perbandingan if di statement ecx..edx dicatet di wd_tab. r8 = frame loopnya,
+; r9d = 0: cuma dari x = .. % m
 FUNC wd_scan
     mov ebx, ecx
     mov r12d, edx
@@ -480,15 +502,40 @@ FUNC wd_scan
     mov eax, [r8 + CF_N]
     mov [wd_sn], eax
     mov dword [wd_n], 0
+    mov [wd_if], r9d
 .l:
     cmp ebx, r12d
     jae .r
     STMT rcx, ebx
     inc ebx
-    cmp word [rcx + S_KIND], SK_IF
-    jne .l
+    movzx edx, word [rcx + S_KIND]
     mov eax, [rcx + S_PARTS]
     mov rcx, [g_roots]
+    cmp edx, SK_IF
+    je .if
+    cmp edx, SK_ASSIGN
+    jne .l
+    ; x = .. % m: ga mungkin lewat m - 1
+    PART rcx, [rcx + rax * 4]
+    cmp byte [rcx + V_KIND], VK_EXPR
+    jne .l
+    cmp byte [rcx + V_NEG], OP_MOD
+    jne .l
+    PART rcx, [rcx + V_DATA + 4]
+    cmp byte [rcx + V_KIND], VK_INT
+    jne .l
+    mov ecx, [rcx + V_DATA]
+    mov eax, [wd_n]
+    cmp eax, WD_MAX - 2
+    jae .l
+    dec ecx
+    inc dword [wd_n]
+    lea rdx, [wd_tab]
+    mov [rdx + rax * 4], ecx
+    jmp .l
+.if:
+    cmp dword [wd_if], 0
+    je .l
     mov ecx, [rcx + rax * 4]
     call wd_cond
     jmp .l
@@ -512,11 +559,37 @@ FUNC wd_cond
     jmp .r
 .cmp:
     mov ecx, [rbx + V_DATA]
+    mov edx, [rbx + V_DATA + 4]
+    call .square
     call .side
     mov ecx, [rbx + V_DATA + 4]
+    mov edx, [rbx + V_DATA]
+    call .square
     call .side
 .r:
     ENDF
+; node edx itu x * x? r12d = 1 kalo iya. ecx tetep
+.square:
+    xor r12d, r12d
+    PART rdx, edx
+    cmp byte [rdx + V_KIND], VK_EXPR
+    jne .q_r
+    cmp byte [rdx + V_NEG], OP_MUL
+    jne .q_r
+    mov eax, [rdx + V_DATA]
+    mov edx, [rdx + V_DATA + 4]
+    PART rax, eax
+    PART rdx, edx
+    cmp byte [rax + V_KIND], VK_VAR
+    jne .q_r
+    cmp byte [rdx + V_KIND], VK_VAR
+    jne .q_r
+    mov eax, [rax + V_DATA]
+    cmp eax, [rdx + V_DATA]
+    jne .q_r
+    inc r12d
+.q_r:
+    ret
 .side:
     PART rcx, ecx
     movzx eax, byte [rcx + V_KIND]
@@ -554,6 +627,27 @@ FUNC wd_cond
     mov eax, [wd_n]
     cmp eax, WD_MAX - 2
     jae .s_r
+    test r12d, r12d
+    jz .put_go
+    test ecx, ecx
+    js .put_go
+    ; x * x <= n: x-nya berenti di sekitar akarnya. langkahnya mungkin lebih dari satu, jadi dilebihin
+    push rcx
+    call isqrt
+    add edx, 8
+    mov ecx, [wd_n]
+    lea rax, [wd_tab]
+    lea rax, [rax + rcx * 4]
+    mov [rax], edx
+    neg edx
+    mov [rax + 4], edx
+    add ecx, 2
+    mov [wd_n], ecx
+    pop rcx
+    mov eax, [wd_n]
+    cmp eax, WD_MAX - 2
+    jae .s_r
+.put_go:
     lea rdx, [wd_tab]
     lea rdx, [rdx + rax * 4]
     add eax, 3
@@ -1011,6 +1105,9 @@ FUNC refine_rng
     call rf_push
     jmp .v
 .sum:
+    ; x * x yang ga muter: x-nya ga lebih dari akarnya
+    cmp byte [rbx + N_OP], O_MUL
+    je .square
     ; x + k yang ga muter: x-nya ikut ketauan
     cmp byte [rbx + N_OP], O_ADD
     jne .r
@@ -1037,6 +1134,28 @@ FUNC refine_rng
     call refine_rng
 .r:
     ENDF
+.square:
+    test r13d, r13d
+    js .r
+    mov eax, [rbx + N_A]
+    call strip
+    mov edi, eax
+    mov eax, [rbx + N_B]
+    call strip
+    cmp eax, edi
+    jne .r
+    ND rax, [rbx + N_A]
+    cmp dword [rax + N_LO], -SQ_MAX
+    jl .r
+    cmp dword [rax + N_HI], SQ_MAX
+    jg .r
+    mov ecx, r13d
+    call isqrt
+    mov r8d, edx
+    neg edx
+    mov ecx, edi
+    call refine_rng
+    jmp .r
 
 ; variabel ecx (nilai lamanya edx) sekarang isinya node eax
 rf_push:

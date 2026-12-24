@@ -26,6 +26,7 @@ lc_plan  resq 1         ; entri keputusan unroll, 0 = jangan dipikirin
 lc_inf   resd 1         ; while: 1 = lagi dibuktiin putarannya ga lewat INT_MAX, 2 = ga ada batesnya
 lc_learn resd 1         ; 1 = variabel yang naik / turun rata dicatet di jalur lc_outer
 lc_outer resd 1
+lc_seek  resd 1         ; > 0 = pencarian sebelum while: batas putarannya bohongan
 b_cold   resd 1         ; 1 = b_loop berikutnya while yang jumlah putarannya ga boleh dihitung
 pl_simd  resd 1         ; marker loop terakhir yang diputusin jadi simd
 pl_new   resd 1         ; 1 = ada keputusan baru, bangun ulang
@@ -35,8 +36,11 @@ ld_rec   resd 1
 vr_read  resq 1         ; per variabel: 0 = ga pernah dibaca
 CODE
 
+%define SEEK_MAX 0x40000000     ; pencarian simd sebelum while paling jauh segini putaran
+
 ; loop dari statement r12 (for / loops). badan = ecx..edx, r8d = jumlah putaran (node)
-FUNC b_loop, 112
+FUNC b_loop, 144
+    mov [L(112)], ecx
     mov eax, [fc_arm]
     mov [L(48)], eax
     mov dword [fc_arm], 0
@@ -69,6 +73,8 @@ FUNC b_loop, 112
     jl .ret
     ; while: ga ada batesnya, kecuali jumlah putarannya udah dihitung
     mov dword [L(92)], 0
+    test dword [L(48)], 8
+    jnz .bounded
     cmp dword [r12 + S_KIND], SK_WHILE
     jne .bounded
     cmp dword [L(80)], 0
@@ -119,7 +125,7 @@ FUNC b_loop, 112
 .in_reg:
     ; kondisi keluarnya bisa dihitung duluan?
     mov eax, [L(48)]
-    test eax, 3
+    test eax, 3 | 8 | 16
     jnz .no_trip
     cmp dword [L(96)], 0
     jne .no_trip
@@ -295,11 +301,186 @@ FUNC b_loop, 112
     je .w_plain
     cmp dword [rbx + PT_LO], 2
     je .w_gcd
+    call .seek_at
+    test rax, rax
+    jz .w_twice
+    cmp dword [rax + PT_CNT], 1
+    je .w_plain
+    cmp dword [rax + PT_CNT], 3
+    jne .w_twice
+    mov dword [rax + PT_CNT], 1
+    call .seeds
+    jmp .w_plain
+.w_twice:
     mov dword [rbx + PT_CNT], 2
     jmp .w_plain
 .w_gcd:
     mov dword [rbx + PT_LO], 3      ; fpb: malah ga usah pakai loop
 .w_plain:
+    ; nyari doang sambil bagi-bagi (n % j): dicek selebar simd dulu, abis itu while biasanya ngelanjutin
+    ; dari putaran yang kena
+    test rbx, rbx
+    jz .w_scalar
+    cmp dword [L(96)], 0
+    jne .w_scalar
+    test dword [L(48)], 16
+    jnz .w_scalar
+    cmp dword [ln_on], 0
+    jne .w_scalar
+    call .seek_at
+    test rax, rax
+    jz .w_scalar
+    cmp dword [rax + PT_CNT], 1
+    jne .w_scalar
+    mov r13, rax
+    mov eax, 3
+    call .seek_in
+    test rax, rax
+    jz .w_scalar
+    cmp dword [rax + PT_CNT], 0
+    je .w_seek
+    cmp dword [rax + PT_LO], 1
+    ja .w_seek
+    ; ternyata ga bisa
+    mov dword [r13 + PT_CNT], 2
+    jmp .w_scalar
+.w_seek:
+    ; yang langsung berenti ga usah nyiapin simd
+    mov dword [L(116)], 0
+    mov ecx, [L(0)]
+    STMT rax, ecx
+    cmp word [rax + S_KIND], SK_IF
+    jne .s_go
+    mov edx, [rax + S_PIECES]
+    xor r9d, r9d
+    cmp word [rax + S_MODE], 0
+    je .s_brk
+    ; isinya semua di dalam if-nya
+    cmp edx, [L(4)]
+    jne .s_go
+    mov r9d, 0x80000000
+    jmp .s_cond
+.s_brk:
+    lea r8d, [ecx + 2]
+    cmp edx, r8d
+    jne .s_go
+    cmp word [rax + S_SIZE + S_KIND], SK_BREAK
+    jne .s_go
+    cmp word [rax + S_SIZE + S_MODE], 0
+    jne .s_go
+.s_cond:
+    mov eax, [rax + S_PARTS]
+    mov rdx, [g_roots]
+    mov ecx, [rdx + rax * 4]
+    or ecx, r9d
+    mov edx, [L(0)]
+    call wh_cond
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_CONST
+    jne .s_guard
+    cmp dword [rcx + N_LO], 0
+    jne .ret
+    jmp .s_go
+.s_guard:
+    mov ecx, eax
+    mov edx, edi
+    mov r8d, esi
+    call b_if
+    call b_else
+    inc dword [L(116)]
+.s_go:
+    mov r13d, [bl_path]
+    lea eax, [r13 + r13 * 4 + 3]
+    mov [bl_path], eax
+    mov ecx, SEEK_MAX
+    call mk_const
+    mov r8d, eax
+    mov dword [fc_arm], 4 | 8
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    call b_loop
+    mov [bl_path], r13d
+    mov dword [fc_arm], 4 | 16
+    mov ecx, [L(112)]
+    mov edx, [L(4)]
+    mov r8d, r15d
+    call b_loop
+    cmp dword [L(116)], 0
+    je .ret
+    call b_endif
+    jmp .ret
+; keputusan pencariannya -> rax (0 = tabelnya penuh). PT_CNT: 3 = kayaknya bisa, 1 = jadi, 2 = ga bisa
+.seek_at:
+    mov eax, 4
+; entri keputusan di jalur anak ke-eax
+.seek_in:
+    push qword [bl_path]
+    mov ecx, [bl_path]
+    lea ecx, [rcx + rcx * 4]
+    add ecx, eax
+    mov [bl_path], ecx
+    mov ecx, [bl_stmt]
+    mov edx, -1
+    call pt_get
+    pop rcx
+    mov [bl_path], ecx
+    ret
+; yang udah kebukti di while-nya (naik berapa, jangkauannya) disalin buat pencariannya
+.seeds:
+    mov r13d, [bl_path]
+    mov dword [L(120) + 8], 0
+.sd_l:
+    mov ecx, [L(120) + 8]
+    cmp ecx, edi
+    jae .sd_r
+    inc dword [L(120) + 8]
+    mov eax, esi
+    add rax, [ir]
+    mov edx, [rax + rcx * 4]
+    mov [L(124) + 8], edx
+    mov eax, r13d
+    call .sd_at
+    test rax, rax
+    jz .sd_l
+    mov ecx, [rax + PT_SAFE]
+    mov [L(128) + 8], ecx
+    lea eax, [r13 + r13 * 4 + 1]
+    mov edx, [L(124) + 8]
+    call .sd_at
+    test rax, rax
+    jz .sd_n
+    mov ecx, [rax + PT_LO]
+    mov [L(132) + 8], ecx
+    mov ecx, [rax + PT_HI]
+    mov [L(136) + 8], ecx
+    lea eax, [r13 + r13 * 4 + 3]
+    call .seed
+    ; bentuk simdnya punya jalur sendiri
+    mov eax, [bl_path]
+    lea eax, [rax + rax * 4 + 1]
+    call .seed
+.sd_n:
+    mov [bl_path], r13d
+    jmp .sd_l
+.sd_r:
+    ret
+.seed:
+    mov edx, [L(124) + 16]
+    call .sd_at
+    test rax, rax
+    jz .sd_r
+    mov ecx, [L(128) + 16]
+    mov [rax + PT_SAFE], ecx
+    mov ecx, [L(132) + 16]
+    mov [rax + PT_LO], ecx
+    mov ecx, [L(136) + 16]
+    mov [rax + PT_HI], ecx
+    ret
+.sd_at:
+    mov [bl_path], eax
+    mov ecx, [bl_stmt]
+    jmp pt_get
+.w_scalar:
     ; ga pakai counter: kondisi keluarnya dicek dulu sekali, sisanya di ujung putaran
     mov ecx, [L(0)]
     mov edx, [L(4)]
@@ -625,6 +806,11 @@ FUNC b_loop, 112
     lea eax, [rbx + rbx * 4 + 2]
     mov [bl_path], eax
     call .stopped
+    test dword [L(48)], 8
+    jz .s_left
+    mov [bl_path], ebx
+    jmp .ret
+.s_left:
     ND rcx, r15d
     mov edx, [rcx + N_LO]
     cmp edx, 1
@@ -798,6 +984,9 @@ FUNC b_loop, 112
 .set_go:
     mov [lc_from], ecx
     mov [lc_to], edx
+    mov ecx, eax
+    and ecx, 8
+    mov [lc_seek], ecx
     and eax, 1
     mov [lc_fast], eax
     mov [lc_var], r14d
@@ -814,6 +1003,46 @@ FUNC b_loop, 112
     mov [lc_learn], eax
     ret
 
+; while vx_mark..vx_end isinya cuma ngitung, terus ada yang dibagi angka yang ga tetap? eax = 1 kalo iya
+FUNC sr_good
+    xor edi, edi
+    mov esi, [vx_mark]
+.l:
+    call vstep
+    je .done
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_DIV
+    je .div
+    cmp eax, O_MOD
+    je .div
+    cmp eax, O_LOOP
+    je .no
+    cmp eax, O_INPUT
+    je .no
+    cmp eax, O_STREQ
+    je .no
+    cmp eax, O_BR
+    jbe .l
+.no:
+    xor edi, edi
+    jmp .done
+.div:
+    ND rcx, [rbx + N_B]
+    cmp byte [rcx + N_OP], O_CONST
+    je .l
+    ; pembaginya bisa nol: errornya harus di putaran yang bener
+    cmp dword [rcx + N_LO], 1
+    jl .no
+    inc edi
+    jmp .l
+.done:
+    mov eax, edi
+    test eax, eax
+    jz .r
+    mov eax, 1
+.r:
+    ENDF
+
 ; satu loop beneran, isinya dari lc_*
 FUNC loop_core, 176
     mov eax, [lc_inf]
@@ -822,6 +1051,8 @@ FUNC loop_core, 176
     mov [L(164)], eax
     mov eax, [lc_outer]
     mov [L(168)], eax
+    mov eax, [lc_seek]
+    mov [L(172)], eax
     mov eax, [lc_mem]
     mov [L(144)], eax
     mov eax, [lc_trip]
@@ -909,6 +1140,10 @@ FUNC loop_core, 176
     mov r8d, SK_BREAK
     call has_jump
     xor eax, 1
+    cmp dword [L(124)], 2
+    jne .guard_iv
+    xor eax, eax                    ; nyari return: bisa berenti di tengah juga
+.guard_iv:
     mov [L(140)], eax
 .guarded:
     mov ecx, r15d
@@ -1187,8 +1422,6 @@ FUNC loop_core, 176
     mov edx, [L(32)]
     mov r8d, edi
     call arg_new
-    cmp dword [L(160)], 0
-    je .latch_go
     mov ecx, [L(0)]
     cmp dword [L(120)], 0
     je .latch_wd
@@ -1196,8 +1429,8 @@ FUNC loop_core, 176
 .latch_wd:
     mov edx, [L(4)]
     mov r8, rbx
+    mov r9d, [L(160)]
     call wd_scan
-.latch_go:
     xor esi, esi
 .latch_l:
     cmp esi, [rbx + CF_N]
@@ -1239,6 +1472,7 @@ FUNC loop_core, 176
     jmp .latch_l
 .latched:
     mov dword [wd_n], 0
+    mov dword [wd_if], 0
     call .forget
     cmp dword [sweep], 0
     jne .hoisted
@@ -1315,7 +1549,43 @@ FUNC loop_core, 176
     mov dword [pl_want], 1
     jmp .no_closed
 .endless:
-    ; jumlah putarannya ga bisa diandelin buat apa-apa. badannya disalin dua kali aja
+    ; jumlah putarannya ga bisa diandelin buat apa-apa. nyari doang?
+    cmp dword [L(164)], 0
+    je .twice
+    mov eax, [L(168)]
+    push qword [bl_path]
+    push rax
+    lea eax, [rax + rax * 4 + 4]
+    mov [bl_path], eax
+    mov ecx, [L(80) + 16]
+    mov edx, -1
+    call pt_get
+    pop rcx
+    pop rcx
+    mov [bl_path], ecx
+    test rax, rax
+    jz .twice
+    mov ecx, [rax + PT_CNT]
+    cmp ecx, 1
+    je .no_closed
+    cmp ecx, 2
+    je .twice
+    mov dword [rax + PT_CNT], 0
+    mov r13, rax
+    call sr_good
+    test eax, eax
+    jz .twice
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    mov r8d, 12
+    call wh_fewer
+    jz .twice
+    mov dword [r13 + PT_CNT], 3
+    cmp dword [ln_on], 0
+    je .want
+    jmp .no_closed
+.twice:
+    ; badannya disalin dua kali aja
     cmp dword [L(120)], 0
     je .no_closed
     mov rax, [L(72)]
@@ -1473,6 +1743,19 @@ FUNC loop_core, 176
     mov edx, [L(4)]
     mov r8, rax
     call loop_plan
+    ; pencarian sebelum while yang ga jadi simd ga ada gunanya
+    cmp dword [L(172)], 0
+    je .exit
+    mov rax, [L(72)]
+    cmp dword [rax + PT_CNT], 0
+    je .exit
+    mov dword [pl_new], 1
+    mov ecx, [rax + PT_HI]
+    shr ecx, 8
+    and ecx, 3
+    cmp ecx, 2
+    je .exit
+    mov dword [rax + PT_LO], 1
 .exit:
     cmp dword [sweep], 0
     jne .leave
@@ -1552,6 +1835,7 @@ FUNC loop_core, 176
     mov edx, r12d
     call var_write
     call .iv_stop
+    call .is_sure
 .close:
     cmp dword [L(16)], 0
     je .ret
@@ -1666,6 +1950,8 @@ FUNC loop_core, 176
     je .ih_guess
     cmp r8d, INT_MAX
     je .ih_guess
+    cmp dword [L(172) + 8], 0
+    jne .ih_guess
     call pt_union
     mov rcx, [L(52) + 8]
 .ih_guess:
@@ -1706,6 +1992,30 @@ FUNC loop_core, 176
 .is_n:
     inc esi
     jmp .is_l
+
+; pencarian berentinya selalu di kepala putaran, jadi jangkauannya ga lebih dari tebakannya
+.is_sure:
+    xor esi, esi
+.iu_l:
+    cmp esi, [rbx + CF_N]
+    jae .ih_r
+    call .iv_is
+    jz .iu_n
+    mov edx, [rcx + PT_LO]
+    mov r8d, [rcx + PT_HI]
+    mov eax, [rbx + CF_SLOT]
+    add rax, [ir]
+    mov ecx, [rax + rsi * 4]
+    mov [L(24) + 8], ecx
+    mov rax, [cur]
+    mov ecx, [rax + rcx * 4]
+    call mk_pi_range
+    mov edx, eax
+    mov ecx, [L(24) + 8]
+    call var_write
+.iu_n:
+    inc esi
+    jmp .iu_l
 
 ; isi slot esi (entrinya di L(52)) pas counternya node edx -> edx, dicatet juga di L(28)
 .iv_at:
@@ -3028,6 +3338,23 @@ has_jump:
     xor eax, eax
     ret
 
+; statement ecx..edx ada yang keluar lebih jauh dari loopnya (return)? nz kalo iya
+has_leave:
+    cmp ecx, edx
+    jae .no
+    STMT rax, ecx
+    inc ecx
+    cmp word [rax + S_KIND], SK_BREAK
+    jne has_leave
+    cmp word [rax + S_MODE], 0
+    je has_leave
+    test ecx, ecx
+    ret
+.no:
+    xor eax, eax
+    test eax, eax
+    ret
+
 ; ---- mau di-unroll berapa kali?
 
 ; loop yang barusan dibangun (frame rbx, badan ecx..edx) diputusin nasibnya, dicatat di entri r8
@@ -3035,6 +3362,8 @@ FUNC loop_plan, 16
     cmp dword [ln_dirty], 0
     jne .r                          ; unitnya bakal diulang
     mov r12, r8
+    mov esi, ecx
+    mov edi, edx
     mov dword [r12 + PT_CNT], 1
     mov dword [r12 + PT_LO], 1
     mov dword [r12 + PT_HI], 0
@@ -3044,6 +3373,35 @@ FUNC loop_plan, 16
     call has_jump
     test eax, eax
     jnz .find
+    ; nyari doang, ketemu langsung return
+    cmp dword [r12 + PT_SAFE], 8
+    je .stay
+    mov ecx, esi
+    mov edx, edi
+    call has_leave
+    jz .stay
+    ND rcx, [vx_mark]
+    ND rcx, [rcx + N_A]
+    cmp dword [rcx + N_HI], 32
+    jl .stay
+    mov ecx, 2
+    call ln_make
+    test eax, eax
+    jnz .leave_ok
+    cmp dword [pl_again], 0
+    je .stay
+    jmp .undecided
+.leave_ok:
+    mov dword [pl_new], 1
+    call vec_analyze
+    mov ecx, eax
+    mov r13d, 2
+    test ecx, ecx
+    jnz .v_go
+    mov dword [r12 + PT_SAFE], 8
+    mov dword [r12 + PT_CNT], 0
+    jmp .r
+.stay:
     call fc_worth
     mov [r12 + PT_SAFE], eax
     test eax, eax
@@ -3293,6 +3651,7 @@ FUNC loop_plan, 16
     jnz .lane_ok
     cmp dword [pl_again], 0
     je .r
+.undecided:
     mov [r12 + PT_LO], eax          ; belum jadi diputusin
     mov [r12 + PT_CNT], eax
     jmp .r

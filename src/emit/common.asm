@@ -796,8 +796,13 @@ same_place:
 .r:
     ret
 .home:
+    test byte [rax + N_FL], FL_VEC
+    jnz .same                       ; kotak simd yang sama
     mov r8d, [rax + N_C]
     cmp r8d, [rcx + N_C]
+    ret
+.same:
+    cmp r8d, r8d
     ret
 .stack:
     mov r8d, [rax + N_W]

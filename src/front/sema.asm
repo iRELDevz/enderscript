@@ -1806,7 +1806,10 @@ FUNC sema
     jmp .stmt
 .finish:
     cmp qword [g_nfn], 0
-    je .r
+    jne .fns
+    call lp_fold
+    jmp .r
+.fns:
     call fn_next
     test rax, rax
     jz .graph

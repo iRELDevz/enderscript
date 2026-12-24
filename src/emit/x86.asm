@@ -868,10 +868,10 @@ c_move:
     add rbx, [ir]
     mov esi, edx
     mov ecx, [rbx + N_LOC]
+    test byte [rbx + N_FL], FL_VEC
+    jnz .vec
     cmp ecx, LOC_STACK
     jae .to_mem
-    cmp ecx, VEC0
-    jae .vec
     pop rsi
     pop rbx
     jmp mov_rn
@@ -923,24 +923,29 @@ FUNC c_swap
     add rsi, [ir]
     mov r12d, [rbx + N_LOC]
     mov r13d, [rsi + N_LOC]
-    cmp r12d, LOC_STACK
-    jae .a_mem
-    cmp r13d, LOC_STACK
-    jae .b_mem
-    ; dua-duanya register
-    cmp r12d, VEC0
-    jb .plain
+    test byte [rbx + N_FL], FL_VEC
+    jz .plain
     mov ecx, VEC0
     mov edx, r12d
     call v_mov
-    mov ecx, r12d
     mov edx, r13d
+    cmp r12d, LOC_VMEM
+    jb .v_one
+    mov ecx, VEC0 + 1
+    call v_mov
+    mov edx, VEC0 + 1
+.v_one:
+    mov ecx, r12d
     call v_mov
     mov ecx, r13d
     mov edx, VEC0
     call v_mov
     jmp .r
 .plain:
+    cmp r12d, LOC_STACK
+    jae .a_mem
+    cmp r13d, LOC_STACK
+    jae .b_mem
     mov ecx, r12d
     call rm_reg
     mov edx, r13d

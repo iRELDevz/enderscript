@@ -347,6 +347,7 @@ FUNC codegen, 16
     call mem_alloc
     mov [ir], rax
     call wh_mark
+    call wh_move
     call arr_scan
     call layout
     ; image: cetakan + teks + kode
