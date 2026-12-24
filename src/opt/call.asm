@@ -288,6 +288,10 @@ FUNC fn_unit, 16
     sub rax, [o_base]
     mov [rbx + FN_AT], eax
 .go:
+    mov edi, [rbx + FN_STMT]
+    mov ecx, esi
+    call fs_func
+    mov r12d, eax
     mov ecx, 1
     call gm_go
     mov ecx, [rbx + FN_STMT]
@@ -295,6 +299,11 @@ FUNC fn_unit, 16
     mov edx, [rdx + S_PIECES]
     inc ecx
     call do_unit
+    test r12d, r12d
+    jz .own
+    mov [rbx + FN_STMT], edi
+    call fs_leave
+.own:
     xor ecx, ecx
     call gm_go
     mov eax, [tmp_max]

@@ -445,6 +445,7 @@ lv_live:
     mov ecx, [b_fn]
     test ecx, ecx
     jnz .fn
+    mov ecx, [fs_at]
     mov edx, dword [g_nstmt]
     call lv_after
     cmp eax, 1
