@@ -70,6 +70,7 @@ CODE
 %include "opt/skip.asm"
 %include "opt/potong.asm"
 %include "opt/jepit.asm"
+%include "opt/fuse.asm"
 %include "opt/live.asm"
 %include "opt/part.asm"
 %include "opt/loop.asm"

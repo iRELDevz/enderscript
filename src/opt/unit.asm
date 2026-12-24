@@ -381,7 +381,11 @@ FUNC codegen, 16
     call pj_cut
     call fn_total
     call if_join
+    call wh_mark
+    call wh_move
+    call fs_scan
     call flat_vars
+    call fs_ready
     ; catatan per variabel
     mov ebx, dword [g_nvars]
     lea ecx, [rbx + 4]
@@ -477,6 +481,7 @@ FUNC codegen, 16
     add eax, dword [g_nparts]
     add eax, dword [g_npieces]
     add eax, [fn_extra]
+    add eax, [fs_top]
     cmp eax, 0x60000
     jbe .ir_ok
     mov eax, 0x60000
@@ -487,8 +492,6 @@ FUNC codegen, 16
     mov ecx, eax
     call mem_alloc
     mov [ir], rax
-    call wh_mark
-    call wh_move
     cmp dword [g_extra], 0
     je .no_text
     call tx_scan
@@ -644,10 +647,15 @@ FUNC codegen, 16
     ENDF
 
 ; unit demi unit
-FUNC run_units, 16
-    xor ebx, ebx
+run_units:
+    xor ecx, ecx
+    mov edx, dword [g_nstmt]
+; statement ecx sampai edx
+FUNC run_range, 16
+    mov ebx, ecx
+    mov esi, edx
 .unit:
-    cmp ebx, dword [g_nstmt]
+    cmp ebx, esi
     jae .end
     mov [L(0)], ebx
     mov dword [L(4)], 0
@@ -658,14 +666,15 @@ FUNC run_units, 16
     add [L(4)], r8d
     test edx, edx
     jnz .full
-    cmp eax, dword [g_nstmt]
+    cmp eax, esi
     jae .full
     cmp dword [L(4)], UNIT_MAX
     jb .grow
 .full:
     mov ecx, [L(0)]
     mov edx, ebx
-    call unit_go
+    call fs_go
+    mov ebx, eax
     jmp .unit
 .end:
     ENDF
@@ -745,6 +754,10 @@ FUNC do_unit
     mov dword [vs_n], 0
     mov dword [v_avx], 0
     xor r14d, r14d                  ; lompatan ke ujung, 0 = belum ada versi lain
+    cmp dword [fs_dry], 0
+    je .version
+    mov dword [vec_max], 32
+    mov dword [v_avx], 1
 .version:
 %endif
     mov dword [vec_off], 0
@@ -969,6 +982,8 @@ FUNC do_unit
     inc dword [vec_off]
     jmp .fresh
 .fits:
+    cmp dword [fs_dry], 0
+    jne .weigh
 %ifdef AVX2
     cmp dword [v_avx], 0
     jne .avx
@@ -1011,6 +1026,12 @@ FUNC do_unit
 %endif
     call emit_unit
 .r:
+    ENDF
+.weigh:
+%ifdef AVX2
+    mov dword [v_avx], 0
+%endif
+    call fs_rates
     ENDF
 ; jangkauan variabel dibalikin kayak sebelum unit ini
 .back:
