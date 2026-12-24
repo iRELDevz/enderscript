@@ -1,0 +1,1 @@
+array_param_size.es:1:17: syntax error: expected ']', an array parameter takes its size from the caller, like nilai.int[]

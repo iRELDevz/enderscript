@@ -1,0 +1,1 @@
+array_param_self.es:4:16: semantic error: cannot give array 'baru' to 'putar', the function would get a new array from every call it makes to itself

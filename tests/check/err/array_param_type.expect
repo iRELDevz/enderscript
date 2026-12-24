@@ -1,0 +1,1 @@
+array_param_type.es:4:14: type error: cannot give a str array to 'a' of 'total', it is an int array
