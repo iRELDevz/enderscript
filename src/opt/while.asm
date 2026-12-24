@@ -46,6 +46,250 @@ FUNC wh_mark
 .r:
     ENDF
 
+; 'while true' yang jalan keluarnya cuma satu: apa pun yang dikerjain pas sebelum break dipindah ke
+; sesudah loopnya. isi loopnya tinggal yang diulang-ulang, jadi kebaca kayak while biasa
+FUNC wh_move, 16
+    xor ebx, ebx
+.l:
+    cmp rbx, [g_nstmt]
+    jae .r
+    mov r12d, ebx
+    STMT rsi, ebx
+    inc ebx
+    cmp dword [rsi + S_KIND], SK_WHILE
+    jne .l
+    mov edi, [rsi + S_PIECES]
+    mov [L(0)], edi
+    STMT rax, ebx
+    cmp dword [rax + S_KIND], SK_IF | 1 << 16
+    jne .l
+    cmp [rax + S_PIECES], edi
+    jne .l
+    mov eax, [rax + S_PARTS]
+    mov rcx, [g_roots]
+    PART rcx, [rcx + rax * 4]
+    cmp byte [rcx + V_KIND], VK_BOOL
+    jne .l
+    cmp dword [rcx + V_DATA], 0
+    je .l
+    ; break-nya cuma satu?
+    lea ecx, [r12d + 2]
+    xor r13d, r13d
+.scan:
+    cmp ecx, edi
+    jae .scanned
+    STMT rdx, ecx
+    movzx eax, word [rdx + S_KIND]
+    cmp eax, SK_FOR
+    je .scan_in
+    cmp eax, SK_LOOPS
+    je .scan_in
+    cmp eax, SK_BREAK
+    jne .scan_n
+    cmp word [rdx + S_MODE], 0
+    jne .scan_n
+    test r13d, r13d
+    jnz .l
+    mov r13d, ecx
+.scan_n:
+    inc ecx
+    jmp .scan
+.scan_in:
+    mov ecx, [rdx + S_PIECES]
+    jmp .scan
+.scanned:
+    test r13d, r13d
+    jz .l
+    ; ada di dalam if yang mana
+    lea ecx, [r12d + 2]
+    xor r14d, r14d
+.find:
+    cmp ecx, r13d
+    jae .found
+    STMT rdx, ecx
+    call .is_block
+    jne .find_n
+    cmp [rdx + S_PIECES], r13d
+    jbe .find_skip
+    mov r14d, ecx
+.find_n:
+    inc ecx
+    jmp .find
+.find_skip:
+    mov ecx, [rdx + S_PIECES]
+    jmp .find
+.found:
+    test r14d, r14d
+    jz .l
+    STMT rdx, r14d
+    movzx eax, word [rdx + S_KIND]
+    cmp eax, SK_ELSE
+    je .in_if
+    cmp dword [rdx + S_KIND], SK_IF
+    jne .l
+.in_if:
+    lea eax, [r13d + 1]
+    cmp [rdx + S_PIECES], eax
+    jne .l
+    inc r14d                        ; yang dipindah: r14..r13
+    cmp r14d, r13d
+    je .l
+    mov ecx, r14d
+.cont:
+    cmp ecx, r13d
+    jae .move
+    STMT rdx, ecx
+    inc ecx
+    movzx eax, word [rdx + S_KIND]
+    cmp eax, SK_CONTINUE
+    je .l
+    cmp eax, SK_FOR
+    je .cont_in
+    cmp eax, SK_LOOPS
+    jne .cont
+.cont_in:
+    mov ecx, [rdx + S_PIECES]
+    jmp .cont
+.move:
+    ; blok yang ngebungkus jadi lebih pendek
+    mov edi, r13d
+    sub edi, r14d                   ; banyaknya yang dipindah
+    mov ecx, r12d
+.wrap:
+    STMT rdx, ecx
+    call .is_block
+    jne .wrap_n
+    cmp [rdx + S_PIECES], r13d
+    jbe .wrap_n
+    sub [rdx + S_PIECES], edi
+.wrap_n:
+    inc ecx
+    cmp ecx, r14d
+    jb .wrap
+    ; tuker tempat: dibalik masing-masing, terus dibalik semuanya
+    mov ecx, r14d
+    mov edx, r13d
+    call .flip
+    mov ecx, r13d
+    mov edx, [L(0)]
+    call .flip
+    mov ecx, r14d
+    mov edx, [L(0)]
+    call .flip
+    ; nomor-nomor statement di dalamnya ikut digeser
+    mov esi, r14d
+.fix:
+    cmp esi, [L(0)]
+    jae .l
+    STMT rdx, esi
+    call .is_block
+    jne .fix_ref
+    mov ecx, [L(0)]
+    sub ecx, edi
+    mov eax, edi
+    neg eax
+    cmp esi, ecx
+    jb .fix_end
+    mov eax, [L(0)]
+    sub eax, r13d
+.fix_end:
+    add [rdx + S_PIECES], eax
+.fix_ref:
+    movzx eax, word [rdx + S_KIND]
+    cmp eax, SK_ELSE
+    je .fix_var
+    cmp eax, SK_BREAK
+    je .fix_var
+    cmp eax, SK_CONTINUE
+    je .fix_var
+    cmp eax, SK_LOOPS
+    jne .fix_call
+    mov eax, [rdx + S_MODETOK]      ; takedata: 1 + statementnya
+    test eax, eax
+    jz .fix_call
+    dec eax
+    call .shift
+    inc eax
+    mov [rdx + S_MODETOK], eax
+    jmp .fix_call
+.fix_var:
+    mov eax, [rdx + S_VAR]
+    call .shift
+    mov [rdx + S_VAR], eax
+.fix_call:
+    mov ecx, esi
+    call calls_in
+.fix_c:
+    test eax, eax
+    jz .fix_n
+    dec eax
+    shl rax, 4
+    add rax, [g_calls]
+    mov [rax], esi
+    mov eax, [rax + 8]
+    jmp .fix_c
+.fix_n:
+    inc esi
+    jmp .fix
+.r:
+    ENDF
+; statement rdx ada isinya? z kalo iya
+.is_block:
+    movzx eax, word [rdx + S_KIND]
+    cmp eax, SK_IF
+    je .ib_r
+    cmp eax, SK_FOR
+    je .ib_r
+    cmp eax, SK_LOOPS
+    je .ib_r
+    cmp eax, SK_ELSE
+    je .ib_r
+    cmp eax, SK_GROUP
+.ib_r:
+    ret
+; nomor statement lama eax -> yang baru
+.shift:
+    cmp eax, r14d
+    jb .sh_r
+    cmp eax, [L(0) + 8]
+    jae .sh_r
+    cmp eax, r13d
+    jae .sh_b
+    add eax, [L(0) + 8]
+    sub eax, r13d
+    ret
+.sh_b:
+    sub eax, edi
+.sh_r:
+    ret
+; statement ecx..edx urutannya dibalik
+.flip:
+    dec edx
+    cmp ecx, edx
+    jge .fl_r
+    STMT r8, ecx
+    STMT r9, edx
+%assign i 0
+%rep S_SIZE / 4
+    mov eax, [r8 + i]
+    mov r10d, [r9 + i]
+    mov [r8 + i], r10d
+    mov [r9 + i], eax
+%assign i i + 4
+%endrep
+    mov r8, [g_scall]
+    test r8, r8
+    jz .fl_n
+    mov eax, [r8 + rcx * 4]
+    mov r9d, [r8 + rdx * 4]
+    mov [r8 + rcx * 4], r9d
+    mov [r8 + rdx * 4], eax
+.fl_n:
+    inc ecx
+    jmp .flip
+.fl_r:
+    ret
+
 ; kondisi keluar dari wh_form (ecx), punyanya if di statement edx -> eax = nilainya
 wh_cond:
     push rbx
@@ -127,9 +371,12 @@ FUNC wh_form
 
 ; statement ecx..edx dikit dan ga ada loopnya? nz kalo iya
 wh_small:
+    mov r8d, 6
+; sama, paling banyak r8d
+wh_fewer:
     mov eax, edx
     sub eax, ecx
-    cmp eax, 6
+    cmp eax, r8d
     ja .no
 .l:
     cmp ecx, edx

@@ -187,8 +187,106 @@ FUNC cf_merge, 16
     inc r12d
     jmp .slot
 .done:
+    ; keluar loop abis 'h = a': isinya sama kayak a, jadi phi-nya dianggep punya a
+    cmp dword [rbx + CF_EDGE], 0
+    je .r
+    ND rax, r14d
+    cmp byte [rax + N_OP], O_EXIT
+    jne .r
+    mov eax, [rax + N_B]
+    mov [L(8)], eax
+.twin:
+    test r12d, r12d
+    jz .r
+    dec r12d
+    mov ecx, r12d
+    call .own_phi
+    jne .twin
+    cmp [rcx + N_D], r12d
+    jne .twin
+    mov ecx, r12d
+    call .only
+    test edi, edi
+    jz .twin
+    ND rcx, edi
+    cmp byte [rcx + N_OP], O_PHI
+    jne .twin
+    mov eax, [L(8)]
+    cmp [rcx + N_B], eax
+    jne .twin
+    mov r13d, [rcx + N_D]           ; slotnya a
+    cmp r13d, r12d
+    je .twin
+    cmp r13d, [rbx + CF_N]
+    jae .twin
+    mov [L(12)], edi
+    ; a sendiri udah punya?
+    xor r15d, r15d
+.tw_l:
+    mov ecx, r15d
+    call .own_phi
+    jne .tw_n
+    cmp [rcx + N_D], r13d
+    je .tw_have
+.tw_n:
+    inc r15d
+    cmp r15d, [rbx + CF_N]
+    jb .tw_l
+    mov rax, [L(0)]
+    cmp dword [rax + r13 * 4], 0
+    jne .twin
+    mov ecx, [rax + r12 * 4]
+    ND rcx, ecx
+    mov [rcx + N_D], r13d
+    jmp .twin
+.tw_have:
+    mov ecx, r15d
+    call .only
+    cmp edi, [L(12)]
+    jne .twin
+    mov rax, [L(0)]
+    mov ecx, [rax + r15 * 4]
+    mov [rax + r12 * 4], ecx
+    jmp .twin
+.r:
     mov rax, [L(0)]
     ENDF
+; hasil slot ecx itu phi yang baru dibikin di sini? z kalo iya, rcx = phi-nya
+.own_phi:
+    mov rax, [L(0) + 8]
+    ND rcx, [rax + rcx * 4]
+    cmp byte [rcx + N_OP], O_PHI
+    jne .own_r
+    cmp [rcx + N_B], r14d
+.own_r:
+    ret
+; slot ecx isinya cuma satu nilai dari semua lompatan? edi = nilainya, 0 = bukan
+.only:
+    xor edi, edi
+    ND rsi, [rbx + CF_EDGE]
+    mov r8d, ecx
+.on_l:
+    mov eax, [rsi + r8 * 4 + EG_VALS]
+    test eax, eax
+    jz .on_no
+    push r8
+    call strip
+    pop r8
+    test edi, edi
+    jz .on_first
+    cmp eax, edi
+    jne .on_no
+.on_first:
+    mov edi, eax
+    mov esi, [rsi + EG_NEXT]
+    test esi, esi
+    jz .on_r
+    add rsi, [ir]
+    jmp .on_l
+.on_no:
+    xor edi, edi
+.on_r:
+    ret
 
 ; frame baru. ecx = jenis, edx = banyak slot, r8d = daftar slot -> rax = frame (nol semua)
 cf_push:

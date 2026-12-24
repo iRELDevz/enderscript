@@ -64,6 +64,7 @@ CODE
 %include "opt/closed.asm"
 %include "opt/gcd.asm"
 %include "opt/while.asm"
+%include "opt/fold.asm"
 %include "opt/skip.asm"
 %include "opt/live.asm"
 %include "opt/loop.asm"

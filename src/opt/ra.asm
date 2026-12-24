@@ -23,6 +23,7 @@ ra_spill resd 1         ; ada nilai yang ga kebagian register
 ra_vslot resd 1         ; kotak simd yang udah kepake di unit ini
 ra_vlow  resd 1         ; 1 = simd yang nilainya tetap ngalah, dapet register paling belakangan
 ra_vspill resd 1        ; nilai simd ga kebagian register: unitnya diulang tanpa simd
+ra_parked resd 1        ; berapa kali ra_park udah nitip nilai simd ke memori
 ra_tight resd 1         ; 1 = register bantu disisihin
 ra_frame resd 1         ; byte stack yang kepake unit ini
 frame_max resd 1
@@ -1474,6 +1475,7 @@ FUNC ra_run, 32
     call ra_clean
     mov dword [ra_tight], 0
     mov dword [ra_vlow], 0
+    mov dword [ra_parked], 0
 .again:
     mov dword [ra_vslot], 0
     mov dword [seg_top], 0
@@ -1738,9 +1740,13 @@ FUNC ra_run, 32
     cmp dword [ra_vspill], 0
     je .v_ok
     cmp dword [ra_vlow], 0
-    jne .v_ok
+    jne .v_park
     mov dword [ra_vlow], 1
     jmp .again
+.v_park:
+    call ra_park
+    test eax, eax
+    jnz .again
 .v_ok:
 %endif
     cmp dword [ra_spill], 0
@@ -2075,6 +2081,214 @@ FUNC ra_union, 16
 .r:
     ENDF
 
+%ifndef CPU_ARM64
+; semua anggota grup rbx boleh ditaruh di memori? z kalo iya
+FUNC ra_boxes
+    mov esi, H_FIRST
+.l:
+    ND rsi, esi
+    mov esi, [rsi + N_NEXT]
+    cmp esi, H_LAST
+    je .yes
+    ND rdi, esi
+    cmp byte [rdi + N_OP], O_ARG
+    jae .l
+    test byte [rdi + N_FL], FL_VEC
+    jz .l
+    mov eax, esi
+    call ra_root
+    cmp rax, rbx
+    jne .l
+    mov rax, rdi
+    call ra_box
+    jz .l
+    mov eax, 1
+    test eax, eax
+    jmp .r
+.yes:
+    xor eax, eax
+    test eax, eax
+.r:
+    ENDF
+; node simd rax bisa langsung dari / ke memori? z kalo iya
+ra_box:
+    cmp byte [rax + N_OP], O_PHI
+    je .r
+    cmp byte [rax + N_OP], O_VSPLAT
+    jne .r
+    cmp word [rax + N_AUX], 0
+    je .r
+    cmp word [rax + N_AUX], VS_PUT
+.r:
+    ret
+
+; register simd abis: yang ga kebagian dititip di memori. yang ngitungnya tetep di register sebentar, terus
+; disimpen. biasanya itu nilai loop luar yang nunggu loop dalamnya kelar. eax = berapa yang diubah
+FUNC ra_park, 16
+    xor eax, eax
+    mov [L(0)], eax
+    cmp [u_calls], eax
+    jne .r
+    cmp dword [vec_off], 4
+    jb .r
+    cmp dword [ra_parked], 6
+    jae .r
+    inc dword [ra_parked]
+    ; pemakai yang ga bisa baca memori ngambil dulu
+    mov esi, H_FIRST
+.u:
+    ND rbx, esi
+    mov esi, [rbx + N_NEXT]
+    cmp esi, H_LAST
+    je .defs
+    ND rbx, esi
+    movzx r12d, byte [rbx + N_OP]
+    cmp r12d, O_ARG
+    je .u
+    mov eax, r12d
+    call op_uses
+    mov r13d, eax
+    mov r14d, 1
+    lea rdi, [rbx + N_A]
+    call .use
+    mov r14d, 2
+    lea rdi, [rbx + N_B]
+    call .use
+    mov r14d, 4
+    lea rdi, [rbx + N_C]
+    call .use
+    jmp .u
+.defs:
+    mov esi, H_FIRST
+.d:
+    ND rbx, esi
+    mov esi, [rbx + N_NEXT]
+    cmp esi, H_LAST
+    je .number
+    ND rbx, esi
+    cmp byte [rbx + N_OP], O_ARG
+    jae .d
+    mov eax, esi
+    call .lost
+    jnz .d
+    mov rax, rbx
+    call ra_box
+    je .d
+    ; hitungannya pindah ke node baru persis sebelumnya, yang ini tinggal nyimpen
+    movzx ecx, byte [rbx + N_OP]
+    call .twin
+    mov ecx, [rbx + N_A]
+    mov [rax + N_A], ecx
+    mov ecx, [rbx + N_B]
+    mov [rax + N_B], ecx
+    mov ecx, [rbx + N_C]
+    mov [rax + N_C], ecx
+    mov ecx, [rbx + N_D]
+    mov [rax + N_D], ecx
+    movzx ecx, word [rbx + N_AUX]
+    mov [rax + N_AUX], cx
+    mov byte [rbx + N_OP], O_VSPLAT
+    mov word [rbx + N_AUX], VS_PUT
+    mov [rbx + N_A], edx
+    xor eax, eax
+    mov [rbx + N_B], eax
+    mov [rbx + N_C], eax
+    mov [rbx + N_D], eax
+    jmp .d
+.number:
+    mov esi, H_FIRST
+    mov edi, 1
+.n:
+    ND rbx, esi
+    mov esi, [rbx + N_NEXT]
+    ND rbx, esi
+    mov [rbx + N_POS], edi
+    inc edi
+    cmp esi, H_LAST
+    jne .n
+    mov [ra_npos], edi
+    mov eax, 1
+.r:
+    ENDF
+; node eax itu simd yang ga kebagian register? z kalo iya
+.lost:
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_CONST
+    je .l_no
+    test byte [rcx + N_FL], FL_VEC
+    jz .l_no
+    call ra_root
+    cmp dword [rax + N_LOC], LOC_STACK
+    ret
+.l_no:
+    mov eax, 1
+    test eax, eax
+    ret
+; node baru (op ecx) persis sebelum node esi (rbx) -> rax = alamat, edx = nomor
+.twin:
+    mov [ins_at], esi
+    call nd_raw
+    mov ecx, [rbx + N_RG]
+    mov [rax + N_RG], ecx
+    mov ecx, [rbx + N_LO]
+    mov [rax + N_LO], ecx
+    mov ecx, [rbx + N_HI]
+    mov [rax + N_HI], ecx
+    movzx ecx, byte [rbx + N_FL]
+    mov [rax + N_FL], cl
+    push rax
+    push rdx
+    call nd_link
+    pop rdx
+    pop rax
+    ret
+; operand r14d (alamatnya rdi) node esi
+.use:
+    test r13d, r14d
+    jz .us_r
+    mov eax, [rdi]
+    test eax, eax
+    jz .us_r
+    call .lost
+    jnz .us_r
+    ; yang emang bisa baca memori
+    cmp r12d, O_VSPLAT
+    je .us_r
+    cmp r12d, O_VMM
+    je .us_r
+    mov eax, r14d
+    cmp r12d, O_STORE
+    je .us_not_a
+    cmp r12d, O_SEL
+    je .us_not_a
+    cmp r12d, O_CMP
+    je .us_r
+    cmp r12d, O_ADD
+    jb .us_get
+    cmp r12d, O_XOR
+    jbe .us_r
+    jmp .us_get
+.us_not_a:
+    cmp eax, 1
+    jne .us_r
+.us_get:
+    mov ecx, O_VSPLAT
+    call .twin
+    mov word [rax + N_AUX], VS_GET
+    mov ecx, [rdi]
+    mov [rax + N_A], ecx
+    ND rcx, ecx
+    movzx r8d, byte [rcx + N_FL]
+    mov [rax + N_FL], r8b
+    mov r8d, [rcx + N_LO]
+    mov [rax + N_LO], r8d
+    mov r8d, [rcx + N_HI]
+    mov [rax + N_HI], r8d
+    mov [rdi], edx
+.us_r:
+    ret
+%endif
+
 ; pilih register buat node rbx
 FUNC ra_pick
     ; ikut tujuan salinannya
@@ -2157,6 +2371,14 @@ FUNC ra_pick
     ; (kotaknya dipake bareng semua unit, jadi ga boleh kalo ada panggilan di tengahnya)
     cmp dword [u_calls], 0
     jne .st_go
+    cmp dword [ra_parked], 0
+    je .st_one
+    test byte [rbx + N_FL], FL_VEC
+    jz .st_go
+    call ra_boxes
+    jnz .st_go
+    jmp .st_box
+.st_one:
     ; nilai simd yang disebar: taruh di memori aja, instruksinya bisa baca langsung dari situ
     cmp byte [rbx + N_OP], O_VSPLAT
     jne .st_go
@@ -2164,6 +2386,7 @@ FUNC ra_pick
     jne .st_go
     test byte [rbx + N_FL], FL_GROUP
     jnz .st_go
+.st_box:
     mov eax, [ra_vslot]
     cmp eax, VS_MAX
     jae .st_go

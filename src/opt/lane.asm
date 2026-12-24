@@ -1289,7 +1289,11 @@ FUNC ln_apply, 72
     ; yang keluar loop udah dicatat di arg-nya
     mov eax, [rbx + N_B]
     cmp eax, [vx_mark]
-    jne .br_in
+    je .br_out
+    call vent
+    test dword [rax], VF_IN
+    jnz .br_in
+.br_out:
     mov ecx, [ln_out]
     mov edx, [ln_m]
     call ln_or
@@ -1553,6 +1557,7 @@ FUNC ln_apply, 72
     jne .left
     call .leave
 .left:
+    call .unlink
     ; variabelnya keluar persis kayak pas masuk
     mov rdi, [vx_frame]
     mov ecx, [rdi + CF_EDGE]
@@ -1581,6 +1586,48 @@ FUNC ln_apply, 72
     mov eax, [L(4)]
     mov [rg_cur], eax
     ENDF
+
+; pencarian: lompatan ke luar loopnya (return) udah ga ada, jadi dicoret juga dari blok yang ditujunya
+.unlink:
+    mov rdi, [vx_frame]
+.u_f:
+    sub rdi, CF_SIZE
+    cmp rdi, [cf_stack]
+    jb .u_r
+    mov ecx, [rdi + CF_EDGE]
+    xor edx, edx                    ; yang terakhir masih kepake
+    mov [rdi + CF_EDGE], edx
+    mov [rdi + CF_ETAIL], edx
+.u_l:
+    test ecx, ecx
+    jz .u_f
+    ND r12, ecx
+    mov eax, [r12 + EG_JUMP]
+    push rcx
+    push rdx
+    call vent
+    pop rdx
+    pop rcx
+    test dword [rax], VF_IN
+    jnz .u_n
+    test edx, edx
+    jnz .u_next
+    mov [rdi + CF_EDGE], ecx
+    jmp .u_put
+.u_next:
+    ND rax, edx
+    mov [rax + EG_NEXT], ecx
+.u_put:
+    mov [rdi + CF_ETAIL], ecx
+    mov edx, ecx
+    mov ecx, [r12 + EG_NEXT]
+    mov dword [r12 + EG_NEXT], 0
+    jmp .u_l
+.u_n:
+    mov ecx, [r12 + EG_NEXT]
+    jmp .u_l
+.u_r:
+    ret
 
 ; pencarian: ada yang kena? langsung keluar
 .leave:

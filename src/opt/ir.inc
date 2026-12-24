@@ -56,6 +56,8 @@
 %define O_GCD     23    ; ujungnya x, y = y, x % y sampai y nol. x = a, y = b
 %define O_PUREEND 23    ; op biasa sampai sini
 %define O_VSPLAT  24    ; a disebar ke semua lajur, aux 1: + 0 1 2 3 .., aux 2: - 0 1 2 3 ..
+%define VS_PUT    0xFFFF ; aux-nya segini: a itu udah simd, cuma disalin biar bisa dititip di memori
+%define VS_GET    0xFFFE ; sama, tapi buat ngambil titipannya ke register
 %define O_VSUM    25    ; jumlah semua lajur 32 bit a
 %define O_INPUT   26    ; d = baris. aux 2 + 256 * n: manggil fungsi d, n modal di a b c
 %define O_STREQ   27    ; a,c = kiri, b,d = kanan (aux 1: kanan teks konstan d,w ; aux 2: kanan null)
