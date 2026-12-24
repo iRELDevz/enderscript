@@ -95,6 +95,7 @@
 %define O_FILL    55    ; c = variabel, a = nilai (int/bool), aux 1 = teks: b,d = asal
 %define O_RET     56    ; ujung badan fungsi, a = hasilnya (0 = ga ada)
 %define O_DEEP    57    ; berenti: rekursinya kedaleman. d = baris
+%define O_FLUSH   58    ; yang udah dicetak ditampilin dulu. nilai simd ga boleh lewat sini
 %define O_END     63
 
 ; kondisi. xor 1 = kebalikannya

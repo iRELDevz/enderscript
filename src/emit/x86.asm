@@ -1221,8 +1221,12 @@ cpu_info:
 .call:
     mov dword [ci_late], R_CALL
     cmp dword [v_avx], 0
-    je .r
+    je .sse
     mov dword [ci_late], R_CALLY
+.sse:
+    cmp eax, O_FLUSH
+    jne .r
+    and dword [ci_late], 0xFFFF0000 ; register biasanya aman
 .r:
     ret
 .vec:
@@ -3053,9 +3057,14 @@ FUNC c_effect, 16
     je .fill
     cmp eax, O_RET
     je .ret
+    cmp eax, O_FLUSH
+    je .flush
     cmp eax, O_DEEP
     jne .r
     call c_deep
+    jmp .r
+.flush:
+    call c_flush
     jmp .r
 .ret:
     test esi, esi
