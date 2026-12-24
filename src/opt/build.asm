@@ -2138,6 +2138,23 @@ FUNC b_leaf, 32
     call b_expr
     jmp .r
 .cmp:
+    mov edx, [tr_known]
+.known:
+    test edx, edx
+    jz .unknown
+    ND rdx, edx
+    cmp [rdx + TR_LEAF], ecx
+    mov ecx, [rdx + TR_INV]
+    je .fixed
+    mov edx, [rdx + TR_NEXT]
+    mov rcx, rbx
+    sub rcx, [g_parts]
+    shr ecx, 4
+    jmp .known
+.fixed:
+    call mk_const
+    jmp .r
+.unknown:
     mov esi, [rbx + V_DATA]
     mov edi, [rbx + V_DATA + 4]
     movzx r12d, byte [rbx + V_NEG]
