@@ -195,6 +195,9 @@ p_need   equ PST(108)
 %define S_COUNT 232             ; berapa kali diulang, buat p_repeat
 %define S_PAT  64
 p_seed   equ PST(240)           ; isi pengacak angka
+%define S_CURK 124              ; huruf ke berapa (dari nol) yang terakhir diambil p_chr_c,
+%define S_CURP 236              ; byte ke berapa,
+%define S_CUR  248              ; di isi teks yang mana
 p_free   equ PST(128)           ; tempat teks yang kosong, satu daftar tiap kelas (sampai 232)
 p_count  equ PST(S_COUNT)
 p_out    equ PST(0x100)
@@ -1566,6 +1569,12 @@ tf_end:
     align 16, db 0
 %endif
 tx_end:
+xr_tab:                         ; (ga ikut disalin) yang harus dibetulin kalo rt/extra.asm maju
+%assign XI 0
+%rep XRN
+    dw ..@xr_%[XI]
+%assign XI XI + 1
+%endrep
 CODE_AFTER_RODATA
 %define IATP iat_
 %define VSB vsb

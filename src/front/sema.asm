@@ -62,6 +62,12 @@ s_not_arr    db "' is not an array", 0
 s_len_type   db "'.len' needs an array or a str, got ", 0
 s_conv1      db "cannot turn ", 0
 s_conv2      db " into ", 0
+s_chr_type   db "only a letter of a str can be taken with '[ ]', got ", 0
+s_chr_idx    db "text index must be int, got ", 0
+s_chr_low1   db "text index ", 0
+s_chr_low2   db " is too small, the first letter is number 1", 0
+s_chr_set    db "letters of text '", 0
+s_chr_set2   db "' can only be read, not changed", 0
 s_rnd_type   db "'random' needs int values, got ", 0
 s_rnd_two    db "'random' needs two values, like 'random(1, 6)'", 0
 s_rnd_lone   db "the result of 'random' is not used", 0
@@ -88,6 +94,7 @@ last_hash resd 2
 ca_arr    resq 1
 sm_carry  resq 1
 sm_bdepth resq 1
+sm_chr    resq 1         ; node huruf teks yang lagi dibandingin: ga perlu jadi teks beneran
 g_join    resd 1         ; ada teks yang disambung pas jalan
 sm_lone   resd 1         ; ada yang tadinya numpang perbandingan ternyata bool yang berdiri sendiri
 cj_and    resd 1
@@ -209,7 +216,7 @@ copy_node:
     mov [rbx + 12], eax
     ret
 
-; int(x), float(x), teks.len, atau random(a, b) di node rcx -> eax = jenis hasilnya
+; int(x), float(x), str(x), teks.len, random(a, b), atau teks[n] di node rcx -> eax = jenis hasilnya
 FUNC check_conv
     mov rbx, rcx
     movzx r12d, byte [rbx + V_NEG]
@@ -224,6 +231,10 @@ FUNC check_conv
     je .rand
     cmp r12d, OP_SLEN
     je .len
+    cmp r12d, OP_CHAR
+    je .char
+    cmp r12d, OP_TOSTR
+    je .to_str
     cmp r14d, TY_STR
     je .text
     cmp r12d, OP_TOFLT
@@ -256,6 +267,109 @@ FUNC check_conv
     call copy_node
     mov eax, r14d
     ENDF
+.to_str:
+    cmp r14d, TY_STR
+    je .same
+    cmp r14d, TY_NULL
+    je .bad
+    cmp r14d, TY_FLOAT
+    jne .str_int
+    mov dword [g_fltio], 1
+    jmp .str_run
+.str_int:
+    cmp byte [r13 + V_KIND], VK_BOOL
+    je .str_bool
+    cmp byte [r13 + V_KIND], VK_INT
+    je .str_lit
+.str_run:
+    mov dword [g_extra], 1
+    mov dword [g_join], 1
+.str:
+    mov eax, TY_STR
+    ENDF
+    ; udah ketauan: jadi teks konstan
+.str_bool:
+    mov rsi, [g_pool_len]
+    lea rcx, [s_true]
+    mov edx, 4
+    cmp dword [r13 + V_DATA], 0
+    jne .str_add
+    lea rcx, [s_false]
+    mov edx, 5
+    jmp .str_add
+.str_lit:
+    mov rsi, [g_pool_len]
+    mov ecx, [r13 + V_DATA]
+    test ecx, ecx
+    jns .str_dec
+    lea rcx, [s_minus_char]
+    mov edx, 1
+    call pool_add
+    mov ecx, [r13 + V_DATA]
+    neg ecx
+.str_dec:
+    call u64_to_dec
+    mov rcx, rax
+.str_add:
+    call pool_add
+    mov rcx, rbx
+    call value_pos
+    mov [rbx + V_TOK], edx
+    mov byte [rbx + V_KIND], VK_STR
+    mov byte [rbx + V_NEG], 0
+    mov byte [rbx + V_BAD], 0
+    mov [rbx + V_DATA], esi
+    mov rax, [g_pool_len]
+    sub eax, esi
+    mov [rbx + V_DATA + 4], eax
+    jmp .str
+
+.char:
+    cmp r14d, TY_STR
+    lea rsi, [s_chr_type]
+    jne .bad_type
+    PART r15, [rbx + V_DATA + 4]
+    mov rcx, r15
+    call check_value
+    mov r14d, eax
+    mov rcx, r15
+    call value_finish
+    cmp r14d, TY_INT
+    jne .char_idx
+    cmp byte [r15 + V_KIND], VK_INT
+    jne .char_ok
+    cmp dword [r15 + V_DATA], 1
+    jl .char_low
+.char_ok:
+    mov dword [g_extra], 1
+    cmp [sm_chr], rbx
+    je .str
+    mov dword [g_join], 1
+    jmp .str
+.char_idx:
+    lea rsi, [s_chr_idx]
+    mov rbx, r15
+    jmp .bad_type
+.char_low:
+    call msg_reset
+    lea rcx, [s_chr_low1]
+    call msg_addz
+    mov ecx, [r15 + V_DATA]
+    test ecx, ecx
+    jns .low_pos
+    mov cl, '-'
+    call msg_addc
+    mov ecx, [r15 + V_DATA]
+    neg ecx
+.low_pos:
+    call msg_addu
+    lea rcx, [s_chr_low2]
+    call msg_addz
+    mov rcx, r15
+    call value_pos
+    lea rcx, [s_semantic]
+    call diag_error_tok
+
 .text:
     mov dword [g_extra], 1
     cmp r12d, OP_TOFLT
@@ -298,6 +412,9 @@ FUNC check_conv
     call msg_addz
     mov ecx, TY_INT
     cmp r12d, OP_TOINT
+    je .bad_name
+    mov ecx, TY_STR
+    cmp r12d, OP_TOSTR
     je .bad_name
     mov ecx, TY_FLOAT
 .bad_name:
@@ -1148,8 +1265,23 @@ FUNC check_value
     add rax, [g_vars]
     cmp dword [rax + VR_ALEN], 0
     jne .elem_arr
+    cmp word [rax + VR_TYPE], TY_STR
+    je .elem_char
     mov ecx, [rbx + V_TOK]
     jmp err_not_array
+    ; huruf teks: variabelnya dikasih node sendiri
+.elem_char:
+    mov eax, dword [g_nparts]
+    inc qword [g_nparts]
+    PART rcx, eax
+    mov [rbx + V_DATA], eax
+    mov dword [rcx], VK_VAR | TY_STR << 16
+    mov eax, [rbx + V_TOK]
+    mov [rcx + V_TOK], eax
+    mov [rcx + V_DATA], r13d
+    mov dword [rcx + V_DATA + 4], 0
+    mov word [rbx + V_KIND], VK_EXPR | OP_CHAR << 8
+    jmp .conv
 .elem_arr:
     movzx r12d, word [rax + VR_TYPE]
     mov ecx, [rbx + V_DATA + 4]
@@ -2721,6 +2853,7 @@ FUNC check_cond
     mov ecx, [rbx + V_DATA]
     call node_ptr
     mov r13, rax
+    mov [sm_chr], rax
     mov rcx, r13
     call check_value
     mov r14d, eax
@@ -2734,11 +2867,20 @@ FUNC check_cond
     mov ecx, [rbx + V_DATA + 4]
     call node_ptr
     mov r15, rax
+    mov [sm_chr], rax
     mov rcx, r15
     call check_value
     mov esi, eax
     mov rcx, r15
     call value_finish
+    mov qword [sm_chr], 0
+    ; huruf lawan teks yang bukan huruf atau konstanta: hurufnya harus jadi teks dulu
+    mov rcx, r13
+    mov rdx, r15
+    call .chr_text
+    mov rcx, r15
+    mov rdx, r13
+    call .chr_text
     cmp r14d, TY_BOOL
     jne .kinds
     cmp esi, TY_BOOL
@@ -3033,6 +3175,19 @@ FUNC check_cond
     mov edx, [rbx + V_TOK]
     call diag_error_tok
 
+check_cond.chr_text:
+    cmp word [rcx + V_KIND], VK_EXPR | OP_CHAR << 8
+    jne .chr_r
+    cmp word [rdx + V_KIND], VK_EXPR | OP_CHAR << 8
+    je .chr_r
+    cmp byte [rdx + V_KIND], VK_STR
+    je .chr_r
+    cmp byte [rdx + V_KIND], VK_NULL
+    je .chr_r
+    mov dword [g_join], 1
+.chr_r:
+    ret
+
 FUNC intern_tree
     mov rbx, rcx
     movzx eax, byte [rbx + V_KIND]
@@ -3146,12 +3301,20 @@ type_desc:
 
 err_not_array:
     mov ebx, ecx
+    call var_lookup
+    VARP rsi, eax
     call msg_reset
     lea rcx, [s_var_q]
+    lea rdi, [s_not_arr]
+    cmp word [rsi + VR_TYPE], TY_STR
+    jne .put
+    lea rcx, [s_chr_set]
+    lea rdi, [s_chr_set2]
+.put:
     call msg_addz
     mov ecx, ebx
     call msg_tok
-    lea rcx, [s_not_arr]
+    mov rcx, rdi
     call msg_addz
     lea rcx, [s_semantic]
     mov edx, ebx

@@ -1,6 +1,30 @@
 ; bagian cetakan yang cuma ikut di program yang pake random, teks.len, atau int(teks) / float(teks).
-; tempatnya sesudah float.asm. kalo floatnya ga ikut dia maju (tx_move), jadi di sini ga boleh ada yang
-; manggil ke luar, kecuali p_str_flt
+; tempatnya sesudah float.asm. kalo floatnya ga ikut dia maju (tx_move), jadi tiap instruksi yang nunjuk ke
+; luar harus dicatet: XCALL, XJMP, XDATA. yang butuh float ga usah, soalnya floatnya pasti ikut
+
+%assign XRN 0
+%macro XREF 1                       ; alamatnya ada di 4 byte yang mulai %1 byte sebelum sini
+..@xr_%[XRN] equ $ - %1 - tf_end
+%assign XRN XRN + 1
+%endmacro
+%macro XCALL 1
+    call %1
+%ifdef CPU_X64
+    XREF 4
+%else
+    XREF 8                          ; call-nya macro, masih ada satu instruksi di belakangnya
+%endif
+%endmacro
+%macro XJMP 1
+    jmp %1
+    XREF 4
+%endmacro
+%macro XDATA 2                      ; %1 = alamat data runtime %2. di x86 alamatnya emang tetap
+    lea %1, [%2]
+%ifndef CPU_X86
+    XREF 4
+%endif
+%endmacro
 
 ; rcx = alamat teks -> eax = banyak hurufnya. byte lanjutan utf-8 (10xxxxxx) ga ikut diitung
 p_str_len:
@@ -206,8 +230,7 @@ p_random:
     mov esi, ecx
     sub edx, ecx
     lea rcx, [rdx + 1]              ; banyak pilihannya, muat 2^32
-    lea rdx, [p_seed]               ; satu-satunya alamat di sini, dibetulin kalo kodenya pindah
-p_rnd_ref:
+    XDATA rdx, p_seed
     cmp qword [rdx], 0
     je .seed
 .next:
@@ -256,6 +279,393 @@ p_rnd_ref:
     mov [rdx], rax
     jmp .next
 %endif
+
+; teks rcx -> eax = panjangnya kalo hurufnya satu byte semua, selain itu 0. %1 = 1: sekalian disalin ke [rdx]
+; (di belakang teks pasti masih ada 15 byte yang boleh dibaca)
+%macro STR_ONE 1
+    push rbx
+    push rsi
+    push rdi
+    mov rsi, [rcx]
+    movzx eax, word [rcx + TX_LEN]
+    mov ecx, eax
+%ifdef CPU_ARM64
+    xor edi, edi
+%%w:
+    sub ecx, 8
+    jb %%tail
+    mov rbx, [rsi]
+    %if %1
+    mov [rdx], rbx
+    add rdx, 8
+    %endif
+    or rdi, rbx
+    add rsi, 8
+    jmp %%w
+%%tail:
+    add ecx, 8
+    jz %%done
+    mov rbx, [rsi]
+    %if %1
+    mov [rdx], rbx
+    %endif
+    neg ecx
+    add ecx, 8
+    shl ecx, 3
+    shl rbx, cl
+    or rdi, rbx
+%%done:
+    mov rbx, 0x8080808080808080
+    and rdi, rbx
+    test rdi, rdi
+%else
+    pxor xmm1, xmm1
+%%w:
+    sub ecx, 16
+    jb %%tail
+    movdqu xmm0, [rsi]
+    %if %1
+    movdqu [rdx], xmm0
+    add rdx, 16
+    %endif
+    por xmm1, xmm0
+    add rsi, 16
+    jmp %%w
+%%tail:
+    pmovmskb edi, xmm1
+    add ecx, 16
+    jz %%done
+    movdqu xmm0, [rsi]
+    %if %1
+    movdqu [rdx], xmm0
+    %endif
+    pmovmskb ebx, xmm0
+    neg ecx
+    add ecx, 32
+    shl ebx, cl
+    or edi, ebx
+%%done:
+    test edi, edi
+%endif
+    jz %%r
+    ; huruf yang terakhir diambil p_chr_c lupain
+    XDATA rcx, p_outlen
+    xor eax, eax
+    mov [rcx + S_CUR], rax
+%%r:
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+%endmacro
+p_str_one:
+    STR_ONE 0
+p_str_flat:
+    STR_ONE 1
+
+; huruf ke-edx (dari nol) dari teks [rsi] sepanjang ecx byte -> rsi = letaknya, ecx = sisa byte sesudahnya,
+; eax = byte pertamanya, -1 kalo ga ada. rbx rdx rdi rusak
+p_chr_seek:
+    cmp edx, ecx
+    jae .no
+%ifdef CPU_X86
+    mov edi, 0x01010101
+%else
+    mov rdi, 0x0101010101010101
+%endif
+.w:
+    sub ecx, SL_STEP
+    jb .tail
+    mov rax, [rsi]
+    mov rbx, rax
+    shr rax, 7
+    not rbx
+    shr rbx, 6
+    and rbx, rax
+    and rbx, rdi
+    test rbx, rbx
+    jnz .mixed
+    ; di sini satu huruf satu byte
+    cmp edx, SL_STEP
+    jb .direct
+    sub edx, SL_STEP
+    add rsi, SL_STEP
+    jmp .w
+.mixed:
+    imul rbx, rdi
+    shr rbx, SL_STEP * 8 - 8
+    neg ebx
+    add ebx, SL_STEP
+    cmp edx, ebx
+    jb .tail
+    sub edx, ebx
+    add rsi, SL_STEP
+    jmp .w
+.direct:
+    add rsi, rdx
+    add ecx, SL_STEP - 1
+    sub ecx, edx
+    movzx eax, byte [rsi]
+    ret
+.tail:
+    add ecx, SL_STEP
+.t:
+    sub ecx, 1
+    jb .no
+    movzx eax, byte [rsi]
+    mov ebx, eax
+    and ebx, 0xC0
+    cmp ebx, 0x80
+    je .skip
+    sub edx, 1
+    jb .r
+.skip:
+    inc rsi
+    jmp .t
+.no:
+    mov eax, -1
+.r:
+    ret
+
+; byte lanjutan sesudah byte pertama eax di [rsi] (sisa ecx byte) digabung -> eax = kode hurufnya:
+; byte-bytenya apa adanya, yang pertama paling bawah. rbx rdx rusak
+p_chr_code:
+%assign XI 1
+%rep 3
+    sub ecx, 1
+    jb .r
+    movzx ebx, byte [rsi + XI]
+    mov edx, ebx
+    and edx, 0xC0
+    cmp edx, 0x80
+    jne .r
+    shl ebx, XI * 8
+    or eax, ebx
+%assign XI XI + 1
+%endrep
+.r:
+    ret
+
+; rcx = alamat teks, edx = huruf ke berapa (dari satu), eax = baris program -> eax = kodenya
+p_chr:
+    dec edx
+    push rbx
+    push rsi
+    push rdi
+    push rax
+    mov rsi, [rcx]
+    movzx ecx, word [rcx + TX_LEN]
+    call p_chr_seek
+    cmp eax, -1
+    je p_chr_bad
+    call p_chr_code
+    pop rdx
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+
+; sama, tapi edx dari nol, terus teksnya ga berubah dari terakhir kali p_str_one: nerusin dari huruf
+; yang terakhir diambil
+p_chr_c:
+    push rbx
+    push rsi
+    push rdi
+    push rax
+    mov rsi, [rcx]
+    movzx ecx, word [rcx + TX_LEN]
+    push rdx
+    push rsi
+    XDATA rbx, p_outlen
+    cmp [rbx + S_CUR], rsi
+    jne .seek
+    mov edi, [rbx + S_CURP]
+    mov eax, [rbx + S_CURK]
+    cmp edx, eax
+    jb .back
+    sub edx, eax
+    add rsi, rdi
+    sub ecx, edi
+    jmp .seek
+.back:
+    ; mundur, kecuali lebih deket dari awal
+    sub eax, edx
+    cmp eax, edx
+    ja .seek
+    mov edx, eax
+    add rsi, rdi
+    sub ecx, edi
+.b:
+    dec rsi
+    inc ecx
+    movzx eax, byte [rsi]
+    mov ebx, eax
+    and ebx, 0xC0
+    cmp ebx, 0x80
+    je .b
+    dec edx
+    jnz .b
+    dec ecx
+    jmp .found
+.seek:
+    call p_chr_seek
+    cmp eax, -1
+    je .bad
+.found:
+    pop rdi
+    pop rdx
+    XDATA rbx, p_outlen
+    mov [rbx + S_CUR], rdi
+    mov [rbx + S_CURK], edx
+    mov rdx, rsi
+    sub rdx, rdi
+    mov [rbx + S_CURP], edx
+    call p_chr_code
+    pop rdx
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+.bad:
+    pop rdx
+    pop rdx
+p_chr_bad:
+    pop rdx
+%ifdef CPU_X86
+    CALL .msg                       ; alamatnya diambil dari stack, soalnya kode ini bisa pindah
+%else
+    lea rcx, [.text]
+    jmp .go
+%endif
+.text:
+    db "runtime error: text index out of range on line "
+.text_end:
+%ifdef CPU_ARM64
+    align 4, db 0
+%endif
+%ifdef CPU_X86
+.msg:
+    pop ecx
+%else
+.go:
+%endif
+    mov eax, .text_end - .text
+    XJMP p_fail
+
+; edx = banyak byte huruf berkode eax
+%macro CHR_LEN 0
+    mov edx, 1
+    cmp eax, 0x100
+    jb %%r
+    inc edx
+    cmp eax, 0x10000
+    jb %%r
+    inc edx
+    cmp eax, 0x1000000
+    jb %%r
+    inc edx
+%%r:
+%endmacro
+
+; huruf berkode eax dicetak
+p_chr_out:
+    push rbx
+    XDATA rbx, p_outlen
+    mov ecx, [rbx]
+    cmp ecx, OUT_SIZE - 16
+    ja .full
+.go:
+    mov [rbx + rcx + 0x100], eax
+    CHR_LEN
+    add ecx, edx
+    mov [rbx], ecx
+    pop rbx
+    ret
+.full:
+    XCALL p_flush
+    xor ecx, ecx
+    jmp .go
+
+; eax huruf pertama dari [rdx] (pile.asm) ditempel di belakang teks rcx
+p_add_pile:
+    test eax, eax
+    jnz .go
+    ret
+.go:
+    XJMP p_join
+
+; teks rcx jadi satu huruf berkode eax
+p_set_chr:
+    mov dword [rcx + TX_LEN], 0
+; huruf berkode eax ditempel di belakang teks rcx
+p_add_chr:
+    push rbx
+    push rsi
+    CHR_LEN
+    mov rbx, rcx
+    mov ecx, [rbx + TX_LEN]
+    add edx, ecx
+    cmp edx, [rbx + TX_OWN]
+    ja .grow
+.put:
+    mov rsi, [rbx]
+    mov [rsi + rcx], eax            ; di belakangnya emang boleh kelewat
+    mov [rbx + TX_LEN], edx
+    pop rsi
+    pop rbx
+    ret
+.grow:
+    push rax
+    push rcx
+    push rdx
+    mov eax, edx
+    mov rsi, [rbx]
+    XCALL p_need_room
+    pop rdx
+    pop rcx
+    pop rax
+    jmp .put
+
+; teks rcx jadi tulisan angka eax (edx 0), bool eax (1), atau pecahan xmm0 (2)
+p_set_num:
+    mov dword [rcx + TX_LEN], 0
+; ditempel di belakangnya. ditulis di buffer output dulu pake yang buat nyetak, terus diambil lagi
+p_add_num:
+    push rbx
+    push rsi
+    push rdi
+    mov rbx, rcx
+    XDATA rsi, p_outlen
+    mov edi, [rsi]
+    cmp edi, OUT_SIZE - 64
+    jbe .room
+    xor edi, edi
+    cmp edx, 2
+    je .room                        ; p_float ngosongin sendiri
+    XCALL p_flush
+.room:
+    lea rcx, [rsi + 0x100]
+    cmp edx, 1
+    jb .int
+    je .bool
+    xor edx, edx
+    call p_float
+    jmp .got
+.int:
+    XCALL p_int
+    jmp .got
+.bool:
+    XCALL p_bool
+.got:
+    mov eax, [rsi]
+    mov [rsi], edi
+    sub eax, edi
+    lea rdx, [rsi + rdi + 0x100]
+    mov rcx, rbx
+    pop rdi
+    pop rsi
+    pop rbx
+    XJMP p_join
 
 %define FS_BUF 0x1000               ; di p_wide, di belakang tempat kerjanya p_atof
 %define FS_MAX 4000

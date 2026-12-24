@@ -19,6 +19,8 @@ jmp_tab  resq 1         ; posisi tiap lompatan di putaran 1
 jmp_n    resd 1
 stub_tab resq 1         ; pesan error: label, jenis | baris
 stub_n   resd 1
+chr_n    resd 1
+chr_tab  resq 1         ; huruf teks yang jalur cepatnya ga bisa: label, label baliknya, node
 xst_tab  resq 1         ; jalur keluar loop: label, node salinan pertama, label tujuan
 xst_n    resd 1
 stub_any resd 1
@@ -212,6 +214,22 @@ stub_label:
     pop rdx
     mov [rdx], eax
     pop rbx
+    ret
+
+; label buat jalur lambat node rbx (nyari huruf, atau nempel huruf) -> eax = labelnya, r13d = label baliknya
+chr_label:
+    call new_label
+    mov r13d, eax
+    call new_label
+    mov ecx, [chr_n]
+    inc dword [chr_n]
+    shl ecx, 4
+    add rcx, [chr_tab]
+    mov [rcx], eax
+    mov [rcx + 4], r13d
+    mov rdx, rbx
+    sub rdx, [ir]
+    mov [rcx + 8], edx
     ret
 
 ; ---- konstanta di register
@@ -630,6 +648,11 @@ FUNC emit_unit, 16
     mov [xst_tab], rax
     mov ecx, [L(0)]
     lea ecx, [rcx * 8 + 64]
+    shl ecx, 1
+    call ir_bytes
+    mov [chr_tab], rax
+    mov ecx, [L(0)]
+    lea ecx, [rcx * 8 + 64]
     call ir_bytes
     mov [mv_tab], rax
     mov rax, [o_ptr]
@@ -653,6 +676,7 @@ FUNC emit_unit, 16
     mov dword [fix_n], 0
     mov dword [jmp_n], 0
     mov dword [stub_n], 0
+    mov dword [chr_n], 0
     mov dword [xst_n], 0
     cmp dword [fu_id], 0
     je .open
@@ -674,6 +698,7 @@ FUNC emit_unit, 16
     jmp .node
 .stubs:
     mov eax, [stub_n]
+    add eax, [chr_n]
     add eax, [xst_n]
     ; (fungsi udah balik ke pemanggilnya, ga bakal nyampe ke pesan errornya)
     cmp dword [fu_id], 0
@@ -702,6 +727,30 @@ FUNC emit_unit, 16
     call c_jmp
     jmp .xs
 .xs_done:
+    ; huruf teks yang harus dicari
+    xor edi, edi
+.cs:
+    cmp edi, [chr_n]
+    jae .cs_done
+    mov eax, edi
+    shl eax, 4
+    add rax, [chr_tab]
+    mov rsi, rax
+    inc edi
+    mov ecx, [rsi]
+    call put_label
+    ND rbx, [rsi + 8]
+    cmp byte [rbx + N_OP], O_STRADD
+    je .cs_add
+    call c_chr_slow
+    jmp .cs_back
+.cs_add:
+    call c_effect.add_slow
+.cs_back:
+    mov ecx, [rsi + 4]
+    call c_jmp
+    jmp .cs
+.cs_done:
     ; pesan error di belakang unit
     xor ebx, ebx
 .st:

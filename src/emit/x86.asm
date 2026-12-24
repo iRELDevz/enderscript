@@ -686,6 +686,66 @@ c_rel:
     mov eax, ecx
     jmp o4
 
+; sama, yang di rt/extra.asm
+c_extra:
+    mov eax, [tx_move]
+    sub rcx, rax
+    jmp c_call
+; ini yang ga nyentuh register simd, jadi ga usah vzeroupper
+c_light:
+    mov dword [fl_node], 0
+    mov dword [fl_val], 0
+    mov eax, [tx_move]
+    sub rcx, rax
+    mov eax, 0xE8
+    jmp c_rel
+
+; huruf teks node rbx dicari. hasilnya ke register node itu
+c_chr_slow:
+    push r12
+    push r12
+    mov r12d, [rbx + N_LOC]
+    cmp r12d, LOC_STACK
+    jb .dst
+    mov r12d, SCRATCH
+.dst:
+    ; nomornya dari nol
+    mov ecx, [rbx + N_B]
+    call loc_of
+    cmp eax, LOC_NONE
+    jne .var
+    mov edx, [rcx + N_LO]
+    dec edx
+    mov ecx, 2
+    call mov_ri
+    jmp .idx
+.var:
+    mov ecx, 2
+    mov edx, [rbx + N_B]
+    call mov_rn
+    mov ecx, 2
+    call rm_reg
+    mov edx, -1
+    xor ecx, ecx
+    call alu_mi
+.idx:
+    xor ecx, ecx
+    mov edx, [rbx + N_D]
+    call mov_ri
+    mov ecx, [rbx + N_C]
+    call str_va
+    mov ecx, 1
+    mov edx, eax
+    call mov_ri
+    lea rcx, [p_chr_c]
+    call c_light
+    mov ecx, r12d
+    xor edx, edx
+    call mov_rr
+    pop r12
+    pop r12
+    ret
+
 %macro RT 1
     lea rcx, [%1]
     call c_call
@@ -1248,6 +1308,14 @@ cpu_info:
     jb .r
     cmp eax, O_DEEP
     je .r
+    cmp eax, O_STRADD
+    jne .call
+    mov dword [ci_first], R_A       ; nilainya diambil duluan
+    cmp word [rbx + N_AUX], SA_CHAR
+    jne .call
+    cmp dword [rbx + N_A], 0
+    jne .call
+    mov dword [ci_first], R_ACD
 .call:
     mov dword [ci_late], R_CALL
     cmp dword [v_avx], 0
@@ -1269,7 +1337,17 @@ cpu_info:
     ret
 .streq:
     cmp byte [rbx + N_AUX], 3
-    jne .input
+    je .find
+    cmp byte [rbx + N_AUX], SQ_CHAR
+    jb .input
+    mov dword [ci_out], 0
+    mov dword [ci_late], R_ACD
+    mov dword [ci_first], R_C
+    cmp byte [rbx + N_AUX], SQ_CHARF
+    jne .r
+    mov dword [ci_first], R_D
+    ret
+.find:
     mov dword [ci_first], R_A | 6 << VEC0
     mov dword [ci_flag], CI_EARLY
     ret
@@ -2418,14 +2496,9 @@ FUNC c_value, 16
     mov ecx, 2
     mov edx, edi
     call mov_rn
-    ; ga nyentuh register simd, jadi ga usah vzeroupper
-    mov dword [fl_node], 0
-    mov dword [fl_val], 0
     lea rcx, [p_random]
-    mov eax, [tx_move]
-    sub rcx, rax
-    mov eax, 0xE8
-    call c_rel
+.light:
+    call c_light
     jmp .from_eax
 
 .fn:
@@ -2465,12 +2538,122 @@ FUNC c_value, 16
     call two_addr
     RT p_str_eq
     jmp .from_eax
+.chr:
+    cmp eax, SQ_CHARF
+    je .chr_fast
+    mov ecx, esi
+    mov edx, [rbx + N_C]
+    mov r8d, 1
+    call str_addr
+    mov ecx, 2
+    mov edx, edi
+    call mov_rn
+    xor ecx, ecx
+    mov edx, [rbx + N_D]
+    call mov_ri
+    lea rcx, [p_chr]
+    jmp .light
+.chr_fast:
+    ; di bawah a: hurufnya satu byte semua, tinggal diambil. nomornya di register r14d, dikurangin r15d
+    mov ecx, edi
+    call loc_of
+    mov r14d, eax
+    xor r15d, r15d
+    cmp eax, LOC_NONE
+    je .chr_const
+    cmp eax, LOC_STACK
+    jb .chr_reg
+    mov r14d, 2
+    mov ecx, 2
+    mov edx, edi
+    call mov_rn
+.chr_reg:
+    ; ecx dipake buat alamatnya
+    cmp r14d, 1
+    je .chr_edx
+    ND rcx, edi
+    cmp dword [rcx + N_LO], 1
+    jge .chr_cmp
+.chr_edx:
+    mov ecx, r14d
+    mov edx, -1
+    call rm_base
+    mov edx, 2
+    mov ecx, 0x8D
+    call ins
+    mov r14d, 2
+    inc r15d
+    jmp .chr_cmp
+.chr_const:
+    mov edx, [rcx + N_LO]
+    dec edx
+    mov ecx, 2
+    call mov_ri
+    mov r14d, 2
+    inc r15d
+.chr_cmp:
+    mov ecx, esi
+    call rm_node
+    mov edx, r14d
+    mov ecx, 0x3B
+    call ins
+    call chr_label
+    mov ecx, eax
+    mov eax, C_UGE
+    test r15d, r15d
+    jnz .chr_jump
+    mov eax, C_UGT
+.chr_jump:
+    call c_jcc
+    ND rax, esi
+    cmp word [rax + N_AUX], SQ_FLAT
+    jne .chr_text
+    mov ecx, [rax + N_D]
+    call var_va
+    lea edx, [rax + r15 - 1]
+    mov ecx, r14d
+    call rm_base
+    jmp .chr_load
+.chr_text:
+    mov ecx, [rbx + N_C]
+    call str_va
+    mov ecx, eax
+    call rm_abs
+    mov edx, 1
+    mov ecx, 0x8B | XW
+    call ins
+    mov ecx, 1
+    mov edx, r14d
+    xor r8d, r8d
+    call rm_bi
+    test r15d, r15d
+    jnz .chr_load
+    mov dword [m_disp], -1
+.chr_load:
+    mov edx, r12d
+    mov ecx, 0xB6 | X0F
+    call ins
+    mov ecx, r13d
+    call put_label
+    jmp .store
 .streq_one:
+    movzx eax, word [rbx + N_AUX]
+    cmp eax, SQ_CHAR
+    je .chr
+    cmp eax, SQ_CHARF
+    je .chr
     mov ecx, esi
     mov edx, [rbx + N_C]
     mov r8d, 1
     call str_addr
     movzx eax, word [rbx + N_AUX]
+    lea rcx, [p_str_one]
+    cmp eax, SQ_ONE
+    je .streq_rt
+    cmp eax, SQ_FLAT
+    je .flat
+    cmp eax, SQ_BLEN
+    je .blen
     lea rcx, [p_str_len]
     cmp eax, SQ_LEN
     je .streq_rt
@@ -2491,10 +2674,24 @@ FUNC c_value, 16
     call mov_ri
     RT p_str_lit
     jmp .from_eax
+.blen:
+    mov ecx, [rbx + N_C]
+    call str_va
+    lea ecx, [rax + TX_LEN]
+    call rm_abs
+    xor edx, edx
+    mov ecx, 0x8B
+    call ins
+    jmp .from_eax
+.flat:
+    mov ecx, [rbx + N_D]
+    call var_va
+    mov ecx, 2
+    mov edx, eax
+    call mov_ri
+    lea rcx, [p_str_flat]
 .streq_rt:
-    mov eax, [tx_move]
-    sub rcx, rax
-    call c_call
+    call c_extra
     jmp .from_eax
 .streq_null:
     xor ecx, ecx
@@ -3564,7 +3761,13 @@ FUNC c_effect, 16
     xor ecx, ecx
     mov edx, esi
     call mov_rn
+    cmp word [rbx + N_AUX], 1
+    je .pchr
     RT p_bool
+    jmp .r
+.pchr:
+    lea rcx, [p_chr_out]
+    call c_extra
     jmp .r
 .pstr:
     mov ecx, esi
@@ -3594,9 +3797,184 @@ FUNC c_effect, 16
     RT p_own_input
     jmp .r
 
+; satu huruf ditempel di teks yang tempatnya tetap: kalo muat langsung ditulis di sini
+.sa_chr:
+    ND rcx, edi
+    cmp byte [rcx + N_OP], O_CONST
+    je .sa_run
+    cmp dword [v_avx], 0
+    je .sc_x
+    call v_done
+.sc_x:
+    mov dword [fl_node], 0
+    mov dword [fl_val], 0
+    call chr_label
+    mov r14d, eax
+    mov ecx, [rbx + N_C]
+    call str_va
+    mov r12d, eax
+    ; yang lebih dari satu byte lewat jalur lambat
+    ND rcx, edi
+    cmp dword [rcx + N_LO], 0
+    jl .sc_big
+    cmp dword [rcx + N_HI], 127
+    jle .sc_len
+.sc_big:
+    mov ecx, edi
+    call rm_node
+    mov edx, 128
+    mov ecx, 7
+    call alu_mi
+    mov ecx, r14d
+    mov eax, C_UGE
+    call c_jcc
+.sc_len:
+    lea ecx, [r12d + TX_LEN]
+    call rm_abs
+    xor edx, edx
+    mov ecx, 0x8B
+    call ins
+    xor ecx, ecx
+    mov edx, 1
+    call rm_base
+    mov edx, 2
+    mov ecx, 0x8D
+    call ins
+    lea ecx, [r12d + TX_OWN]
+    call rm_abs
+    mov edx, 2
+    mov ecx, 0x3B
+    call ins
+    mov ecx, r14d
+    mov eax, C_UGT
+    call c_jcc
+    mov ecx, r12d
+    call rm_abs
+    mov edx, 1
+    mov ecx, 0x8B | XW
+    call ins
+    mov ecx, edi
+    call loc_of
+    mov r14d, eax
+    cmp eax, LOC_STACK
+    jb .sc_put
+    ; nilainya di stack: tujuannya dijumlahin dulu biar eax kosong
+    mov ecx, 1
+    call rm_reg
+    xor edx, edx
+    mov ecx, 0x01 | XW
+    call ins
+    xor ecx, ecx
+    mov edx, edi
+    call mov_rn
+    mov ecx, 1
+    xor edx, edx
+    call rm_base
+    xor edx, edx
+    jmp .sc_store
+.sc_put:
+    mov ecx, 1
+    xor edx, edx
+    xor r8d, r8d
+    call rm_bi
+    mov edx, r14d
+.sc_store:
+    mov ecx, 0x89
+    call ins
+    lea ecx, [r12d + TX_LEN]
+    call rm_abs
+    mov edx, 2
+    mov ecx, 0x89
+    call ins
+    mov ecx, r13d
+    call put_label
+    jmp .r
+; jalur lambatnya
+.add_slow:
+    push rsi
+    push rdi
+    xor ecx, ecx
+    mov edx, [rbx + N_B]
+    call mov_rn
+    call .line
+    xor ecx, ecx
+    mov edx, [rbx + N_C]
+    mov r8d, 1
+    call str_addr
+    lea rcx, [p_add_chr]
+    call c_extra
+    pop rdi
+    pop rsi
+    ret
+; tumpukan huruf
+.sa_pile:
+    xor ecx, ecx
+    mov edx, edi
+    call mov_rn
+    mov ecx, [rbx + N_D]
+    call var_va
+    mov ecx, 2
+    mov edx, eax
+    call mov_ri
+    xor ecx, ecx
+    mov edx, [rbx + N_C]
+    mov r8d, 1
+    call str_addr
+    lea rcx, [p_add_pile]
+    call c_extra
+    jmp .r
+.sa_num:
+    cmp eax, SA_PILE
+    je .sa_pile
+    cmp eax, SA_CHAR
+    jne .sa_run
+    test esi, esi
+    jz .sa_chr
+.sa_run:
+    ; nilainya ke eax / xmm0, alamat teksnya ke ecx, jenisnya ke edx
+    movzx r13d, word [rbx + N_AUX]
+    call .line
+    ND rax, edi
+    IS_FLT rax
+    jne .sn_int
+    mov ecx, VEC0
+    mov edx, edi
+    call f_get
+    jmp .sn_addr
+.sn_int:
+    xor ecx, ecx
+    mov edx, edi
+    call mov_rn
+.sn_addr:
+    mov ecx, esi
+    mov edx, [rbx + N_C]
+    mov r8d, 1
+    call str_addr
+    mov edx, r13d
+    and edx, 7
+    cmp edx, SA_CHAR
+    je .sn_chr
+    sub edx, SA_INT
+    mov ecx, 2
+    call mov_ri
+    lea rcx, [p_add_num]
+    cmp r13d, SA_SET
+    jb .sn_go
+    lea rcx, [p_set_num]
+    jmp .sn_go
+.sn_chr:
+    lea rcx, [p_add_chr]
+    cmp r13d, SA_SET
+    jb .sn_go
+    lea rcx, [p_set_chr]
+.sn_go:
+    call c_extra
+    jmp .r
 .stradd:
-    cmp word [rbx + N_AUX], 1
+    movzx eax, word [rbx + N_AUX]
+    cmp eax, 1
     je .sa_lit
+    ja .sa_num
     call .line
     call two_addr
     RT p_join_var

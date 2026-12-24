@@ -490,6 +490,9 @@ FUNC fn_guess
     movzx ecx, byte [r15 + V_NEG]
     cmp ecx, OP_TOFLT
     je .r                           ; (eax masih TY_FLOAT)
+    mov eax, TY_STR
+    cmp ecx, OP_TOSTR
+    jae .r
     cmp ecx, OP_TOINT
     jae .int
     ; salah satunya teks: hasilnya teks. salah satunya float: float. selain itu int

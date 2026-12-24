@@ -56,7 +56,16 @@ FUNC mark_live
     cmp eax, O_INPUT
     je .root
     cmp eax, O_IF
-    jb .next
+    jae .root
+    ; huruf teks: biar ga kepake, indexnya tetep harus dicek
+    cmp eax, O_STREQ
+    jne .next
+    cmp byte [rsi + N_AUX], SQ_CHAR
+    je .root
+    cmp byte [rsi + N_AUX], SQ_CHARF
+    je .root
+    cmp byte [rsi + N_AUX], SQ_FLAT
+    jne .next
 .root:
     or byte [rsi + N_FL], FL_LIVE
     call .operands

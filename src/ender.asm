@@ -61,6 +61,7 @@ CODE
 %include "opt/lane.asm"
 %include "opt/hoist.asm"
 %include "opt/check.asm"
+%include "opt/pile.asm"
 %include "opt/closed.asm"
 %include "opt/gcd.asm"
 %include "opt/while.asm"

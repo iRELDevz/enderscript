@@ -80,6 +80,11 @@
 %define SQ_INT 4        ; teksnya dibaca jadi int
 %define SQ_FLT 5        ; jadi pecahan
 %define SQ_LEN 6        ; banyak hurufnya
+%define SQ_CHAR 7       ; kode huruf ke-b (byte-bytenya, yang pertama paling bawah). d = baris. bisa error
+%define SQ_CHARF 8      ; sama, tapi a = SQ_ONE teks itu, dan isinya belum berubah dari situ
+%define SQ_ONE 9        ; panjangnya kalo hurufnya satu byte semua, selain itu 0
+%define SQ_FLAT 10      ; sama, sekalian isinya disalin ke array d
+%define SQ_BLEN 11      ; panjangnya, dalam byte
 %define FIND_BACK 0x800
 ; efek
 %define O_VLAST   37    ; lajur terakhir a, aux 1: lajur pertama. kalo a isinya double: aux = lajur keberapa
@@ -108,7 +113,7 @@
 %define GD_LONG 2       ; range kepanjangan
 %define O_PTEXT   57    ; c = posisi pool, d = panjang
 %define O_PINT    58    ; a = nilai, c,d = teks sambungan (d = 0 kalo ga ada)
-%define O_PBOOL   59
+%define O_PBOOL   59    ; aux 1: a itu kode huruf
 %define O_PSTR    60    ; a = index, c = alamat dasar. aux 1: null ga dicetak
 %define O_STRSET  61    ; a,c = tujuan, d = posisi pool, w = panjang, aux 1 = null
 %define O_STRCPY  62    ; a,c = tujuan, b,d = asal. aux 1: asalnya ga dibaca lagi abis ini
@@ -118,6 +123,13 @@
 %define O_DEEP    66    ; berenti: rekursinya kedaleman. d = baris
 %define O_FLUSH   67    ; yang udah dicetak ditampilin dulu. nilai simd ga boleh lewat sini
 %define O_STRADD  68    ; a,c = teks yang ditambahin, b,d = tambahannya (aux 1: konstan d,w), hi = baris
+                        ; aux SA_*: tambahannya tulisan nilai b. + SA_SET: isi lamanya dibuang
+%define SA_INT  4
+%define SA_BOOL 5
+%define SA_FLT  6
+%define SA_CHAR 7
+%define SA_SET  8
+%define SA_PILE 9       ; b huruf pertama dari array d (pile.asm)
 %define O_STRREP  69    ; a = berapa kali, c = teks yang ditambahin, d = tambahannya (aux 1: konstan d,w), hi = baris
 %define O_END     127
 

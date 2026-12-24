@@ -1484,6 +1484,8 @@ FUNC tr_risky
     je .one
     cmp eax, OP_RAND
     je .yes
+    cmp eax, OP_CHAR
+    je .yes
     cmp eax, OP_DIV
     je .div
     cmp eax, OP_MOD
