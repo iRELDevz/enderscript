@@ -1,7 +1,8 @@
 ; header PE / ELF compilernya sendiri. nasm -f bin langsung jadi exe, ga perlu linker.
 ; layout: header, satu section kode (sekalian teks konstan + import), terus data kosong (bss).
 
-%define TEXT_MAX 0x50000
+; tempat buat kode + teks konstan. kepenuhan: buildnya gagal (dicek di ujung ender.asm), tinggal digedein
+%define TEXT_MAX 0x80000
 
 %ifdef OS_WINDOWS
 
