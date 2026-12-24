@@ -22,6 +22,7 @@
 %define RL_FAIL 2               ; bisa error
 %define RL_OUT  4               ; baca variabel program
 %define RL_SUB  8               ; baca variabel yang lagi diganti
+%define RL_RAND 16              ; ada angka acaknya
 %define RM_SIZE 40
 
 BSS
@@ -523,6 +524,10 @@ FUNC rc_look
     or esi, eax
     jmp .r
 .op:
+    cmp byte [rbx + V_NEG], OP_RAND
+    jne .op_neg
+    or esi, RL_RAND
+.op_neg:
     cmp byte [rbx + V_NEG], OP_NEG
     jne .two
     mov ecx, [rbx + V_DATA]
@@ -3201,6 +3206,31 @@ FUNC rc_worth
 .stmts:
     test r13d, r13d
     jz .no
+    ; angka acak: modalnya sama, hasilnya beda
+    cmp dword [g_extra], 0
+    je .fixed
+    mov r12d, [rsi + FN_STMT]
+    STMT rax, r12d
+    mov r13d, [rax + S_PIECES]
+.rand:
+    cmp r12d, r13d
+    jae .fixed
+    STMT r14, r12d
+    inc r12d
+    xor edi, edi
+.root:
+    cmp edi, [r14 + S_NPARTS]
+    jae .rand
+    mov eax, [r14 + S_PARTS]
+    add eax, edi
+    inc edi
+    mov rdx, [g_roots]
+    mov ecx, [rdx + rax * 4]
+    call rc_look
+    test eax, RL_RAND
+    jz .root
+    jmp .no
+.fixed:
     mov eax, r15d
     jmp .r
 .no:

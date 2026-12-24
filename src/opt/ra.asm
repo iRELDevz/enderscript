@@ -188,7 +188,7 @@ use_tab:
     db 1, 1, 1, 1                   ; neg shl shr sar
     db 3, 3, 3, 7                   ; div mod cmp sel
     db 1, 1, 0, 3, 3, 1, 3          ; load pi phi mulh vquo sqrt gcd
-    db 0, 3, 3, 3, 3, 3, 1, 3       ; fconst fadd fsub fmul fdiv fneg i2f fcmp
+    db 0, 3, 3, 3, 3, 3, 1, 3, 1    ; fconst fadd fsub fmul fdiv fneg i2f fcmp f2i
     db 1, 1                         ; vsplat vsum
     db 7, 3, 1, 3, 3, 1, 7, 1       ; input streq vlast vacc vmm vrot vdot vrev
     db 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 ; arg if else endif loop endloop exit block endblk br
@@ -1388,7 +1388,7 @@ FUNC ra_clean
     cmp byte [rbx + N_OP], O_STREQ
     jne .n
     cmp byte [rbx + N_AUX], 3
-    je .n
+    jae .n
     ; panjang teksnya pindah, N_W dipake buat bobot
     mov eax, [rbx + N_W]
     mov [rbx + N_HI], eax

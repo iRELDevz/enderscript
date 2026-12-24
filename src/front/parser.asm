@@ -669,7 +669,7 @@ FUNC parse
     call .op_right
     call push_root
     jmp .end_line
-; r13 = token += -= *=, eax = node kirinya -> eax = hasilnya
+; r13 = token += -= *= /= %=, eax = node kirinya -> eax = hasilnya
 .op_right:
     push rax
     push r13
@@ -1009,6 +1009,10 @@ FUNC parse
     cmp eax, TK_LPAREN
     je .bare
     cmp eax, TK_FNUM
+    je .bare
+    cmp eax, TK_KINT
+    je .bare
+    cmp eax, TK_KFLOAT
     je .bare
     SYNERR s_exp_eol
 .bare:
@@ -2068,7 +2072,46 @@ parse_primary:
     mov ecx, VK_FLT
     cmp eax, TK_FNUM
     je .leaf
+    mov r9d, OP_TOINT
+    cmp eax, TK_KINT
+    je .conv
+    mov r9d, OP_TOFLT
+    cmp eax, TK_KFLOAT
+    je .conv
+.no_value:
     SYNERR s_exp_value
+    ; int(nilai), float(nilai)
+.conv:
+    lea rax, [r13 + 1]
+    shl rax, 4
+    cmp word [r12 + rax], TK_LPAREN
+    jne .no_value
+    push r9
+    push r13
+    add r13, 2
+    call parse_expr
+    pop r11
+    pop r9
+    mov r8d, eax
+    CUR
+    cmp eax, TK_RPAREN
+    je .conv_ok
+    SYNERR s_exp_rparen
+.conv_ok:
+    inc r13
+    mov eax, r8d
+; node eax dibungkus operasi r9d, token r11d
+.wrap:
+    push rax
+    push r9
+    mov ecx, VK_INT
+    mov edx, r11d
+    call new_node
+    mov byte [r10 + V_TYPE], TY_INT
+    mov r8d, eax
+    pop r9
+    pop rax
+    jmp new_op
 .true:
     mov ecx, VK_BOOL
     mov edx, r13d
@@ -2139,16 +2182,39 @@ parse_primary:
     call tok_word
     mov ecx, VK_VAR
     jne .leaf
-    mov ecx, VK_LEN
     mov edx, r13d
     call new_node
-    add r13, 3
+    inc r13
+; node eax diikutin .len?
+.maybe_len:
+    mov r11d, eax
+    CUR
+    cmp eax, TK_DOT
+    jne .no_len
+    push r11
+    lea ecx, [r13d + 1]
+    lea rdx, [w_len]
+    mov r8d, 3
+    call tok_word
+    pop r11
+    jne .no_len
+    add r13, 2
+    mov eax, r11d
+    PART r10, eax
+    mov r11d, [r10 + V_TOK]
+    xor r9d, r9d
+    call .wrap
+    mov byte [r10 + V_KIND], VK_LEN
+    ret
+.no_len:
+    mov eax, r11d
     ret
 .maybe_call:
     ; "n(" di ujung baris itu blok ulang, bukan panggilan
     cmp word [r12 + rax + T_SIZE], TK_NL
-    jne parse_call
-    jmp .leaf
+    je .leaf
+    call parse_call
+    jmp .maybe_len
 .elem:
     mov ecx, VK_ELEM
     mov edx, r13d
@@ -2168,7 +2234,7 @@ parse_primary:
 .elem_close:
     inc r13
     mov eax, ecx
-    ret
+    jmp .maybe_len
 
 ; nama(nilai, nilai, ..) mulai dari r13 -> eax = node panggilannya
 parse_call:

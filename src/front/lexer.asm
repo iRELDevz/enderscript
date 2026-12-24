@@ -161,8 +161,9 @@ FUNC lex
     cmp al, '*'
     je .maybe_eq
     mov ecx, TK_PERCENT
+    mov edx, TK_MODEQ
     cmp al, '%'
-    je .single
+    je .maybe_eq
     mov ecx, TK_LPAREN
     cmp al, '('
     je .lparen
@@ -315,11 +316,8 @@ FUNC lex
     je .comment
 .slash_one:
     mov ecx, TK_SLASH
-    mov r8, rsi
-    mov edx, 1
-    EMIT_TOK
-    inc rsi
-    jmp .next
+    mov edx, TK_DIVEQ
+    jmp .maybe_eq
 .comment:
     cmp rsi, r12
     jae .next

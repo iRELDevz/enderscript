@@ -513,6 +513,15 @@ c_rel:
     call c_rel
 %endmacro
 
+; yang di rt/extra.asm
+%macro RTX 1
+    lea rcx, [%1]
+    mov eax, [tx_move]
+    sub rcx, rax
+    mov eax, 0x94000000
+    call c_rel
+%endmacro
+
 ; kosongin buffer output
 c_flush:
     RT p_flush
@@ -927,6 +936,9 @@ FUNC c_value, 16
 .flt:
     cmp byte [rbx + N_OP], O_INPUT
     je .input
+    mov esi, [rbx + N_A]
+    cmp byte [rbx + N_OP], O_STREQ
+    je .streq_one
     call f_value
     jmp .r
 .plain:
@@ -960,6 +972,8 @@ FUNC c_value, 16
     je .cmp
     cmp r13d, O_FCMP
     je .cmp_set
+    cmp r13d, O_F2I
+    je .f2i
     cmp r13d, O_SEL
     je .sel
     cmp r13d, O_LOAD
@@ -1202,9 +1216,18 @@ FUNC c_value, 16
     call elem
     jmp .store
 
+.f2i:
+    mov ecx, F30
+    mov edx, esi
+    call f_reg
+    RRR 0x1E780000, r12d, eax, 0    ; fcvtzs
+    jmp .store
+
 .input:
     cmp byte [rbx + N_AUX], 2
     je .fn
+    cmp byte [rbx + N_AUX], 3
+    je .rand
     mov ecx, 11
     mov edx, [rbx + N_D]
     call mov_ri
@@ -1224,6 +1247,26 @@ FUNC c_value, 16
     mov edx, F30
     call f_set
     jmp .r
+
+.rand:
+    ; batasnya boleh ketuker, jadi yang udah pas di w10 / w11 dibiarin
+    ND rax, edi
+    cmp dword [rax + N_LOC], 10
+    je .rand_swap
+    ND rax, esi
+    cmp dword [rax + N_LOC], 11
+    jne .rand_go
+.rand_swap:
+    xchg esi, edi
+.rand_go:
+    mov ecx, 10
+    mov edx, esi
+    call mov_rn
+    mov ecx, 11
+    mov edx, edi
+    call mov_rn
+    RTX p_random
+    jmp .from_out
 
 .fn:
     call fn_args
@@ -1266,7 +1309,14 @@ FUNC c_value, 16
     mov edx, [rbx + N_C]
     mov r8d, 10
     call str_addr
-    cmp word [rbx + N_AUX], 1
+    movzx eax, word [rbx + N_AUX]
+    cmp eax, SQ_LEN
+    je .streq_len
+    cmp eax, SQ_INT
+    je .streq_int
+    cmp eax, SQ_FLT
+    je .streq_flt
+    cmp eax, 1
     jne .streq_null
     mov ecx, 11
     mov edx, [rbx + N_D]
@@ -1276,6 +1326,15 @@ FUNC c_value, 16
     mov edx, [rbx + N_HI]
     call mov_ri
     RT p_str_lit
+    jmp .from_out
+.streq_len:
+    RTX p_str_len
+    jmp .from_out
+.streq_int:
+    RTX p_str_int
+    jmp .from_out
+.streq_flt:
+    RTX p_str_flt
     jmp .from_out
 .streq_null:
     mov eax, 0xF9400000 | (10 << 5) | SCRATCH

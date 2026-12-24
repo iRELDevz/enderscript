@@ -5,6 +5,8 @@
 
 BSS
 tp_len       resd 1             ; panjang cetakan yang kepake: bagian floatnya cuma kalo perlu
+tp_base      resd 1             ; sama, tanpa rt/extra.asm
+tx_move      resd 1             ; rt/extra.asm maju segini dari tempat aslinya
 g_image      resq 1
 g_image_size resq 1
 v_base   resq 1
@@ -385,6 +387,10 @@ FUNC codegen, 16
     mov [ir], rax
     call wh_mark
     call wh_move
+    cmp dword [g_extra], 0
+    je .no_text
+    call tx_scan
+.no_text:
     call arr_scan
     call layout
     ; image: cetakan + teks + kode
@@ -405,6 +411,14 @@ FUNC codegen, 16
     je .tp
     mov eax, tf_end - tp_start
 .tp:
+    mov [tp_base], eax
+    mov edx, tf_end - tp_start
+    sub edx, eax
+    mov [tx_move], edx
+    cmp dword [g_extra], 0
+    je .tp_go
+    add eax, tx_end - tf_end
+.tp_go:
     mov [tp_len], eax
     mov rcx, [g_pool_len]
     lea edi, [rcx + 31]
@@ -441,8 +455,38 @@ FUNC codegen, 16
     mov [pool_va], eax
     mov rcx, [g_image]
     lea rdx, [tp_start]
-    mov r8d, [tp_len]
+    mov r8d, [tp_base]
     call mem_copy
+    cmp dword [g_extra], 0
+    je .tp_done
+    mov rcx, rax
+    lea rdx, [tf_end]
+    mov r8d, tx_end - tf_end
+%ifndef CPU_X86
+    push rax
+    push rax
+    call mem_copy
+    pop rcx
+    pop rcx
+    ; alamat p_seed diitung dari tempat kodenya
+    mov edx, p_seed - p_rnd_ref
+    add edx, [tx_move]
+%ifdef CPU_ARM64
+    add edx, 4
+    mov r8d, edx
+    shl r8d, 30
+    shr r8d, 1
+    shl edx, 11
+    shr edx, 13
+    shl edx, 5
+    or edx, r8d
+    or edx, 0x10000000 | 11         ; adr x11, p_seed
+%endif
+    mov [rcx + p_rnd_ref - tf_end - 4], edx
+%else
+    call mem_copy
+%endif
+.tp_done:
     mov rcx, rax
     mov rdx, [g_pool]
     mov r8, [g_pool_len]

@@ -59,6 +59,13 @@ s_a_str_arr  db "a str array", 0
 s_a_bool_arr db "a bool array", 0
 s_a_flt_arr  db "a float array", 0
 s_not_arr    db "' is not an array", 0
+s_len_type   db "'.len' needs an array or a str, got ", 0
+s_conv1      db "cannot turn ", 0
+s_conv2      db " into ", 0
+s_rnd_type   db "'random' needs int values, got ", 0
+s_rnd_two    db "'random' needs two values, like 'random(1, 6)'", 0
+s_rnd_lone   db "the result of 'random' is not used", 0
+w_random     db "random"
 s_arr_q      db "array '", 0
 s_need_idx   db "' needs an index, like ", 0
 s_idx_one    db "[1]", 0
@@ -86,6 +93,7 @@ sm_lone   resd 1         ; ada yang tadinya numpang perbandingan ternyata bool y
 cj_and    resd 1
 flt_work  resb F_WORK
 g_fltio   resd 1                ; 1 = ada float yang dicetak atau dibaca
+g_extra   resd 1                ; 1 = ada yang butuh rt/extra.asm
 cj_or     resd 1
 cj_orn    resd 1
 cj_pend   resd 1
@@ -158,6 +166,8 @@ value_pos:
     jne .leaf
     cmp byte [rcx + V_NEG], OP_NEG
     je .neg
+    cmp byte [rcx + V_NEG], OP_TOINT
+    jae .neg
     mov eax, [rcx + V_DATA]
     shl rax, 4
     add rax, [g_parts]
@@ -198,6 +208,162 @@ copy_node:
     mov eax, [rcx + 12]
     mov [rbx + 12], eax
     ret
+
+; int(x), float(x), teks.len, atau random(a, b) di node rcx -> eax = jenis hasilnya
+FUNC check_conv
+    mov rbx, rcx
+    movzx r12d, byte [rbx + V_NEG]
+    PART r13, [rbx + V_DATA]
+    mov rcx, r13
+    call check_value
+    mov r14d, eax
+    mov rcx, r13
+    call value_finish
+    mov byte [rbx + V_BAD], VB_FAIL ; jangan digeser, jangan dibuang
+    cmp r12d, OP_RAND
+    je .rand
+    cmp r12d, OP_SLEN
+    je .len
+    cmp r14d, TY_STR
+    je .text
+    cmp r12d, OP_TOFLT
+    je .to_flt
+    cmp r14d, TY_INT
+    je .same
+    cmp r14d, TY_FLOAT
+    jne .bad
+    cmp byte [r13 + V_KIND], VK_FLT
+    jne .int
+    mov eax, [r13 + V_DATA]
+    mov edx, [r13 + V_DATA + 4]
+    call flt_int
+    mov r10d, eax
+    call set_const
+.int:
+    mov eax, TY_INT
+    ENDF
+.to_flt:
+    cmp r14d, TY_FLOAT
+    je .same
+    cmp r14d, TY_INT
+    jne .bad
+.flt:
+    mov eax, TY_FLOAT
+    ENDF
+    ; emang udah jenis itu
+.same:
+    mov rcx, r13
+    call copy_node
+    mov eax, r14d
+    ENDF
+.text:
+    mov dword [g_extra], 1
+    cmp r12d, OP_TOFLT
+    jne .int
+    mov dword [g_fltio], 1
+    jmp .flt
+.len:
+    cmp r14d, TY_STR
+    je .text
+    lea rsi, [s_len_type]
+    jmp .bad_type
+.rand:
+    cmp r14d, TY_INT
+    jne .bad_rand
+    PART r15, [rbx + V_DATA + 4]
+    mov rcx, r15
+    call check_value
+    mov r14d, eax
+    mov rcx, r15
+    call value_finish
+    cmp r14d, TY_INT
+    je .text
+.bad_rand:
+    lea rsi, [s_rnd_type]
+.bad_type:
+    call msg_reset
+    mov rcx, rsi
+    call msg_addz
+    mov ecx, r14d
+    jmp .bad_name
+.bad:
+    call msg_reset
+    lea rcx, [s_conv1]
+    call msg_addz
+    mov ecx, r14d
+    call type_name
+    mov rcx, rax
+    call msg_addz
+    lea rcx, [s_conv2]
+    call msg_addz
+    mov ecx, TY_INT
+    cmp r12d, OP_TOINT
+    je .bad_name
+    mov ecx, TY_FLOAT
+.bad_name:
+    call type_name
+    mov rcx, rax
+    call msg_addz
+    lea rcx, [s_type]
+    mov edx, [rbx + V_TOK]
+    call diag_error_tok
+
+; panggilan random(a, b) dijadiin operasi biasa, kecuali programnya punya fungsi random sendiri
+FUNC rand_prep
+    cmp dword [g_ncall], 0
+    je .r
+    xor esi, esi
+.fn:
+    cmp esi, dword [g_nfn]
+    jae .own_no
+    FNP rax, esi
+    inc esi
+    mov ecx, [rax + FN_TOK]
+    call .is_rand
+    jne .fn
+    jmp .r
+.own_no:
+    xor esi, esi
+.l:
+    cmp esi, dword [g_nparts]
+    jae .r
+    PART rbx, esi
+    inc esi
+    cmp byte [rbx + V_KIND], VK_CALL
+    jne .l
+    mov ecx, [rbx + V_TOK]
+    call .is_rand
+    jne .l
+    mov ecx, [rbx + V_DATA + 4]
+    cmp ecx, NO_EXPR
+    je .count
+    PART rdi, ecx
+    mov ecx, [rdi + V_DATA + 4]
+    cmp ecx, NO_EXPR
+    je .count
+    PART r12, ecx
+    cmp dword [r12 + V_DATA + 4], NO_EXPR
+    jne .count
+    mov byte [rbx + V_KIND], VK_EXPR
+    mov byte [rbx + V_NEG], OP_RAND
+    mov eax, [rdi + V_DATA]
+    mov [rbx + V_DATA], eax
+    mov eax, [r12 + V_DATA]
+    mov [rbx + V_DATA + 4], eax
+    jmp .l
+.count:
+    call msg_reset
+    lea rcx, [s_rnd_two]
+    call msg_addz
+    lea rcx, [s_semantic]
+    mov edx, [rbx + V_TOK]
+    call diag_error_tok
+.r:
+    ENDF
+.is_rand:
+    lea rdx, [w_random]
+    mov r8d, 6
+    jmp tok_word
 
 FUNC check_expr
     mov rbx, rcx
@@ -581,7 +747,7 @@ FUNC check_expr
     lea rax, [op_chars]
     mov cl, [rax + r12]
     call msg_addc
-    ; dari +=, -=, *=
+    ; dari +=, -=, *=, /=, %=
     mov eax, [rbx + V_TOK]
     shl rax, 4
     add rax, [g_tokens]
@@ -998,6 +1164,10 @@ FUNC check_value
     mov byte [rbx + V_BAD], VB_FAIL
     jmp .done
 .len:
+    mov word [rbx + V_KIND], VK_EXPR | OP_SLEN << 8
+    PART r13, [rbx + V_DATA]
+    cmp byte [r13 + V_KIND], VK_VAR
+    jne .conv
     mov ecx, [rbx + V_TOK]
     call var_lookup
     cmp eax, -1
@@ -1006,12 +1176,17 @@ FUNC check_value
     add rax, [g_vars]
     mov r10d, [rax + VR_ALEN]
     test r10d, r10d
-    jnz .len_ok
-    mov ecx, [rbx + V_TOK]
-    jmp err_not_array
-.len_ok:
+    jz .conv
+    ; panjang array: angkanya udah ketauan
+    mov byte [r13 + V_KIND], VK_INT
+    mov byte [r13 + V_TYPE], TY_INT
     mov r12d, TY_INT
     call set_const
+    jmp .done
+.conv:
+    mov rcx, rbx
+    call check_conv
+    mov r12d, eax
     jmp .done
 .undefined:
     mov ecx, [rbx + V_TOK]
@@ -1025,6 +1200,8 @@ FUNC check_value
     jmp .done
 
 .expr:
+    cmp byte [rbx + V_NEG], OP_TOINT
+    jae .conv
     mov rcx, rbx
     call check_expr
     mov r12d, eax
@@ -1178,6 +1355,7 @@ FUNC sema
     mov qword [g_npieces], 0
     mov qword [g_vars_size], 0
 
+    call rand_prep
     cmp qword [g_nfn], 0
     je .main
     call fn_prep
@@ -1252,9 +1430,22 @@ FUNC sema
 
 .call_stmt:
     call .first_value
+    cmp byte [rcx + V_KIND], VK_CALL
+    jne .lone_rand
     mov edx, 1
     call check_call
     jmp .jump_stmt
+.lone_rand:
+    mov rbx, rcx
+    call check_value
+    mov rcx, rbx
+    call value_finish
+    call msg_reset
+    lea rcx, [s_rnd_lone]
+    call msg_addz
+    mov ecx, [rbx + V_TOK]
+    call diag_warn_tok
+    jmp .keep_it
 
     ; index buat statement sesudahnya
 .keep_stmt:
