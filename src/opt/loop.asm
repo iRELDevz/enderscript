@@ -2496,18 +2496,25 @@ FUNC carry, 48
     cmp eax, [rg_cur]
     jne .l
     mov eax, [rbx + N_A]
+    mov r13d, [rbx + N_D]
     xor edx, edx
+    mov [L(24)], edx
     test eax, eax
     jz .step
-    call strip
+    call .base
+    mov [L(24)], ecx
+    add r13d, edx
     mov r12d, eax
     call carry_step
     test ecx, ecx
     jz .l
+    cmp dword [L(24)], 0
+    je .up
+    neg edx
+.up:
     mov eax, r12d
 .step:
     mov r12d, eax                   ; index, tanpa angkanya
-    mov r13d, [rbx + N_D]
     lea r14d, [r13d + edx]          ; elemen yang bakal dibaca putaran depan
     ; cari simpanan terakhir ke elemen itu
     mov [L(4)], esi
@@ -2537,13 +2544,18 @@ FUNC carry, 48
     cmp eax, O_FILL
     je .no
     mov eax, [rbx + N_A]
+    xor ecx, ecx
+    xor edx, edx
     test eax, eax
     jz .f_idx
-    call strip
+    call .base
 .f_idx:
     cmp eax, r12d
     jne .no
+    cmp ecx, [L(24)]
+    jne .no
     mov eax, [rbx + N_D]
+    add eax, edx
     cmp eax, r14d
     jne .f_2
     mov r15d, esi
@@ -2571,7 +2583,12 @@ FUNC carry, 48
     call mk_const
     test r12d, r12d
     jz .index
+    cmp dword [L(24)], 0
+    jne .back
     MK O_ADD, r12d, eax, 0
+    jmp .index
+.back:
+    MK O_SUB, eax, r12d, 0
     jmp .index
 .start:
     mov ecx, r13d
@@ -2646,6 +2663,27 @@ FUNC carry, 48
     jmp .l
 .r:
     ENDF
+; index node eax dikupas -> eax. bentuknya angka - node? ecx = 1, angkanya di edx
+.base:
+    call strip
+    cmp byte [rcx + N_OP], O_SUB
+    jne .b_no
+    ND rdx, [rcx + N_A]
+    cmp byte [rdx + N_OP], O_CONST
+    jne .b_no
+    mov edx, [rdx + N_LO]
+    mov eax, [rcx + N_B]
+    push rdx
+    push rdx
+    call strip
+    pop rdx
+    pop rdx
+    mov ecx, 1
+    ret
+.b_no:
+    xor ecx, ecx
+    xor edx, edx
+    ret
 
 ; if a[j] < a[m]: m = j -> a[m] dibawa di register: tiap m ganti, isinya ya a[j] yang barusan dibaca.
 ; loop region sekarang, vx_mark..vx_cmp..vx_end

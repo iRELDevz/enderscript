@@ -4634,13 +4634,22 @@ FUNC vec_exit, 24
     jne .slot
     test r14d, r14d
     jz .slot
-    mov eax, r14d
-    call strip
-    mov r15d, eax
-    cmp byte [rcx + N_OP], O_CONST
-    je .slot
+    ; index mundur yang udah dikasih penghitung sendiri (down) jadi PI, tapi catatannya masih ada di situ
+    mov r15d, r14d
+.peel:
+    mov eax, r15d
     call vent
     mov edi, [rax]
+    ND rcx, r15d
+    test edi, VC_CLASS
+    jnz .peeled
+    cmp byte [rcx + N_OP], O_PI
+    jne .peeled
+    mov r15d, [rcx + N_A]
+    jmp .peel
+.peeled:
+    cmp byte [rcx + N_OP], O_CONST
+    je .slot
     test edi, VF_IN
     jz .slot
     mov eax, edi
