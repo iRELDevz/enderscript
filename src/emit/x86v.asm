@@ -228,6 +228,22 @@ v_loc:
     mov eax, [rcx + N_LOC]
     ret
 
+; r/m = titipan yang dibaca O_VDOT rbx: c + d, dalam byte. basis polos, soalnya yang pakai index dipecah lagi sama cpu
+pk_rm:
+    mov ecx, [rbx + N_C]
+    call v_loc
+    mov ecx, eax
+    cmp ecx, LOC_STACK
+    jb .go
+    mov edx, [rbx + N_C]
+    mov ecx, SCRATCH
+    call mov_rn
+    mov ecx, SCRATCH
+.go:
+    mov edx, [rbx + N_D]
+    add edx, [pk_va]
+    jmp rm_base
+
 ; nilai simd (atau angka dari nilai simd), node rsi
 FUNC v_value, 16
     mov rbx, rsi
@@ -242,6 +258,9 @@ FUNC v_value, 16
     je .splat
     cmp eax, O_LOAD
     je .load
+    cmp eax, O_VDOT
+    je .pack
+.not_pack:
     cmp eax, O_SQRT
     jne .operands
     test byte [rbx + N_FL], FL_VEC
@@ -677,6 +696,39 @@ FUNC v_value, 16
     cmp word [rbx + N_AUX], 0
     je .acc_go
     mov r14d, 0xFA | VX
+    jmp .acc_go
+
+    ; a + pasangan b * titipan (tile.asm), titipannya langsung dari memori
+.pack:
+    cmp word [rbx + N_AUX], PK_PMADD
+    jne .not_pack
+    mov ecx, [rbx + N_A]
+    call v_loc
+    mov esi, eax
+    mov ecx, [rbx + N_B]
+    call v_loc
+    mov edi, eax
+    cmp dword [v_avx], 0
+    je .pack_copy
+    cmp edi, LOC_VMEM
+    jb .pack_mul
+.pack_copy:
+    mov ecx, VEC0
+    mov edx, edi
+    call v_mov
+    mov edi, VEC0
+.pack_mul:
+    call pk_rm
+    mov [v_src], edi
+    mov edx, VEC0
+    mov ecx, 0xF5 | VX
+    call vins_go
+    cmp dword [v_avx], 0
+    je .pack_sse
+    VR3 0xFE | VX, r12d, VEC0, esi
+    jmp .r
+.pack_sse:
+    mov r14d, 0xFE | VX
     jmp .acc_go
 
 .mm:
