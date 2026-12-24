@@ -1,0 +1,1 @@
+float_from_str.es:1:11: type error: cannot assign str to float variable 'x'

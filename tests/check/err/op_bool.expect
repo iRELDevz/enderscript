@@ -1,1 +1,1 @@
-op_bool.es:2:3: type error: operator '*=' needs int operands, got bool
+op_bool.es:2:3: type error: operator '*=' needs int or float operands, got bool

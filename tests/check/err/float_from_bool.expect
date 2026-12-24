@@ -1,0 +1,1 @@
+float_from_bool.es:1:11: type error: cannot assign bool to float variable 'x'

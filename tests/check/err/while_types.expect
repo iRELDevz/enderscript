@@ -1,1 +1,1 @@
-while_types.es:2:9: type error: operator '<' needs int operands, got str
+while_types.es:2:9: type error: operator '<' needs int or float operands, got str

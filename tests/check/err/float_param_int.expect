@@ -1,0 +1,1 @@
+float_param_int.es:4:10: type error: cannot give float to 'n' of 'f', it is int
