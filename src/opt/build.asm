@@ -1582,6 +1582,10 @@ is_str:
     mov eax, 1
     ret
 
+BSS
+cc_call resd 1                  ; 1 = kondisi di kirinya manggil fungsi, isi variabel bisa udah beda
+CODE
+
 ; ecx = node kondisi, edx = 1 kalo pasti dievaluasi. eax = ongkosnya, >= 100 kalo ga boleh
 ; dihitung duluan (bisa error, atau kemahalan)
 FUNC cond_cost, 16
@@ -1615,15 +1619,31 @@ FUNC cond_cost, 16
     cmp eax, 12
     ja .r
     mov edi, eax
+    mov r12d, [cc_call]
+    test esi, esi
+    jz .right
+    PART rcx, [rbx + V_DATA]
+    call has_call
+    test eax, eax
+    jz .right
+    mov dword [cc_call], 1
+.right:
     mov ecx, [rbx + V_DATA + 4]
     xor edx, edx
     call cond_cost
+    mov [cc_call], r12d
     lea eax, [rax + rdi + 1]
     jmp .r
 .elem:
     ; elemen array boleh dibaca duluan kalo indexnya udah pasti di dalam
     test esi, esi
     jnz .free
+    cmp dword [cc_call], 0
+    je .el_go
+    PART rax, [rbx + V_DATA + 4]
+    cmp byte [rax + V_KIND], VK_INT
+    jne .bad
+.el_go:
     mov ecx, [rbx + V_DATA]
     VARP rax, ecx
     cmp word [rax + VR_TYPE], TY_STR
