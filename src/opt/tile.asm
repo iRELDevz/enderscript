@@ -54,6 +54,9 @@ pk_xm   resd 1                  ; pasangan x: PX_*
 pk_xc   resd 1                  ; x urut: arraynya, indexnya, tambahan index paling kecil
 pk_xa   resd 1
 pk_xd   resd 1
+pk_xi   resd 1                  ; bagian indexnya yang tetap selama loop k
+pk_key  resd 9                  ; ciri titipan x yang mau dibikin
+pk_old  resd 10                 ; ciri yang terakhir dibikin, sama mulainya
 pk_nq   resd 1
 pk_q    resd PK_QS * 4          ; x1, x2, 1 = separo atas, node simd-nya
 pk_nm   resd 1
@@ -99,6 +102,7 @@ FUNC pk_run
     xor eax, eax
     mov [pk_use], eax
     mov [pk_on], eax
+    mov [pk_old], eax
     cmp [pk_off], eax
     jne .r
     mov esi, H_FIRST
@@ -929,6 +933,7 @@ FUNC pk_row
     mov eax, r13d
     call strip
     mov r13d, eax
+    mov dword [pk_xi], 0
     cmp eax, edx
     je .line
     cmp byte [rcx + N_OP], O_ADD
@@ -941,6 +946,7 @@ FUNC pk_row
     jne .no
     mov r9d, r8d
 .other:
+    mov [pk_xi], r9d
     ND rcx, r9d
     mov eax, [rcx + N_RG]
     cmp eax, [pk_rk]
@@ -2135,6 +2141,56 @@ FUNC pk_main, 56
     ret
 ; sama, tapi x-nya urut di memori: satu vektor sekaligus. ujungnya kebaca (dan ketulis) kelebihan dikit, ga dipake
 .strip:
+    ND rcx, [pk_k]
+    mov eax, [rcx + N_C]
+    mov [L(24) + 8], eax
+    ; loop j sebelumnya (badan utama, ini sisanya) udah nyiapin yang sama persis?
+    lea rdx, [pk_key]
+    mov eax, [pk_i]
+    mov [rdx], eax
+    mov eax, [pk_xm]
+    mov [rdx + 4], eax
+    mov eax, [pk_xc]
+    mov [rdx + 8], eax
+    mov eax, [pk_xi]
+    mov [rdx + 12], eax
+    mov eax, [pk_xd]
+    mov [rdx + 16], eax
+    mov eax, [pk_ck]
+    mov [rdx + 20], eax
+    mov eax, [pk_ck + 4]
+    mov [rdx + 24], eax
+    mov eax, [pk_ck + 8]
+    mov [rdx + 28], eax
+    mov eax, [pk_fl]
+    mov [rdx + 32], eax
+    lea r8, [pk_old]
+    mov ecx, 8
+.s_key:
+    mov eax, [rdx + rcx * 4]
+    cmp eax, [r8 + rcx * 4]
+    jne .s_new
+    dec ecx
+    jns .s_key
+    ; asal arraynya ga ketulis di antaranya
+    ND rcx, [pk_i]
+    mov edx, [rcx + N_B]
+.s_find:
+    mov eax, [rcx + N_NEXT]
+    cmp eax, edx
+    je .s_same
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_STORE
+    jne .s_find
+    mov eax, [rcx + N_C]
+    cmp eax, [pk_xc]
+    jne .s_find
+    jmp .s_new
+.s_same:
+    mov eax, [pk_old + 36]
+    mov [L(20) + 8], eax
+    ret
+.s_new:
     mov r12d, 1                     ; log2 byte per elemen titipan
     cmp dword [pk_xm], PX_WORDS
     je .s_size
@@ -2164,9 +2220,15 @@ FUNC pk_main, 56
     inc eax
     sub eax, [pk_ck]
     mov [L(20) + 8], eax
-    ND rcx, [pk_k]
-    mov eax, [rcx + N_C]
-    mov [L(24) + 8], eax
+    mov [pk_old + 36], eax
+    lea rdx, [pk_key]
+    lea r8, [pk_old]
+    mov ecx, 8
+.s_keep:
+    mov eax, [rdx + rcx * 4]
+    mov [r8 + rcx * 4], eax
+    dec ecx
+    jns .s_keep
     mov dword [pk_nm], 0
     mov dword [pk_in], 1
     mov ecx, [pk_j]
