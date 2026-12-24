@@ -910,6 +910,8 @@ reg_ok:
 
 FUNC c_value, 16
     mov rbx, rsi
+    IS_FLT rbx
+    je .flt
     movzx eax, byte [rbx + N_OP]
     cmp eax, O_VSUM
     je .vec
@@ -917,8 +919,6 @@ FUNC c_value, 16
     je .vec
     cmp eax, O_SQRT
     je .vec
-    IS_FLT rbx
-    je .flt
     test byte [rbx + N_FL], FL_VEC
     jz .plain
 .vec:
@@ -1789,6 +1789,8 @@ FUNC c_effect, 16
     call stub_label
     mov r13d, eax
     ND rcx, esi
+    test byte [rcx + N_FL], FL_VEC
+    jnz .dc_simd
     cmp byte [rcx + N_OP], O_FCMP
     jne .dc_int
     test byte [rcx + N_FL], FL_FUSE
@@ -1797,6 +1799,20 @@ FUNC c_effect, 16
     call c_cond
     xor eax, 1
     mov ecx, r13d
+    call c_jcc
+    jmp .r
+    ; pembaginya simd: ada lajur yang nol?
+.dc_simd:
+    mov esi, [rcx + N_LOC]
+    sub esi, VEC0
+    RRR 0x4EE0D800, V31, esi, 0     ; fcmeq 0
+    RRR 0x6EB0A800, V31, V31, 0     ; umaxv
+    RRR 0x1E260000, SCRATCH, V31, 0
+    mov ecx, SCRATCH
+    xor edx, edx
+    call cmp_ri
+    mov ecx, r13d
+    mov eax, C_NE
     call c_jcc
     jmp .r
 .dc_int:

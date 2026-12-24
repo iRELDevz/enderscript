@@ -236,7 +236,7 @@ FUNC v_value, 16
     mov r12d, [rbx + N_LOC]
     movzx r13d, byte [rbx + N_FL]
     shr r13d, 2
-    and r13d, 3                     ; 0 = lajur 32 bit, 1 = 16, 2 = 8
+    and r13d, 3                     ; 0 = lajur 32 bit, 1 = 16, 2 = 8, 3 = double
     movzx eax, byte [rbx + N_OP]
     cmp eax, O_VSPLAT
     je .splat
@@ -271,6 +271,10 @@ FUNC v_value, 16
     je .flip
     cmp eax, O_ADD
     je .flip
+    cmp eax, O_FADD
+    je .flip
+    cmp eax, O_FMUL
+    je .flip
     cmp eax, O_MUL
     jb .fetch
     cmp eax, O_XOR
@@ -292,6 +296,8 @@ FUNC v_value, 16
 .ops:
     movzx eax, byte [rbx + N_OP]
     mov r15d, 1                     ; operand boleh dituker
+    cmp r13d, 3
+    je .double
     cmp eax, O_ADD
     je .add
     cmp eax, O_AND
@@ -338,6 +344,26 @@ FUNC v_value, 16
     VR1 0x5B | X0F, r12d, esi
     VR1 0x51 | X0F, r12d, r12d
     VR1 0x5B | X0F | XF3, r12d, r12d
+    jmp .r
+
+.double:
+    mov r14d, 0x58
+    cmp eax, O_FADD
+    je .bin
+    mov r14d, 0x59
+    cmp eax, O_FMUL
+    je .bin
+    mov r14d, 0x57
+    cmp eax, O_FNEG
+    je .bin
+    xor r15d, r15d
+    mov r14d, 0x5C
+    cmp eax, O_FSUB
+    je .bin
+    mov r14d, 0x5E
+    cmp eax, O_FDIV
+    je .bin
+    VR1 0xE6 | X0F | XF3, r12d, esi
     jmp .r
 
 .add:
@@ -970,6 +996,8 @@ FUNC v_value, 16
     jb .sp_go
     mov r12d, VEC0
 .sp_go:
+    cmp r13d, 3
+    je .sp_double
     mov ecx, [rbx + N_A]
     add rcx, [ir]
     cmp byte [rcx + N_OP], O_CONST
@@ -995,6 +1023,33 @@ FUNC v_value, 16
     jmp .sp_iota
 .sp_ones:
     VRR 0x76 | VX, r12d, r12d
+    jmp .sp_iota
+.sp_double:
+    mov ecx, [rbx + N_A]
+    ND rax, ecx
+    cmp byte [rax + N_OP], O_FCONST
+    jne .sp_dv
+    mov edx, [rax + N_C]
+    or edx, [rax + N_D]
+    test edx, edx
+    jz .sp_zero
+.sp_dv:
+    cmp dword [v_avx], 0
+    je .sp_dsse
+    call f_rm
+    mov ecx, 0x19 | X38 | X66       ; vbroadcastsd. yang 16 byte: vmovddup
+    cmp dword [v_len], 0
+    jne .sp_dgo
+    mov ecx, 0x12 | X0F | XF2
+.sp_dgo:
+    mov edx, r12d
+    call vins1
+    jmp .sp_iota
+.sp_dsse:
+    mov edx, ecx
+    mov ecx, r12d
+    call f_get
+    VRR 0x14 | VX, r12d, r12d
     jmp .sp_iota
 ; instruksi movd ga punya bentuk 32 byte
 .short:
@@ -1144,6 +1199,10 @@ FUNC v_value, 16
     jnz .far
     mov rcx, rbx
     call rm_elem
+    mov r14d, r13d
+    mov ecx, 0x10 | X0F
+    cmp r13d, 3
+    je .ld_go
     mov ecx, [rbx + N_C]
     call el_size
     shr eax, 1
@@ -1195,6 +1254,25 @@ FUNC v_value, 16
     mov edx, r12d
     call vins1
 .r:
+    ENDF
+
+; node simd rcx (double) ada yang nol? hasilnya di flag: nz kalo ada. SCRATCH rusak
+FUNC v_zero_lane
+    mov r12d, [rcx + N_LOC]
+    mov rax, rcx
+    call v_size
+    VRR 0x57 | X0F, VEC0, VEC0
+    mov dword [e_ilen], 1
+    VRR 0xC2 | VX, VEC0, r12d
+    xor eax, eax
+    call o1
+    VR1 0x50 | VX, SCRATCH, VEC0
+    mov dword [v_len], 0
+    mov ecx, SCRATCH
+    call rm_reg
+    mov edx, SCRATCH
+    mov ecx, 0x85
+    call ins
     ENDF
 
 ; pola 32 bit konstanta node ecx di lajur r13d -> eax
@@ -1343,13 +1421,15 @@ FUNC v_store
     movzx r13d, byte [rbx + N_FL]
     shr r13d, 2
     and r13d, 3
+    mov r15d, 0x11 | X0F
+    cmp r13d, 3
+    je .go
     mov ecx, [rbx + N_C]
     call el_size
     shr eax, 1
     mov ecx, 2
     sub ecx, eax
     mov r14d, ecx                   ; lajur di memori
-    mov r15d, 0x11 | X0F
     cmp r14d, r13d
     je .go
     cmp dword [v_avx], 0

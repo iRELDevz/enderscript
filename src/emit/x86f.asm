@@ -442,6 +442,8 @@ FUNC f_value
     je .neg
     cmp r13d, O_SEL
     je .sel
+    cmp r13d, O_VLAST
+    je .lane
     mov r14d, 0x58 | FX
     mov r15d, 1                     ; operandnya boleh dituker
     cmp r13d, O_FADD
@@ -580,6 +582,57 @@ FUNC f_value
     call f_get
     mov ecx, r13d
     call put_label
+    jmp .put
+
+    ; satu lajur dari node simd a
+.lane:
+    movzx r14d, word [rbx + N_AUX]
+    ND rax, esi
+    mov esi, [rax + N_LOC]
+    cmp esi, LOC_STACK
+    jb .lane_reg
+    mov ecx, esi
+    call rm_reg
+    lea eax, [r14 * 8]
+    add [m_disp], eax
+    jmp .get
+.lane_reg:
+    test r14d, 2
+    jz .lane_low
+    ; dua lajur atas turun ke bawah
+    mov dword [e_ilen], 1
+    mov dword [v_len], 1
+    mov ecx, r12d
+    call rm_reg
+    mov edx, esi
+    mov ecx, 0x19 | X3A | X66
+    call vins1
+    mov eax, 1
+    call o1
+    mov dword [v_len], 0
+    mov esi, r12d
+.lane_low:
+    test r14d, 1
+    jnz .lane_odd
+    mov ecx, r12d
+    mov edx, esi
+    call f_mov
+    jmp .put
+.lane_odd:
+    cmp dword [v_avx], 0
+    jne .lane_avx
+    mov ecx, r12d
+    mov edx, esi
+    call f_mov
+    mov esi, r12d
+.lane_avx:
+    mov ecx, esi
+    call rm_reg
+    mov [v_src], esi
+    mov dword [v_len], 0
+    mov edx, r12d
+    mov ecx, 0x15 | X0F | X66
+    call vins_go
     jmp .put
 
 .i2f:

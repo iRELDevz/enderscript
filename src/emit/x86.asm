@@ -1231,10 +1231,8 @@ cpu_info:
     je .streq
     cmp eax, O_CHECK
     je .check
-%ifdef CPU_X64
     cmp eax, O_DIVCHK
     je .divchk
-%endif
     cmp eax, O_STORE
     je .store
     cmp eax, O_STRSET
@@ -1343,15 +1341,19 @@ cpu_info:
 .early:
     mov dword [ci_flag], CI_EARLY
     ret
-%ifdef CPU_X64
 .divchk:
     ; pembagi pecahan dicek lewat eax
     ND rax, [rbx + N_A]
+    test byte [rax + N_FL], FL_VEC
+    jnz .dc_a
+%ifdef CPU_X64
     cmp byte [rax + N_OP], O_FCMP
-    jne .r
+    je .dc_a
+%endif
+    ret
+.dc_a:
     mov dword [ci_late], R_A
     ret
-%endif
 .check:
     mov eax, [rbx + N_A]
     add rax, [ir]
@@ -3397,6 +3399,8 @@ FUNC c_effect, 16
     call stub_label
     mov r13d, eax
     ND rcx, esi
+    test byte [rcx + N_FL], FL_VEC
+    jnz .dc_simd
     cmp byte [rcx + N_OP], O_FCMP
     jne .dc_int
     test byte [rcx + N_FL], FL_FUSE
@@ -3422,6 +3426,13 @@ FUNC c_effect, 16
     call c_cond
     xor eax, 1
     mov ecx, r13d
+    call c_jcc
+    jmp .r
+    ; pembaginya simd: ada lajur yang nol?
+.dc_simd:
+    call v_zero_lane
+    mov ecx, r13d
+    mov eax, C_NE
     call c_jcc
     jmp .r
 .dc_int:

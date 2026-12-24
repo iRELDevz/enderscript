@@ -232,6 +232,8 @@ FUNC f_value
     je .neg
     cmp r13d, O_SEL
     je .sel
+    cmp r13d, O_VLAST
+    je .lane
     mov r14d, 0x1E602800
     cmp r13d, O_FADD
     je .bin
@@ -257,6 +259,20 @@ FUNC f_value
     mov edx, esi
     call f_reg
     RRR 0x1E614000, r12d, eax, 0
+    jmp .put
+.lane:
+    ; satu lajur dari node simd a
+    ND rax, esi
+    mov esi, [rax + N_LOC]
+    sub esi, VEC0
+    cmp word [rbx + N_AUX], 0
+    jne .lane_1
+    mov ecx, r12d
+    mov edx, esi
+    call v_mov
+    jmp .put
+.lane_1:
+    RRR 0x5E180400, r12d, esi, 0
     jmp .put
 .i2f:
     mov ecx, esi

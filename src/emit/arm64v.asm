@@ -26,7 +26,9 @@ FUNC v_value, 16
     sub r12d, VEC0
     movzx r13d, byte [rbx + N_FL]
     shr r13d, 2
-    and r13d, 3                     ; 0 = lajur 32 bit, 1 = 16, 2 = 8
+    and r13d, 3                     ; 0 = lajur 32 bit, 1 = 16, 2 = 8, 3 = double
+    cmp r13d, 3
+    je .double
     mov r15d, 2
     sub r15d, r13d
     shl r15d, 22                    ; kolom ukuran
@@ -101,6 +103,63 @@ FUNC v_value, 16
     RRR 0x4E21D800, r12d, esi, 0    ; scvtf
     RRR 0x6EA1F800, r12d, r12d, 0   ; fsqrt
     RRR 0x4EA1B800, r12d, r12d, 0   ; fcvtzs
+    jmp .r
+
+.double:
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_VSPLAT
+    je .d_splat
+    cmp eax, O_LOAD
+    je .d_load
+    mov ecx, [rbx + N_A]
+    call v_loc
+    mov esi, eax
+    xor edi, edi
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_I2F
+    je .d_i2f
+    mov r14d, 0x6EE0F800
+    cmp eax, O_FNEG
+    je .bin
+    mov ecx, [rbx + N_B]
+    call v_loc
+    mov edi, eax
+    movzx eax, byte [rbx + N_OP]
+    mov r14d, 0x4E60D400
+    cmp eax, O_FADD
+    je .bin
+    mov r14d, 0x4EE0D400
+    cmp eax, O_FSUB
+    je .bin
+    mov r14d, 0x6E60DC00
+    cmp eax, O_FMUL
+    je .bin
+    mov r14d, 0x6E60FC00
+    jmp .bin
+.d_i2f:
+    RRR 0x0F20A400, r12d, esi, 0    ; sxtl
+    RRR 0x4E61D800, r12d, r12d, 0   ; scvtf
+    jmp .r
+.d_load:
+    call v_addr
+    RRR 0x3DC00000, r12d, X8, 0
+    jmp .r
+.d_splat:
+    ND rcx, [rbx + N_A]
+    cmp byte [rcx + N_OP], O_FCONST
+    jne .d_dup
+    mov eax, [rcx + N_C]
+    or eax, [rcx + N_D]
+    test eax, eax
+    jnz .d_dup
+    RRR 0x6F00E400, r12d, 0, 0      ; movi 0
+    jmp .r
+.d_dup:
+    mov ecx, F30
+    mov edx, [rbx + N_A]
+    call f_reg
+    mov edi, eax
+    RRR 0x4E080400, r12d, edi, 0
     jmp .r
 
 .mm:
@@ -437,6 +496,10 @@ FUNC v_addr
     call el_size
     shr eax, 1
     mov edi, eax
+    cmp eax, 4
+    jne .size
+    dec edi                         ; double
+.size:
     mov ecx, [rbx + N_C]
     call var_va
     mov edx, [rbx + N_D]
@@ -490,6 +553,9 @@ FUNC v_store
     shr r13d, 2
     and r13d, 3
     call v_addr
+    mov r15d, 0x3D800000
+    cmp r13d, 3
+    je .go
     mov r14d, eax
     sub eax, r13d
     lea rcx, [v_str]
