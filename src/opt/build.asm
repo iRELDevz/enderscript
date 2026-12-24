@@ -2454,7 +2454,43 @@ is_str:
 
 BSS
 cc_call resd 1                  ; 1 = kondisi di kirinya manggil fungsi, isi variabel bisa udah beda
+cc_mod  resd 1                  ; kondisinya bakal dihitung lagi di ujung putaran: cap di v_mark punya variabel yang
+                                ; diisi loopnya. index yang ikut berubah di situ belum tentu masih di dalam array
 CODE
+
+; index di node ecx ikut berubah selama loop (cc_mod)? eax = 0 kalo engga
+cc_moves:
+    push rbx
+    PART rbx, ecx
+    movzx eax, byte [rbx + V_KIND]
+    cmp eax, VK_INT
+    je .no
+    cmp eax, VK_VAR
+    je .var
+    cmp eax, VK_EXPR
+    jne .r
+    cmp byte [rbx + V_NEG], OP_NEG
+    ja .r
+    je .one
+    mov ecx, [rbx + V_DATA + 4]
+    call cc_moves
+    test eax, eax
+    jnz .r
+.one:
+    mov ecx, [rbx + V_DATA]
+    pop rbx
+    jmp cc_moves
+.var:
+    mov ecx, [rbx + V_DATA]
+    mov rax, [v_mark]
+    mov eax, [rax + rcx * 4]
+    cmp eax, [cc_mod]
+    je .r
+.no:
+    xor eax, eax
+.r:
+    pop rbx
+    ret
 
 ; ecx = node kondisi, edx = 1 kalo pasti dievaluasi. eax = ongkosnya, >= 100 kalo ga boleh
 ; dihitung duluan (bisa error, atau kemahalan)
@@ -2519,6 +2555,13 @@ FUNC cond_cost, 16
     cmp word [rax + VR_TYPE], TY_STR
     je .bad
     mov r12d, [rax + VR_ALEN]
+    cmp dword [cc_mod], 0
+    je .el_cost
+    mov ecx, [rbx + V_DATA + 4]
+    call cc_moves
+    test eax, eax
+    jnz .bad
+.el_cost:
     mov ecx, [rbx + V_DATA + 4]
     xor edx, edx
     call cond_cost
@@ -2599,8 +2642,10 @@ FUNC cond_cost, 16
 .char:
     cmp dword [fc_phi], 0
     je .bad
-    cmp dword [cc_call], 0
-    jne .bad
+    mov eax, [cc_call]
+    or eax, [cc_mod]
+    test eax, eax
+    jnz .bad
     mov ecx, [rbx + V_DATA + 4]
     xor edx, edx
     call cond_cost

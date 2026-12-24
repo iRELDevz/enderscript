@@ -491,10 +491,26 @@ FUNC b_loop, 160
     mov ecx, [bl_stmt]
     jmp pt_get
 .w_scalar:
-    ; ga pakai counter: kondisi keluarnya dicek dulu sekali, sisanya di ujung putaran
+    ; ga pakai counter: kondisi keluarnya dicek dulu sekali, sisanya di ujung putaran. di sana variabelnya
+    ; udah beda, jadi yang diisi loopnya dicap dulu
+    inc dword [stamp]
+    mov eax, [stamp]
+    mov [cc_mod], eax
+    mov r8, [v_mark]
+    mov ecx, edi
+    mov rdx, [ir]
+    add rdx, rsi
+.w_mark:
+    dec ecx
+    js .w_marked
+    mov r9d, [rdx + rcx * 4]
+    mov [r8 + r9 * 4], eax
+    jmp .w_mark
+.w_marked:
     mov ecx, [L(0)]
     mov edx, [L(4)]
     call wh_form
+    mov dword [cc_mod], 0
     mov [L(8)], eax
     test eax, eax
     jnz .w_first
