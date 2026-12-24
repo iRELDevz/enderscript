@@ -85,6 +85,9 @@ vm_u     resd 1                 ; badan loopnya ada berapa salinan
 vm_n     resd 1
 vm_all   resq 1                 ; per salinan: node asli -> salinannya (0 = sama aja)
 vm_tab   resq 1
+vm_nest  resd 1                 ; ada loop / if di badannya: salinannya disisipin di samping aslinya, bukan di ujung
+vm_at    resd 1                 ; salinan ditaruh sebelum node ini
+vm_top   resd 1                 ; node pertama sesudah phi-phinya
 %ifdef AVX2
 ; loop yang cuma bisa jadi simd kalo tiap lajur baca dari tempat yang beda (gather). ditunda dulu, siapa tau
 ; loop luarnya lebih enak dijadiin simd. dicoba lagi kalo semua loop lain udah diputusin
@@ -4685,7 +4688,7 @@ FUNC vec_many, 16
     je .l
     mov eax, [rbx + N_RG]
     cmp eax, [L(4)]
-    jne .done                       ; ada loop / if di dalamnya
+    jne .nest                       ; ada loop / if di dalamnya
     cmp edi, O_STORE
     je .one
     cmp edi, O_ARG
@@ -4754,6 +4757,148 @@ FUNC vec_many, 16
 .done:
     mov eax, r15d
     ENDF
+    ; loop dalamnya tetep satu, isinya yang digandain. jarak antar aksesnya udah dicek sejauh vec_max lajur
+.nest:
+    cmp dword [dr_want], 0
+    jne .done
+    mov ecx, [L(0)]
+    call vec_nest
+    ; isinya satu loop penuh, jadi sekali jalan pun udah untung
+.nest_u:
+    cmp eax, 2
+    jb .done
+    mov ecx, [L(0)]
+    imul ecx, eax
+    cmp r12d, ecx
+    jge .nest_go
+    shr eax, 1
+    jmp .nest_u
+.nest_go:
+    mov r15d, eax
+    jmp .done
+
+; loop vx_* yang di dalamnya ada loop / if lagi, ecx lajur: boleh digandain? eax = 0 ga boleh, selain itu
+; enaknya berapa salinan. nilai yang sama di semua lajur jadi cukup diitung sekali buat semuanya, dan
+; satu baris cache kepake semua sekali jalan
+%ifdef CPU_X64
+%define NEST_REGS 16
+%elifdef CPU_X86
+%define NEST_REGS 8
+%else
+%define NEST_REGS 32
+%endif
+FUNC vec_nest, 16
+    mov [L(0)], ecx
+    xor r12d, r12d                  ; hitungan simd
+    xor r13d, r13d                  ; phi simd: masing-masing salinan punya sendiri
+    xor r14d, r14d                  ; nilai yang disebar: dipake bareng
+    mov eax, [ln_on]
+    or eax, [ln_mode]
+    test eax, eax
+    jnz .no
+    mov esi, [vx_mark]
+.l:
+    call vstep
+    je .count
+    cmp esi, [vx_cmp]
+    je .count
+    movzx edi, byte [rbx + N_OP]
+    cmp edi, O_STORE
+    je .store
+    cmp edi, O_DIVCHK
+    je .chk
+    cmp edi, O_ARG
+    jae .l
+    cmp edi, O_CONST
+    je .l
+    cmp edi, O_PI
+    je .l
+    mov eax, esi
+    call vent
+    mov ecx, [rax]
+    test ecx, VF_LIVE
+    jz .l
+    test ecx, VF_HSUM | VF_FSUM | VF_AFF | VF_ARG | VF_CHAIN
+    jnz .no
+    and ecx, VC_CLASS
+    cmp ecx, VC_VEC
+    jne .l
+    cmp edi, O_PHI
+    jne .op
+    inc r13d
+    jmp .l
+.chk:
+    cmp dword [vx_flt], 0
+    je .l
+    jmp .no
+.store:
+    inc r12d
+    mov eax, [rbx + N_B]
+    call .same
+    jmp .l
+.op:
+    inc r12d
+    cmp edi, O_LOAD
+    je .l
+    mov eax, edi
+    call op_uses
+    mov edi, eax
+    test edi, 1
+    jz .b
+    mov eax, [rbx + N_A]
+    call .same
+.b:
+    test edi, 2
+    jz .c
+    mov eax, [rbx + N_B]
+    call .same
+.c:
+    test edi, 4
+    jz .l
+    mov eax, [rbx + N_C]
+    call .same
+    jmp .l
+.count:
+    mov r15d, 4
+    cmp dword [vec_off], 2
+    jb .fit
+    mov r15d, 2
+    je .fit
+    mov r15d, 1
+.fit:
+    cmp r15d, 1
+    je .r
+    ; registernya cukup? tiga buat sementara
+    mov eax, r13d
+    imul eax, r15d
+    add eax, r14d
+    add eax, 3
+    cmp eax, NEST_REGS
+    ja .less
+    mov eax, r12d
+    imul eax, r15d
+    cmp eax, 48
+    ja .less
+    mov eax, [L(0)]
+    imul eax, r15d
+    cmp eax, [vec_max]
+    jbe .r
+.less:
+    shr r15d, 1
+    jmp .fit
+.no:
+    xor r15d, r15d
+.r:
+    mov eax, r15d
+    ENDF
+; nilai eax sama di semua lajur? diitung
+.same:
+    call vclass
+    cmp eax, VC_SAME
+    jne .s_r
+    inc r14d
+.s_r:
+    ret
 
 ; node eax -> eax = salinannya di vm_tab
 vmap:
@@ -4812,6 +4957,17 @@ FUNC vec_wide, 32
     mov [vm_u], ecx
     cmp ecx, 1
     jbe .r
+    call .nested
+    mov [vm_nest], eax
+    test eax, eax
+    jz .plain
+    mov ecx, [vx_vf]
+    call vec_nest
+    test eax, eax
+    jnz .plain
+    mov dword [vm_u], 1
+    jmp .r
+.plain:
     ; nilai yang dipake di luar loop: bentuk simdnya harus udah ada sebelum disalin
     mov rbx, [vx_frame]
     xor r12d, r12d
@@ -4857,6 +5013,11 @@ FUNC vec_wide, 32
     ND rax, [vx_cmp]
     mov eax, [rax + N_PREV]
     mov [L(4)], eax                 ; node terakhir yang disalin
+    mov eax, [vx_cmp]
+    mov [vm_at], eax
+    mov eax, [L(0)]
+    call .phis_end
+    mov [vm_top], eax
     mov edi, [L(0)]
 .far:
     ND rsi, edi
@@ -4884,6 +5045,8 @@ FUNC vec_wide, 32
     call vent
     test dword [rax], VF_RED | VF_MMR | VF_AFF
     jnz .phi_red
+    cmp dword [vm_nest], 0
+    jne .phi_nest
     call vlatch
     cmp r15d, 1
     je .phi_first
@@ -4895,6 +5058,13 @@ FUNC vec_wide, 32
     pop rax
     call vmap
 .phi_first:
+    mov ebx, eax
+    jmp .phi_set
+    ; dipakenya bisa di loop yang lebih dalam, jadi nunggu ujung putaran kelamaan: langsung ditambah di depan
+.phi_nest:
+    call .ahead
+    test eax, eax
+    jz .phi_n
     mov ebx, eax
     jmp .phi_set
 .phi_red:
@@ -4944,13 +5114,23 @@ FUNC vec_wide, 32
     mov eax, edi
     mov edx, ebx
     call vmap_set
+.phi_n:
     mov edi, [rsi + N_NEXT]
     jmp .phi
 .phis_done:
+    mov ecx, r15d
+    call vmap_use
     mov [L(8)], edi
 .node:
     ND rsi, edi
+    cmp dword [vm_nest], 0
+    je .node_go
+    call .place
+    test eax, eax
+    jz .node_n
+.node_go:
     call .clone
+.node_n:
     cmp edi, [L(4)]
     mov edi, [rsi + N_NEXT]
     jne .node
@@ -5006,8 +5186,307 @@ FUNC vec_wide, 32
     mov eax, [rsi + N_D]
     imul eax, [vm_u]
     mov [rsi + N_D], eax
+%ifdef AVX2
+    call .stream
+%endif
 .r:
     ENDF
+
+%ifdef AVX2
+; cuma baca satu array yang ga muat di cache l1 tapi masih muat di l2, hitungannya enteng: yang nentuin
+; cepetnya bacaannya, jadi yang di depan diambil duluan. kalo ada yang ditulis atau yang dibaca lebih dari
+; satu malah rugi, sama kayak kalo semuanya udah di l1
+STREAM_MIN equ 72 << 10
+STREAM_MAX equ 512 << 10
+.stream:
+    cmp dword [vm_nest], 0
+    jne .st_r
+    cmp dword [vx_size], 32
+    jne .st_r
+    xor r12d, r12d                  ; bacaannya
+    xor r13d, r13d                  ; hitungan lainnya
+    mov esi, [vx_mark]
+.st_l:
+    call vstep
+    je .st_done
+    cmp esi, [vx_cmp]
+    je .st_done
+    mov eax, esi
+    sub eax, [vx_base]
+    shr eax, 6
+    cmp eax, [vm_n]
+    jae .st_l                       ; salinannya
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_STORE
+    je .st_r
+    cmp eax, O_PHI
+    je .st_l
+    cmp eax, O_ARG
+    jae .st_l
+    test byte [rbx + N_FL], FL_VEC
+    jz .st_l
+    cmp eax, O_LOAD
+    je .st_load
+    inc r13d
+    jmp .st_l
+.st_load:
+    test r12d, r12d
+    jnz .st_r
+    mov r12d, esi
+    jmp .st_l
+.st_done:
+    test r12d, r12d
+    jz .st_r
+    cmp r13d, 5
+    ja .st_r
+    ND rbx, r12d
+    mov eax, [rbx + N_A]
+    call vclass
+    cmp eax, VC_LIN
+    jne .st_r
+    mov ecx, [rbx + N_C]
+    call el_size
+    mov r14d, eax
+    imul eax, [vx_vf]
+    cmp eax, [vx_size]
+    jne .st_r
+    ; banyaknya putaran udah pasti
+    ND rcx, [vx_mark]
+    ND rcx, [rcx + N_A]
+    mov eax, [rcx + N_HI]
+    cmp eax, STREAM_MAX
+    ja .st_r
+    imul eax, r14d
+    cmp eax, STREAM_MAX
+    ja .st_r
+    mov eax, [rcx + N_LO]
+    cmp eax, 0
+    jl .st_r
+    imul eax, r14d
+    cmp eax, STREAM_MIN
+    jb .st_r
+    ; sekali per baris cache
+    mov word [rbx + N_AUX], LD_AHEAD
+    mov r13d, 2
+.st_u:
+    cmp r13d, [vm_u]
+    jae .st_r
+    mov ecx, r13d
+    call vmap_use
+    mov eax, r12d
+    call vmap
+    ND rcx, eax
+    mov word [rcx + N_AUX], LD_AHEAD
+    add r13d, 2
+    jmp .st_u
+.st_r:
+    ret
+%endif
+
+; badan loopnya bertingkat? eax = 1 kalo iya
+.nested:
+    mov esi, [vx_mark]
+    ND rax, esi
+    ND rax, [rax + N_C]
+    mov edi, [rax + N_RG]
+.ne_l:
+    call vstep
+    je .ne_no
+    cmp esi, [vx_cmp]
+    je .ne_no
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_CONST
+    je .ne_l
+    cmp [rbx + N_RG], edi
+    je .ne_l
+    mov eax, 1
+    ret
+.ne_no:
+    xor eax, eax
+    ret
+
+; eax = phi -> eax = node pertama sesudah deretan phi itu
+.phis_end:
+    ND rcx, eax
+    mov eax, [rcx + N_NEXT]
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_PHI
+    je .phis_end
+    ret
+
+; phi edi (rsi) milik loop ini, naiknya tetap: isinya di salinan ke r15d -> eax, 0 = ga perlu
+.ahead:
+    push rbx
+    push r12
+    push r13
+    push r14
+    call vlatch
+    call strip
+    mov rbx, rcx
+    cmp byte [rbx + N_OP], O_ADD
+    jne .ah_no
+    mov eax, [rbx + N_A]
+    call strip
+    cmp eax, edi
+    jne .ah_no
+    ND r12, [rbx + N_B]
+    cmp byte [r12 + N_OP], O_CONST
+    je .ah_int
+    cmp byte [r12 + N_OP], O_VSPLAT
+    jne .ah_no
+    ND rcx, [r12 + N_A]
+    cmp byte [rcx + N_OP], O_CONST
+    jne .ah_no
+    ; counter versi simd
+    mov r13d, edi
+    cmp r15d, 1
+    je .ah_vec
+    lea ecx, [r15d - 1]
+    call vmap_use
+    mov eax, edi
+    call vmap
+    mov r13d, eax
+.ah_vec:
+    mov r14d, [rbx + N_B]
+    jmp .ah_new
+.ah_int:
+    mov ecx, [r12 + N_LO]
+    imul ecx, r15d
+    call mk_const
+    mov r14d, eax
+    mov r13d, edi
+.ah_new:
+    mov ecx, O_ADD
+    mov edx, r13d
+    mov r8d, [vm_top]
+    mov r9d, [rsi + N_RG]
+    call vnew
+    mov cl, [rsi + N_FL]
+    mov [rax + N_FL], cl
+    mov [rax + N_B], r14d
+    mov eax, edx
+    jmp .ah_r
+.ah_no:
+    xor eax, eax
+.ah_r:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; badan bertingkat: node edi (rsi) mau disalin ke mana? vm_at diisi, eax = 0 kalo ga usah / udah diurus di sini.
+; semua salinan satu potong kode lurus ditaruh di ujung potongan itu, jadi loop sama if-nya tetep satu
+.place:
+    mov eax, edi
+    sub eax, [vx_base]
+    shr eax, 6
+    cmp eax, [vm_n]
+    jae .pl_no                      ; salinan yang barusan
+    movzx eax, byte [rsi + N_OP]
+    cmp eax, O_PHI
+    je .pl_phi
+    cmp eax, O_ARG
+    je .pl_arg
+    jb .pl_at
+    cmp eax, O_BR
+    jbe .pl_no
+.pl_at:
+    mov eax, [rsi + N_NEXT]
+.pl_l:
+    ND rcx, eax
+    movzx edx, byte [rcx + N_OP]
+    cmp edx, O_PHI
+    je .pl_set
+    cmp edx, O_CMP
+    je .pl_cmp
+    cmp edx, O_ARG
+    jb .pl_n
+    cmp edx, O_BR
+    jbe .pl_set
+.pl_n:
+    mov eax, [rcx + N_NEXT]
+    jmp .pl_l
+.pl_cmp:
+    ; perbandingannya loop / if: harus tetep nempel sama lompatannya
+    test byte [rcx + N_FL], FL_VEC
+    jnz .pl_n
+.pl_set:
+    mov [vm_at], eax
+    mov eax, 1
+    ret
+.pl_phi:
+    mov eax, edi
+    call .twin
+.pl_no:
+    xor eax, eax
+    ret
+.pl_arg:
+    mov eax, [rsi + N_B]
+    call .twin
+    test eax, eax
+    jz .pl_no
+    push rax
+    push rax
+    mov eax, [rsi + N_A]
+    call vmap
+    mov ecx, eax
+    pop rdx
+    pop rdx
+    mov r8d, edi
+    call arg_new
+    jmp .pl_no
+
+; phi eax di dalam badan loop -> eax = salinannya, dibikin kalo belum ada. 0 = isinya sama di semua lajur
+.twin:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12d, eax
+    ND rbx, eax
+    test byte [rbx + N_FL], FL_VEC
+    jnz .tw_go
+    call vent
+    mov eax, [rax]
+    and eax, VC_CLASS
+    cmp eax, VC_LIN
+    jb .tw_no
+.tw_go:
+    mov eax, r12d
+    call vmap
+    cmp eax, r12d
+    jne .tw_r
+    call .phis_end
+    mov r8d, eax
+    mov r9d, [rbx + N_RG]
+    mov ecx, O_PHI
+    xor edx, edx
+    call vnew
+    mov r13d, edx
+    mov cl, [rbx + N_FL]
+    mov [rax + N_FL], cl
+    mov cx, [rbx + N_AUX]
+    mov [rax + N_AUX], cx
+    mov ecx, [rbx + N_LO]
+    mov [rax + N_LO], ecx
+    mov ecx, [rbx + N_HI]
+    mov [rax + N_HI], ecx
+    mov ecx, [rbx + N_B]
+    mov [rax + N_B], ecx
+    mov eax, r12d
+    mov edx, r13d
+    call vmap_set
+    mov eax, r13d
+    jmp .tw_r
+.tw_no:
+    xor eax, eax
+.tw_r:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
 
 ; salin node edi (rsi) buat salinan ke r15d
 .clone:
@@ -5109,7 +5588,7 @@ FUNC vec_wide, 32
 .c_new:
     mov ecx, r12d
     mov edx, [L(16) + 24]
-    mov r8d, [vx_cmp]
+    mov r8d, [vm_at]
     mov r9d, [rsi + N_RG]
     call vnew
     mov cl, [rsi + N_FL]
