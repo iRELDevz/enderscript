@@ -50,6 +50,7 @@
 %define O_CMP     15    ; aux = kondisi, hasil 0/1
 %define O_SEL     16    ; a = kondisi, b = kalo benar, c = kalo salah
 %define O_LOAD    17    ; a = index, b = versi isi array, c = variabel, d = tambahan index
+                        ; x86, simd, aux 1: satu elemen langsung disebar ke semua lajur
 %define O_PI      18    ; a dengan jangkauan [c, d], ga ada kodenya
 %define O_PHI     19    ; a = arg pertama, b = marker pemiliknya
 %define O_MULH    20    ; simd: separo atas a * b (tanpa tanda). aux 1: lajur 32 bit tapi isinya muat 16
