@@ -1,0 +1,1 @@
+letter_of_int.es:1:8: type error: only a letter of a str can be taken with '[ ]', got int
