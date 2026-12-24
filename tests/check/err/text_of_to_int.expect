@@ -1,0 +1,1 @@
+text_of_to_int.es:1:9: type error: cannot assign str to int variable 'n'
