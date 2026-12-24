@@ -863,7 +863,7 @@ FUNC vx_scan
     jb .p1_ok
     je .p1_br
     cmp eax, O_STORE
-    je .p1_ok
+    je .p1_store
     cmp eax, O_CHECK
     je .p1_ok
     cmp eax, O_DIVCHK
@@ -873,6 +873,11 @@ FUNC vx_scan
     call vent
     mov dword [rax], VF_IN
     jmp .p1
+.p1_store:
+    mov eax, [rbx + N_B]
+    call flt_node
+    jne .p1_ok
+    jmp .no
 .p1_br:
     ; return bisa keluar lebih jauh dari loop ini, itu ga bisa
     mov eax, [rbx + N_B]

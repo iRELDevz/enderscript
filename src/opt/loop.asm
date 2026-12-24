@@ -2339,8 +2339,19 @@ FUNC loop_core, 176
     call lv_live
     jnz .fg_l
 .fg_zero:
+    mov eax, [rbx + CF_SLOT]
+    add rax, [ir]
+    mov ecx, [rax + rsi * 4 - 4]
+    VARP rax, ecx
     xor ecx, ecx
+    cmp word [rax + VR_TYPE], TY_FLOAT
+    je .fg_flt
     call mk_const
+    jmp .fg_put
+.fg_flt:
+    xor edx, edx
+    call mk_fconst
+.fg_put:
     mov ecx, [rbx + CF_EDGE]
 .fg_e:
     test ecx, ecx
@@ -2696,6 +2707,8 @@ FUNC sel_load, 24
     je .r
     cmp byte [rbx + N_OP], O_LOAD
     jne .l
+    test byte [rbx + N_FL], FL_VEC
+    jnz .l
     mov eax, [rbx + N_RG]
     cmp eax, [rg_cur]
     jne .l
@@ -3332,6 +3345,10 @@ phi_head:
     mov r8d, [rcx + RG_LOOP]
     mov [rax + N_B], r8d
     mov dword [rax + N_D], -1
+    ND rcx, esi
+    movzx ecx, byte [rcx + N_FL]
+    and ecx, FL_FLT
+    mov [rax + N_FL], cl
     mov ecx, esi
     mov edx, ebx
     call arg_new

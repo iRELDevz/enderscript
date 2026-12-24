@@ -4,7 +4,7 @@ s_exp_stmt    db "expected statement", 0
 s_exp_eol     db "expected end of line", 0
 s_exp_type    db "expected type after '.'", 0
 s_unk_type1   db "unknown type '", 0
-s_unk_type2   db "', expected int, str, or bool", 0
+s_unk_type2   db "', expected int, float, str, or bool", 0
 s_exp_eq_type db "expected '=' after variable type", 0
 s_exp_declare db "expected '=' and a type, like 'declare.name = str'", 0
 s_exp_dname   db "expected a variable name after 'declare.'", 0
@@ -56,7 +56,6 @@ s_exp_lp_l    db "expected '(' after 'loops'", 0
 s_exp_colon_l db "expected ':' after the loop header", 0
 s_exp_blk_for db "expected an indented block after 'for'", 0
 s_exp_blk_lps db "expected an indented block after 'loops'", 0
-s_no_float    db "decimal numbers are not supported yet, use int", 0
 s_wrap        db "values next to text must be wrapped in '{ }'", 0
 s_exp_value   db "expected value", 0
 s_exp_number  db "expected number after '-'", 0
@@ -306,7 +305,7 @@ FUNC parse
     movzx eax, word [rcx + 2 * T_SIZE]
     cmp eax, TK_KINT
     jb .bukan_kw
-    cmp eax, TK_KBOOL
+    cmp eax, TK_KFLOAT
     ja .bukan_kw
     cmp word [rcx + T_KIND], TK_DECLARE
     je .bukan_kw
@@ -352,7 +351,7 @@ FUNC parse
     lea ecx, [rax - TK_KINT + TY_INT]
     cmp eax, TK_KINT
     jb .declare_bad
-    cmp eax, TK_KBOOL
+    cmp eax, TK_KFLOAT
     ja .declare_bad
     mov word [r14 + S_KIND], SK_DECL
     mov [r14 + S_MODE], cx
@@ -476,7 +475,7 @@ FUNC parse
     lea ecx, [rax - TK_KINT + TY_INT]
     cmp eax, TK_KINT
     jb .type_bad
-    cmp eax, TK_KBOOL
+    cmp eax, TK_KFLOAT
     ja .type_bad
     inc r13
     ret
@@ -706,6 +705,9 @@ FUNC parse
     je .have_type
     mov ecx, TY_BOOL
     cmp eax, TK_KBOOL
+    je .have_type
+    mov ecx, TY_FLOAT
+    cmp eax, TK_KFLOAT
     je .have_type
     cmp eax, TK_IDENT
     je .unknown_type
@@ -2005,10 +2007,14 @@ parse_factor:
     shl rax, 4
     add rax, r12
     movzx eax, word [rax]
-    cmp eax, TK_INT
-    jne .negate
-    inc r13
     mov ecx, VK_INT
+    cmp eax, TK_INT
+    je .min_lit
+    mov ecx, VK_FLT
+    cmp eax, TK_FNUM
+    jne .negate
+.min_lit:
+    inc r13
     mov edx, r13d
     call new_node
     mov byte [r10 + V_NEG], 1
@@ -2059,8 +2065,9 @@ parse_primary:
     je .true
     cmp eax, TK_FALSE
     je .false
+    mov ecx, VK_FLT
     cmp eax, TK_FNUM
-    je .fnum
+    je .leaf
     SYNERR s_exp_value
 .true:
     mov ecx, VK_BOOL
@@ -2076,8 +2083,6 @@ parse_primary:
     call new_node
     inc r13
     ret
-.fnum:
-    SYNERR s_no_float
 .ident:
     lea rax, [r13 + 1]
     shl rax, 4
@@ -2406,7 +2411,8 @@ parse_group:
     mov r9d, 0x345612
     shl ecx, 2
     shr r9d, cl
-    and r9d, 15
+    and r9d, 7
+    or r9d, CMP_FLIP
 .op_ok:
     mov [pg_op], r9d
     mov [pg_tok], r13d

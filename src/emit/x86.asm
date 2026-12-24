@@ -16,6 +16,7 @@ vec_order:
 ; kondisi kita -> nomor kondisi x86
 cc_tab db 4, 5, 12, 13, 14, 15, 2, 3, 6, 7
        db 8, 9                         ; C_NEG, C_NEG ^ 1: tandanya doang
+       db 11, 10                       ; C_NP, C_NP ^ 1: ga ada / ada nan-nya
 CODE_AFTER_RODATA
 
 ; register yang punya bentuk 8-bit
@@ -272,6 +273,11 @@ FUNC ins
     mov [rdi], al
     inc rdi
     mov eax, [m_disp]
+    cmp dword [fk_ref], 0
+    je .abs_go
+    call fk_note
+    jmp .abs_put
+.abs_go:
 %ifdef CPU_X64
     mov rcx, rdi
     sub rcx, [g_image]
@@ -279,6 +285,7 @@ FUNC ins
     add ecx, [e_ilen]
     sub eax, ecx
 %endif
+.abs_put:
     mov [rdi], eax
     add rdi, 4
 .done:
@@ -858,6 +865,9 @@ CODE_AFTER_RODATA
 
 ; phi ecx = node edx
 c_move:
+    ND rax, ecx
+    IS_FLT rax
+    je f_move
     push rbx
     push rsi
     mov ebx, ecx
@@ -913,6 +923,12 @@ c_move:
 
 ; tuker isi tempat node ecx sama node edx
 FUNC c_swap
+    ND rax, ecx
+    IS_FLT rax
+    jne .int
+    call f_swap
+    jmp .r
+.int:
     mov ebx, ecx
     mov esi, edx
     add rbx, [ir]
@@ -1026,6 +1042,8 @@ FUNC c_cond
     movzx eax, byte [rbx + N_OP]
     test byte [rbx + N_FL], FL_FUSE
     jz .value
+    cmp eax, O_FCMP
+    je .float
     cmp eax, O_AND
     je .and
     movzx r12d, word [rbx + N_AUX]
@@ -1043,6 +1061,10 @@ FUNC c_cond
 .and:
     mov r12d, C_NE
     call .test
+    jmp .done
+.float:
+    call f_cond
+    mov r12d, eax
     jmp .done
 .value:
     mov r12d, C_NE
@@ -1209,6 +1231,10 @@ cpu_info:
     je .streq
     cmp eax, O_CHECK
     je .check
+%ifdef CPU_X64
+    cmp eax, O_DIVCHK
+    je .divchk
+%endif
     cmp eax, O_STORE
     je .store
     cmp eax, O_STRSET
@@ -1231,6 +1257,8 @@ cpu_info:
 .r:
     ret
 .vec:
+    IS_FLT rbx
+    je f_info
     jmp v_info
 .gcd:
     mov dword [ci_late], R_ACD
@@ -1315,6 +1343,15 @@ cpu_info:
 .early:
     mov dword [ci_flag], CI_EARLY
     ret
+%ifdef CPU_X64
+.divchk:
+    ; pembagi pecahan dicek lewat eax
+    ND rax, [rbx + N_A]
+    cmp byte [rax + N_OP], O_FCMP
+    jne .r
+    mov dword [ci_late], R_A
+    ret
+%endif
 .check:
     mov eax, [rbx + N_A]
     add rax, [ir]
@@ -1357,6 +1394,8 @@ reg_ok:
     jb .yes
     movzx eax, byte [rbx + N_OP]
     cmp eax, O_CMP
+    je .no
+    cmp eax, O_FCMP
     je .no
     cmp eax, O_SEL
     jne .yes
@@ -1652,6 +1691,8 @@ FUNC c_value, 16
     jbe .div
     cmp eax, O_CMP
     je .cmp
+    cmp eax, O_FCMP
+    je .cmp_set
     cmp eax, O_SEL
     je .sel
     cmp eax, O_LOAD
@@ -1674,7 +1715,14 @@ FUNC c_value, 16
     je .recip
 %endif
 .vec:
+    IS_FLT rbx
+    je .flt
     call v_value
+    jmp .r
+.flt:
+    cmp byte [rbx + N_OP], O_INPUT
+    je .input
+    call f_value
     jmp .r
 
 %ifdef CPU_X64
@@ -2312,12 +2360,22 @@ FUNC c_value, 16
     mov ecx, 2
     mov edx, [rbx + N_D]
     call mov_ri
+    cmp byte [rbx + N_AUX], 4
+    je .in_flt
     RT p_input_int
 .from_eax:
+    IS_FLT rbx
+    je .from_xmm
     mov ecx, r12d
     xor edx, edx
     call mov_rr
     jmp .store
+.in_flt:
+    RT p_input_flt
+.from_xmm:
+    mov edx, VEC0
+    call f_set
+    jmp .r
 
 .fn:
     call fn_args
@@ -2488,9 +2546,13 @@ rm_elem:
     pop rbx
     ret
 
-; eax = 1 2 4 -> eax = log2
+; eax = 1 2 4 8 -> eax = log2
 bit_size:
     shr eax, 1
+    cmp eax, 4
+    jne .r
+    dec eax
+.r:
     ret
 
 ; alamat teks ke register: ecx = node index (0 = variabel biasa), edx = variabel, r8d = register
@@ -3078,6 +3140,13 @@ FUNC c_effect, 16
 .ret:
     test esi, esi
     jz .ret_go
+    call .is_flt
+    jne .ret_int
+    mov ecx, VEC0
+    mov edx, esi
+    call f_get
+    jmp .ret_go
+.ret_int:
     xor ecx, ecx
     mov edx, esi
     call mov_rn
@@ -3085,7 +3154,18 @@ FUNC c_effect, 16
     call c_leave
     jmp .r
 
+; node esi pecahan? z kalo iya
+.is_flt:
+    ND rcx, esi
+    IS_FLT rcx
+    ret
+
 .storev:
+    call .is_flt
+    jne .sv_int
+    call f_storev
+    jmp .r
+.sv_int:
     mov ecx, esi
     call loc_of
     mov r12d, eax
@@ -3128,6 +3208,11 @@ FUNC c_effect, 16
     mov ecx, [rbx + N_C]
     call el_size
     mov r14d, eax
+    cmp eax, 8
+    jne .st_int
+    call f_store
+    jmp .r
+.st_int:
     mov ecx, edi
     call loc_of
     mov r12d, eax
@@ -3311,6 +3396,35 @@ FUNC c_effect, 16
     mov edx, [rbx + N_D]
     call stub_label
     mov r13d, eax
+    ND rcx, esi
+    cmp byte [rcx + N_OP], O_FCMP
+    jne .dc_int
+    test byte [rcx + N_FL], FL_FUSE
+    jz .dc_int
+%ifdef CPU_X64
+    ; pembagi pecahan dibanding nol
+    cmp word [rcx + N_AUX], FC_EQ + 1
+    jne .dc_cond
+    ND rax, [rcx + N_B]
+    cmp byte [rax + N_OP], O_FCONST
+    jne .dc_cond
+    mov edx, [rax + N_C]
+    or edx, [rax + N_D]
+    test edx, edx
+    jnz .dc_cond
+    mov esi, [rcx + N_A]
+    mov ecx, r13d
+    call f_zchk
+    jmp .r
+.dc_cond:
+%endif
+    mov ecx, esi
+    call c_cond
+    xor eax, 1
+    mov ecx, r13d
+    call c_jcc
+    jmp .r
+.dc_int:
     mov ecx, esi
     call loc_of
     cmp eax, LOC_NONE
@@ -3348,18 +3462,29 @@ FUNC c_effect, 16
     RT p_text
     jmp .r
 .pint:
+    call .is_flt
+    jne .pi_int
+    mov ecx, VEC0
+    mov edx, esi
+    call f_get
+    call .pi_tail
+    RT p_float
+    jmp .r
+.pi_int:
     xor ecx, ecx
     mov edx, esi
     call mov_rn
+    call .pi_tail
+    RT p_int
+    jmp .r
+.pi_tail:
     mov edx, [rbx + N_C]
     add edx, [pool_va]
     mov ecx, 1
     call mov_ri
     mov ecx, 2
     mov edx, [rbx + N_D]
-    call mov_ri
-    RT p_int
-    jmp .r
+    jmp mov_ri
 .pbool:
     xor ecx, ecx
     mov edx, esi
@@ -3699,6 +3824,8 @@ FUNC c_effect, 16
     call el_size
     mov r12d, eax
     mov r13d, 1
+    cmp r12d, 8
+    je .f_flt
     cmp r12d, 4
     je .f_val
     mov r13d, 0x01010101
@@ -3733,6 +3860,23 @@ FUNC c_effect, 16
 .f_call:
     call .f_args
     RT p_fill
+    jmp .r
+.f_flt:
+    shl r14d, 3
+    ND rax, esi
+    cmp byte [rax + N_OP], O_FCONST
+    jne .f_flt_go
+    mov edx, [rax + N_C]
+    or edx, [rax + N_D]
+    test edx, edx
+    jnz .f_flt_go
+    xor ecx, ecx
+    call mov_ri
+    jmp .f_call
+.f_flt_go:
+    call f_fill
+    call .f_args
+    RT p_fill16
     jmp .r
 .f_args:
     mov ecx, [rbx + N_C]
@@ -4245,6 +4389,7 @@ FUNC c_region
 .r:
     ENDF
 .copy:
+    ; lewat xmm1: xmm0 bisa lagi megang hasil fungsinya
     test esi, esi
     jnz .back
     call .home
@@ -4260,7 +4405,7 @@ FUNC c_region
     call .home
     mov ecx, 0x11 | X0F
 .xmm:
-    xor edx, edx
+    mov edx, VEC0 + 1
     jmp ins
 ; alamat aslinya / salinannya di stack, ditambah ebx (kalo panjang: ditambah register itu juga)
 .home:

@@ -4,6 +4,7 @@
 %define UNIT_MAX 400
 
 BSS
+tp_len       resd 1             ; panjang cetakan yang kepake: bagian floatnya cuma kalo perlu
 g_image      resq 1
 g_image_size resq 1
 v_base   resq 1
@@ -126,6 +127,10 @@ FUNC layout
     xor eax, eax
     mov ecx, 4
     movzx edx, word [rsi + VR_TYPE]
+    cmp edx, TY_FLOAT
+    jne .not_flt
+    mov ecx, 8
+.not_flt:
     cmp edx, TY_STR
     jne .kind
     mov eax, 1
@@ -152,6 +157,11 @@ FUNC layout
     call .rec
     jnz .v
 .put:
+    cmp ecx, 8
+    jne .even
+    add edi, 7
+    and edi, -8
+.even:
     mov [rsi + VR_OFF], edi
     add edi, ecx
     cmp r12d, 2
@@ -336,6 +346,9 @@ FUNC codegen, 16
     mov ecx, 1
     cmp eax, TY_BOOL
     je .sz
+    mov ecx, 8
+    cmp eax, TY_FLOAT
+    je .sz
     mov ecx, 16
 .sz:
     mov rax, [av_sz]
@@ -387,9 +400,15 @@ FUNC codegen, 16
     shl eax, 6
     add eax, 0x100000
     mov esi, eax                    ; paling banyak segini kodenya
+    mov eax, tp_end - tp_start
+    cmp dword [g_fltio], 0
+    je .tp
+    mov eax, tf_end - tp_start
+.tp:
+    mov [tp_len], eax
     mov rcx, [g_pool_len]
     lea edi, [rcx + 31]
-    add edi, tp_end - tp_start
+    add edi, eax
     and edi, -16                    ; kode mulai di sini
     lea ecx, [rsi + rdi + 0x20000]
     call mem_alloc
@@ -417,10 +436,12 @@ FUNC codegen, 16
     add eax, VS_MAX * 32
 %endif
     mov [tmp_va], eax
-    mov dword [pool_va], tp_end - tp_start + IMG_VA
+    mov eax, [tp_len]
+    add eax, IMG_VA
+    mov [pool_va], eax
     mov rcx, [g_image]
     lea rdx, [tp_start]
-    mov r8d, tp_end - tp_start
+    mov r8d, [tp_len]
     call mem_copy
     mov rcx, rax
     mov rdx, [g_pool]
@@ -448,6 +469,9 @@ FUNC codegen, 16
     pop rax
     pop rax
     mov [o_ptr], rax
+%ifndef CPU_ARM64
+    call fk_write
+%endif
     call finish_image
     ENDF
 

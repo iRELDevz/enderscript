@@ -225,7 +225,7 @@ FUNC fn_prep
     xor ebx, ebx
 .fn:
     cmp ebx, dword [g_nfn]
-    jae .r
+    jae .defs
     FNP r12, ebx
     test dword [r12 + FN_FLAG], FF_VAL
     jnz .has_val
@@ -268,7 +268,7 @@ FUNC fn_prep
     call node_ptr
     mov rsi, rax
     movzx eax, byte [rsi + V_KIND]
-    cmp eax, VK_NULL
+    cmp eax, VK_FLT
     jbe .plain
     cmp eax, VK_EXPR
     jne err_default
@@ -290,6 +290,38 @@ FUNC fn_prep
 .fn_next:
     inc ebx
     jmp .fn
+.defs:
+    ; nilai bawaannya int tanpa ditulis jenisnya: bisa aja ada panggilan yang ngasih float
+    xor ebx, ebx
+.d_fn:
+    cmp ebx, dword [g_nfn]
+    jae .r
+    FNP r12, ebx
+    mov r13d, [r12 + FN_NPAR]
+    mov r14d, [r12 + FN_PAR]
+    shl r14, 4
+    add r14, [g_pars]
+.d_par:
+    test r13d, r13d
+    jz .d_next
+    cmp dword [r14 + PR_DEF], NO_EXPR
+    je .d_skip
+    mov eax, [r14 + PR_TOK]
+    inc eax
+    shl rax, 4
+    add rax, [g_tokens]
+    cmp word [rax + T_KIND], TK_DOT
+    je .d_skip
+    mov ecx, ebx
+    mov rdi, r14
+    call fn_widen
+.d_skip:
+    add r14, PR_SIZE
+    dec r13d
+    jmp .d_par
+.d_next:
+    inc ebx
+    jmp .d_fn
 .twice:
     mov esi, eax
     call msg_reset
@@ -324,7 +356,107 @@ FUNC fn_prep
 
 ; ---- tebak jenis
 
-; jenis node ecx kalo dipake di fungsi edx, sebelum diperiksa -> eax, 0 = belum ketauan
+BSS
+sm_anyf resd 1                  ; programnya nyebut float? 0 = belum dicek, 1 = ga, 2 = iya
+CODE
+
+; modal di rdi (fungsi ecx) barusan ditebak int dari satu panggilan. kalo ada panggilan lain yang ngasih float,
+; jenisnya jadi float
+FUNC fn_widen, 8
+    FNP rbx, ecx
+    mov rsi, rdi
+    cmp dword [rsi + PR_TYPE], TY_INT
+    jne .r
+    mov eax, [sm_anyf]
+    test eax, eax
+    jnz .known
+    mov eax, 1
+    mov rcx, [g_tokens]
+    mov rdx, [g_ntok]
+.t:
+    test edx, edx
+    jz .t_done
+    cmp word [rcx + T_KIND], TK_FNUM
+    je .t_yes
+    cmp word [rcx + T_KIND], TK_KFLOAT
+    je .t_yes
+    add rcx, 16
+    dec edx
+    jmp .t
+.t_yes:
+    mov eax, 2
+.t_done:
+    mov [sm_anyf], eax
+.known:
+    cmp eax, 2
+    jne .r
+    mov eax, [rbx + FN_PAR]
+    shl rax, 4
+    add rax, [g_pars]
+    mov rcx, rsi
+    sub rcx, rax
+    shr ecx, 4
+    mov [L(0)], ecx                 ; modal ke berapa
+    xor r12d, r12d
+.l:
+    cmp r12d, dword [g_nparts]
+    jae .r
+    mov ecx, r12d
+    inc r12d
+    call node_ptr
+    mov r13, rax
+    cmp byte [r13 + V_KIND], VK_CALL
+    jne .l
+    mov ecx, [r13 + V_TOK]
+    mov edx, [rbx + FN_TOK]
+    call tok_same
+    jne .l
+    mov edi, [L(0)]
+    mov r14d, [r13 + V_DATA + 4]
+.a:
+    cmp r14d, NO_EXPR
+    je .l
+    mov ecx, r14d
+    call node_ptr
+    mov r14d, [rax + V_DATA + 4]
+    test edi, edi
+    jz .arg
+    dec edi
+    jmp .a
+.arg:
+    mov r14d, [rax + V_DATA]
+    ; panggilannya ada di badan fungsi mana?
+    mov ecx, [r13 + V_TOK]
+    xor edx, edx
+.in:
+    cmp edx, dword [g_nfn]
+    jae .main
+    FNP rax, edx
+    mov eax, [rax + FN_STMT]
+    STMT r8, eax
+    cmp ecx, [r8 + S_TOK]
+    jb .in_n
+    mov eax, [r8 + S_PIECES]
+    cmp eax, dword [g_nstmt]
+    jae .in_r
+    STMT r8, eax
+    cmp ecx, [r8 + S_TOK]
+    jb .in_r
+.in_n:
+    inc edx
+    jmp .in
+.main:
+    mov edx, -1
+.in_r:
+    mov ecx, r14d
+    call fn_guess
+    cmp eax, TY_FLOAT
+    jne .l
+    mov [rsi + PR_TYPE], eax
+.r:
+    ENDF
+
+; jenis node ecx kalo dipake di fungsi edx (-1 = di luar fungsi), sebelum diperiksa -> eax, 0 = belum ketauan
 FUNC fn_guess
     mov r12d, edx
     call node_ptr
@@ -343,6 +475,9 @@ FUNC fn_guess
     mov eax, TY_NULL
     cmp ecx, VK_NULL
     je .r
+    mov eax, TY_FLOAT
+    cmp ecx, VK_FLT
+    je .r
     mov ebx, [rbx + V_TOK]
     cmp ecx, VK_VAR
     je .name
@@ -352,23 +487,36 @@ FUNC fn_guess
     je .call
     cmp ecx, VK_EXPR
     jne .int
-    cmp byte [r15 + V_NEG], OP_ADD
-    jne .int
-    ; salah satunya teks: hasilnya teks
+    ; salah satunya teks: hasilnya teks. salah satunya float: float. selain itu int
     mov ecx, [r15 + V_DATA]
     mov edx, r12d
     call fn_guess
     cmp eax, TY_STR
-    je .r
+    je .text
+    mov r14d, eax
+    cmp byte [r15 + V_NEG], OP_NEG
+    je .one
     mov ecx, [r15 + V_DATA + 4]
     mov edx, r12d
     call fn_guess
     cmp eax, TY_STR
+    je .text
+    cmp eax, TY_FLOAT
+    je .r
+.one:
+    mov eax, r14d
+    cmp eax, TY_FLOAT
     je .r
 .int:
-    mov eax, TY_INT                 ; hitungan lain selalu angka
+    mov eax, TY_INT
+    jmp .r
+.text:
+    cmp byte [r15 + V_NEG], OP_ADD
+    jne .int
     jmp .r
 .name:
+    cmp r12d, -1
+    je .global
     FNP r13, r12d
     mov esi, [r13 + FN_NPAR]
     mov edi, [r13 + FN_PAR]
@@ -439,6 +587,8 @@ FUNC fn_guess
     mov eax, TY_STR
 .arg_set:
     mov [rdi + PR_TYPE], eax
+    mov ecx, esi
+    call fn_widen
 .arg_next:
     add rdi, PR_SIZE
     dec r14d
@@ -496,7 +646,7 @@ FUNC fn_result
     mov esi, [rbx + FN_STMT]
     STMT rcx, esi
     mov edi, [rcx + S_PIECES]
-    xor r13d, r13d                  ; null doang: dianggap teks
+    xor r13d, r13d                  ; null doang: dianggap teks. ada int ada float: float
 .l:
     inc esi
     cmp esi, edi
@@ -511,8 +661,17 @@ FUNC fn_result
     call fn_guess
     test eax, eax
     jz .l
+    cmp eax, TY_FLOAT
+    je .got
+    cmp r13d, TY_INT
+    je .l                           ; udah int, tinggal nyari yang float
     cmp eax, TY_NULL
+    je .null
+    cmp eax, TY_INT
     jne .got
+    mov r13d, eax
+    jmp .l
+.null:
     mov r13d, TY_STR
     jmp .l
 .end:
@@ -579,11 +738,20 @@ FUNC check_call, 16
     mov esi, TY_STR
 .arg_set:
     mov [r15 + PR_TYPE], esi
+    mov ecx, r12d
+    mov rdi, r15
+    call fn_widen
     jmp .arg_ok
 .arg_null:
     cmp esi, TY_NULL
-    jne .arg_bad
+    jne .arg_num
     cmp eax, TY_STR
+    jne .arg_bad
+    jmp .arg_ok
+.arg_num:
+    cmp esi, TY_INT
+    jne .arg_bad
+    cmp eax, TY_FLOAT
     jne .arg_bad
 .arg_ok:
     add r15, PR_SIZE
@@ -872,7 +1040,7 @@ FUNC fn_next
     mov r8d, [r14 + PR_TOK]
     call check_assign
     movzx eax, byte [rsi + V_KIND]
-    cmp eax, VK_NULL
+    cmp eax, VK_FLT
     ja err_default
 .par_next:
     add r14, PR_SIZE
