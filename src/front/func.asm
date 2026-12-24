@@ -191,8 +191,8 @@ err_default:
     lea rcx, [s_semantic]
     call diag_error_tok
 
-; sebelum programnya diperiksa: daftar nama fungsi, sama jenis modal yang punya nilai bawaan
-FUNC fn_prep
+; tabel nama fungsi, masih kosong
+FUNC fn_table
     mov rcx, [g_nfn]
     shl rcx, 1
     mov eax, 16
@@ -207,6 +207,47 @@ FUNC fn_prep
     lea rcx, [rax * 4]
     call mem_alloc
     mov [fn_htab], rax
+    ENDF
+
+; fungsi r12 (nomor ebx) punya modal array? jenisnya dari spread.asm
+fn_arrays:
+    cmp qword [gv_arr], 0
+    je .typed
+    cmp ebx, [gv_nf]
+    jb .typed
+    or dword [r12 + FN_FLAG], FF_COPY
+.r:
+    ret
+.typed:
+    mov edi, [r12 + FN_NPAR]
+    mov esi, [r12 + FN_PAR]
+.l:
+    dec edi
+    js .r
+    mov ecx, esi
+    shl rcx, 4
+    add rcx, [g_pars]
+    cmp dword [rcx + PR_TYPE], PT_ARR
+    jae .yes
+    mov rax, [gv_arr]
+    test rax, rax
+    jz .n
+    mov rax, [gv_pf]
+    mov eax, [rax + rsi * 4]
+    test eax, eax
+    jz .n
+    call arr_type
+    or eax, PT_ARR
+    mov [rcx + PR_TYPE], eax
+.yes:
+    or dword [r12 + FN_FLAG], FF_ARR
+.n:
+    inc esi
+    jmp .l
+
+; sebelum programnya diperiksa: daftar nama fungsi, sama jenis modal yang punya nilai bawaan
+FUNC fn_prep
+    call fn_table
     mov rcx, [g_nfn]
     inc rcx
     shl rcx, 2
@@ -239,6 +280,7 @@ FUNC fn_prep
     jne .twice
     lea eax, [ebx + 1]
     mov [rdx], eax
+    call fn_arrays
     ; modal
     mov r13d, [r12 + FN_NPAR]
     mov r14d, [r12 + FN_PAR]
@@ -523,6 +565,13 @@ FUNC fn_guess
     jne .int
     jmp .r
 .name:
+    mov ecx, ebx
+    call tok_arr
+    test eax, eax
+    jz .plain
+    call arr_type
+    jmp .r
+.plain:
     cmp r12d, -1
     je .global
     FNP r13, r12d
@@ -537,10 +586,15 @@ FUNC fn_guess
     mov edx, [rdi + PR_TOK]
     call tok_same
     mov eax, [rdi + PR_TYPE]
-    je .r
+    je .par_r
     add rdi, PR_SIZE
     dec esi
     jmp .par
+.par_r:
+    cmp eax, PT_ARR
+    jb .r
+    xor eax, eax
+    jmp .r
 .local:
     mov ecx, [r13 + FN_STMT]
     STMT rax, ecx
@@ -718,6 +772,9 @@ FUNC check_call, 16
     add r15, [g_pars]
     mov eax, [r13 + FN_NPAR]
     mov [L(4)], eax
+    mov dword [L(8)], 0
+    test dword [r13 + FN_FLAG], FF_ARR
+    jnz .arr
 .arg:
     cmp r14d, NO_EXPR
     je .rest
@@ -809,6 +866,68 @@ FUNC check_call, 16
     mov eax, [r13 + FN_TYPE]
     ENDF
 
+    ; modalnya ada yang array. panggilan yang bener udah ganti nama ke salinannya, jadi di sini pasti ada yang salah
+.arr:
+    mov dword [L(8)], 0
+    dec dword [L(4)]
+    js .arr_end
+    cmp r14d, NO_EXPR
+    je .arr_none
+    mov ecx, r14d
+    call node_ptr
+    mov r14d, [rax + V_DATA + 4]
+    mov ecx, [rax + V_DATA]
+    call node_ptr
+    mov rdi, rax
+    cmp byte [rdi + V_KIND], VK_VAR
+    jne .arr_value
+    mov ecx, [rdi + V_TOK]
+    call var_lookup
+    mov ecx, [rdi + V_TOK]
+    cmp eax, -1
+    je err_undef
+    VARP rax, eax
+    movzx esi, word [rax + VR_TYPE]
+    cmp dword [rax + VR_ALEN], 0
+    je .arr_have
+    mov dword [L(8)], 1
+    cmp dword [r15 + PR_TYPE], PT_ARR
+    jb err_need_index
+    ; jenisnya ditulis?
+    mov eax, [r15 + PR_TOK]
+    inc eax
+    shl rax, 4
+    add rax, [g_tokens]
+    cmp word [rax + T_KIND], TK_DOT
+    jne .arr_next
+    movzx eax, byte [r15 + PR_TYPE]
+    cmp eax, esi
+    jne .arg_bad
+    jmp .arr_next
+.arr_value:
+    mov rcx, rdi
+    call check_value
+    mov esi, eax
+    mov rcx, rdi
+    call value_finish
+.arr_have:
+    cmp dword [r15 + PR_TYPE], PT_ARR
+    jae .arg_bad
+.arr_next:
+    add r15, PR_SIZE
+    jmp .arr
+.arr_none:
+    cmp dword [r15 + PR_TYPE], PT_ARR
+    jae .missing
+    cmp dword [r15 + PR_DEF], NO_EXPR
+    je .missing
+    jmp .arr_next
+.arr_end:
+    cmp r14d, NO_EXPR
+    jne .too_many
+    sub r15, PR_SIZE
+    jmp .missing
+
 .undefined:
     mov ecx, [rbx + V_TOK]
     call var_lookup
@@ -857,6 +976,12 @@ FUNC check_call, 16
     call msg_addz
     mov ecx, esi
     call type_name
+    cmp dword [L(8)], 0
+    je .arg_name
+    mov ecx, esi
+    mov edx, 1
+    call type_desc
+.arg_name:
     mov rcx, rax
     call msg_addz
     lea rcx, [s_give4]
@@ -867,8 +992,14 @@ FUNC check_call, 16
     call msg_ztok
     lea rcx, [s_give3]
     call msg_addz
-    mov ecx, [r15 + PR_TYPE]
+    movzx ecx, byte [r15 + PR_TYPE]
     call type_name
+    cmp dword [r15 + PR_TYPE], PT_ARR
+    jb .arg_wants
+    movzx ecx, byte [r15 + PR_TYPE]
+    mov edx, 1
+    call type_desc
+.arg_wants:
     mov rcx, rax
     call msg_addz
     mov rcx, rdi
@@ -934,9 +1065,12 @@ FUNC fn_next
     ; program utama kelar: semua variabel program udah ketauan
     mov eax, [g_ncalls]
     mov [sm_main], eax
+    ; array punya fungsi yang dikasih ke fungsi lain juga dicatet di sini, padahal belum dibuat
     mov rcx, [g_nvars]
-    inc rcx
-    shl rcx, 2
+    add rcx, [g_nstmt]
+    add rcx, [g_nfn]
+    add rcx, [g_npar]
+    lea rcx, [rcx * 8 + 8]
     call mem_alloc
     mov [fn_seen], rax
     mov rcx, [g_ntok]
@@ -979,7 +1113,7 @@ FUNC fn_next
     jae .none
     inc dword [fn_idle]
     FNP r12, ebx
-    test dword [r12 + FN_FLAG], FF_SEEN
+    test dword [r12 + FN_FLAG], FF_SEEN | FF_ARR | FF_COPY
     jnz .idle
     mov ecx, [r12 + FN_NPAR]
     mov edx, [r12 + FN_PAR]
@@ -1201,6 +1335,22 @@ fb_next:
 
 ; dipanggil abis semuanya diperiksa
 FUNC fn_graph
+    ; salinannya kepanggil = aslinya kepanggil
+    xor ebx, ebx
+.copy:
+    cmp ebx, dword [g_nfn]
+    jae .copied
+    FNP r12, ebx
+    inc ebx
+    mov eax, [r12 + FN_FLAG]
+    and eax, FF_COPY | FF_CALLED
+    cmp eax, FF_COPY | FF_CALLED
+    jne .copy
+    CX rcx, ebx
+    FNP rax, [rcx + CX_FN]
+    or dword [rax + FN_FLAG], FF_CALLED
+    jmp .copy
+.copied:
     ; yang ga ada gunanya dikasih tau
     xor ebx, ebx
 .idle:
@@ -1208,7 +1358,7 @@ FUNC fn_graph
     jae .counted
     FNP r12, ebx
     inc ebx
-    test dword [r12 + FN_FLAG], FF_CALLED
+    test dword [r12 + FN_FLAG], FF_CALLED | FF_COPY
     jnz .idle
     call msg_reset
     lea rcx, [s_fn_twice]
@@ -1355,6 +1505,8 @@ FUNC fn_graph
     cmp ecx, SK_ASSIGN
     je .own_set
     cmp ecx, SK_INPUT
+    je .own_set
+    cmp ecx, SK_ADECL
     je .own_set
     cmp ecx, SK_ASET
     jne .own_s

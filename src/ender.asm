@@ -48,6 +48,7 @@ CODE
 %include "front/diag.asm"
 %include "front/lexer.asm"
 %include "front/parser.asm"
+%include "front/spread.asm"
 %include "front/func.asm"
 %include "front/sema.asm"
 %include "rt/program.asm"

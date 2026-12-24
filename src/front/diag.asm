@@ -87,8 +87,18 @@ msg_addu:
 
 msg_tok:
     mov eax, ecx
+    mov rdx, [gv_old]
+    test rdx, rdx
+    jz .now
+    ; di salinan fungsi: nama yang ditulis di programnya
+    mov eax, [rdx + rax * 4]
+    shl rax, 4
+    add rax, [gv_otok]
+    jmp .put
+.now:
     shl rax, 4
     add rax, [g_tokens]
+.put:
     mov ecx, [rax + T_OFF]
     mov edx, [rax + T_LEN]
     add rcx, [g_src]
@@ -196,11 +206,23 @@ diag_error_at:
     call sys_exit
 
 FUNC diag_warn_tok
+    mov rdx, [gv_old]
+    test rdx, rdx
+    jz .go
+    ; fungsinya disalin: cukup sekali
+    mov eax, ecx
+    mov eax, [rdx + rax * 4]
+    add rax, [gv_warn]
+    cmp byte [rax], 0
+    jne .r
+    mov byte [rax], 1
+.go:
     call tok_pos
     call line_head
     lea rcx, [s_warning]
     call line_addz
     call line_tail_flush
+.r:
     ENDF
 
 fatal:

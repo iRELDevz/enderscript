@@ -112,6 +112,7 @@ FUNC frontend
     call parse
     test r13d, r13d
     jnz .done
+    call spread
     call sema
 .done:
     ENDF
