@@ -3761,6 +3761,11 @@ FUNC b_adecl, 32
     ; deklarasi ulang: kosongin dulu
     xor ecx, ecx
     call mk_const
+    cmp r15d, TY_STR
+    je .zero
+    mov ecx, r14d
+    call fit_var
+.zero:
     mov r13d, eax
     mov ecx, O_FILL
     call nd_new
