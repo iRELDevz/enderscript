@@ -1197,10 +1197,28 @@ FUNC v_value, 16
     add rcx, [ir]
     test byte [rcx + N_FL], FL_VEC
     jnz .far
+    cmp word [rbx + N_AUX], LD_AHEAD
+    jne .ld_near
+    ; prefetcht0
+    mov ecx, [rbx + N_C]
+    call el_size
+    mov ecx, eax
+    mov eax, LD_BYTES
+    xor edx, edx
+    div ecx
+    mov esi, eax
+    add [rbx + N_D], esi
     mov rcx, rbx
     call rm_elem
-    cmp word [rbx + N_AUX], 0
-    jne .ld_all
+    mov ecx, 0x18 | X0F
+    mov edx, 1
+    call ins
+    sub [rbx + N_D], esi
+.ld_near:
+    mov rcx, rbx
+    call rm_elem
+    cmp word [rbx + N_AUX], 1
+    je .ld_all
     mov r14d, r13d
     mov ecx, 0x10 | X0F
     cmp r13d, 3
