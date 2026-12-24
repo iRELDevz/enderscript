@@ -18,6 +18,7 @@ EnderScript compiles straight to machine code, with no interpreter, VM, garbage 
 The compiler applies optimizations aimed at loops and arithmetic. All of them come from one shared source, so every target gets the same ones:
 
 - Loops run up to 32 iterations at a time with SIMD, including outer loops such as in matrix multiplication. On x64 and x86 the program carries both an AVX2 and an SSE2 version and picks one when it starts. ARM64 uses NEON.
+- Loops over decimal arrays use SIMD too, and the result stays exactly the same down to the last digit.
 - Loops made only of adds and multiplies become a formula, and an inner loop that always gives the same result runs once. An outer loop that only adds to the same array elements every round becomes a single pass over the array.
 - Loops are unrolled to match the pattern of `i % m`, so most of the `if`s in the body disappear.
 - Value ranges are tracked through loops and conditions. Array index checks, sign handling, and branches that can never happen are dropped. When the index moves steadily, the check happens once before the loop.
@@ -50,11 +51,11 @@ Benchmark results on Windows x64 (ms, fastest run, every language produces exact
 | print | 26.1 | 88.0 | 103.0 | 40.9 | 29.9 | 627.2 |
 | pipe | 34.8 | 193.4 | 1125.3 | 53.1 | 37.1 | 407.4 |
 
-C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`, and Zig with `-O ReleaseFast`. These flags produce code for every CPU of that type, while EnderScript picks AVX2 by itself. The source of every benchmark, the exact flags, and a script to rerun them are in [enderscript-bench](https://github.com/iRELDevz/enderscript-bench). ARM64 benchmarks are not available yet.
+C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`, and Zig with `-O ReleaseFast`. `zig` builds for the CPU it runs on, so C, C++, and Zig use AVX2 here as well, while the Rust flags produce code for every x64 CPU. An EnderScript program runs on every CPU of its type and picks AVX2 by itself. The source of every benchmark, the exact flags, and a script to rerun them are in [enderscript-bench](https://github.com/iRELDevz/enderscript-bench). ARM64 benchmarks are not available yet.
 
 ### Small
 
-- The compiler is a single file: 194 KB for Windows x64, 275 KB for x86, and 257 KB for ARM64.
+- The compiler is a single file: 206 KB for Windows x64, 291 KB for x86, and 272 KB for ARM64.
 - The program `print>>"halo"` becomes a 4 KB exe.
 
 ### Easy to remember
@@ -76,7 +77,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Not available yet
 
-Decimal numbers.
+Converting a value to another type, such as a `float` to an `int`.
 
 ## Target
 
@@ -152,11 +153,12 @@ jumlah 15
 
 ### Variables
 
-A variable is declared with `name.type = value`. There are three types:
+A variable is declared with `name.type = value`. There are four types:
 
 | Type | Contents | Default when empty |
 |---|---|---|
 | `int` | Signed 32-bit integer, -2147483648 to 2147483647 | `0` |
+| `float` | Decimal number, 64-bit, about 15 digits | `0.0` |
 | `str` | Text up to 65535 bytes | `null` |
 | `bool` | `true` or `false` | `false` |
 
@@ -233,11 +235,34 @@ a *= 2
 ```
 
 - Operators `+ - * / %`, unary minus, and parentheses. `* / %` are evaluated before `+ -`.
-- All operands must be `int`, except that `+` also joins two texts (see below). Results beyond the 32-bit range wrap around.
+- Operands are `int` or `float`, and `+` also joins two texts (both are explained below). `int` results beyond the 32-bit range wrap around.
 - `a += 10` is short for `a = a + 10`. `-=` and `*=` work the same way. They also change array elements, such as `nilai[2] += 5`.
-- `/` and `%` truncate toward zero: `-10 / 3` is `-3` and `-10 % 3` is `-1`.
+- With `int`, `/` and `%` truncate toward zero: `-10 / 3` is `-3` and `-10 % 3` is `-1`.
 - Division by zero found at compile time is an error. If it happens while the program runs, the program prints `runtime error: division by zero on line N` and exits with code 1.
-- Decimal numbers are not supported yet.
+
+### Decimal numbers
+
+```
+declare.harga = float
+harga = 2.5
+jumlah.int = 3
+
+print>>{harga * jumlah}
+print>>{10 / 4}
+print>>{10 / 4.0}
+harga += 0.25
+print>>harga
+```
+
+This prints `7.5`, `2`, `2.5`, and `2.75`.
+
+- A number with a decimal point or an exponent is a `float`: `2.5`, `0.1`, `1.5e10`. The point needs a digit on both sides, so write `0.5` instead of `.5`.
+- `+ - * /` and comparisons work with `float`. When an `int` meets a `float`, the `int` becomes a `float` first. That is why `10 / 4` is `2` but `10 / 4.0` is `2.5`.
+- A `float` variable accepts an `int`, so `harga = 5` stores `5.0`. The other way around is an error, because the part after the point would be lost.
+- `%`, `range(...)`, `loops(n)`, and array indexes only accept `int`.
+- Values are stored in 64 bits as in most languages, so some of them are not exact: `0.1 + 0.2` prints `0.30000000000000004`. Compare with `<` or `>` rather than `==`.
+- Division by zero stops the program with the same error as for `int`.
+- A function parameter without a written type becomes `float` if one of its calls passes a `float`.
 
 ### Joining text
 
@@ -393,8 +418,8 @@ print>>"Halo "{nama}", tahun depan umurmu "{umur + 1}
 
 - `x.str = input>>"text"` prints the text without a newline, then reads one line from the keyboard or stdin. `x = input>>"text"` reassigns an existing variable, and `x.str = input` reads without a prompt.
 - The prompt is written like `show>>`, so it can contain values in `{ }`.
-- For an `int` variable, the number is read from the start of the line (spaces and a `-` or `+` sign are allowed). If there is no number, the result is 0.
-- An empty line gives `""`. When the input has ended, a `str` gets `null` and an `int` gets 0.
+- For an `int` variable, the number is read from the start of the line (spaces and a `-` or `+` sign are allowed). If there is no number, the result is 0. A `float` variable also reads the part after the point and an exponent, such as `2.5` or `1e3`.
+- An empty line gives `""`. When the input has ended, a `str` gets `null` and a number gets 0.
 - A `bool` variable cannot be read from input.
 
 ### Arrays
@@ -416,9 +441,9 @@ print>>nama[3]
 
 - `name.type[N] = values` declares an array with N elements. N is a whole number from 1 to 1048576 and must be written, so `a.int[] =` is an error.
 - Elements are numbered from 1: `nilai[1]` is the first element and `nilai[nilai.len]` is the last.
-- Values are separated by commas and fill the array from the first element. Elements without a value get the default of the type (`0`, `null`, or `false`). More values than elements is an error.
+- Values are separated by commas and fill the array from the first element. Elements without a value get the default of the type (`0`, `0.0`, `null`, or `false`). More values than elements is an error.
 - A single value followed by `.all`, such as `true.all`, goes into every element. `aktif.bool[4] = true` only sets the first element.
-- `name[index] = value` changes one element, and `name[index] =` resets it to the default. `name[index] = input>>"..."` reads one element of type `int` or `str`.
+- `name[index] = value` changes one element, and `name[index] =` resets it to the default. `name[index] = input>>"..."` reads one element of type `int`, `float`, or `str`.
 - An element can be used anywhere a value of its type is allowed: in arithmetic, in conditions, inside `{ }` in `print>>`, and as the value of another variable.
 - `name.len` is the number of elements. It is known at compile time.
 - An index written as a number is checked by the compiler, for example `index 6 is outside 1..5 of array 'nilai'`. An index computed while the program runs is checked at run time. If it is out of range, the program prints `runtime error: array index out of range on line N` to stderr and exits with code 1.
@@ -462,7 +487,7 @@ x.int = tambah(1, 2) * 10
 - One statement per line. Empty lines are ignored.
 - Comments start with `//` and run to the end of the line.
 - The program runs from the first line to the last, without a `main` function.
-- Keywords: `print show int str bool true false null if elif else is isnot and or not for in range loops break continue input declare variable def return while`.
+- Keywords: `print show int float str bool true false null if elif else is isnot and or not for in range loops break continue input declare variable def return while`.
 
 ### Error messages
 
@@ -502,6 +527,7 @@ EnderScript itu bahasa yang langsung di-compile jadi machine code. ga ada interp
 compilernya punya optimasi yang ngincer loop sama hitung-hitungan. semuanya dari satu sumber yang dipake bareng, jadi tiap target dapet yang sama:
 
 - loop jalan sampe 32 putaran sekaligus pake SIMD, loop luar kayak di perkalian matriks juga bisa. di x64 sama x86 programnya bawa versi AVX2 sama SSE2, dipilih sendiri pas mulai jalan. arm64 pake NEON.
+- loop yang ngolah array pecahan juga pake SIMD, hasilnya tetep sama persis sampe angka terakhir.
 - loop yang isinya cuma tambah sama kali jadi rumus, loop dalam yang hasilnya selalu sama cukup jalan sekali. loop luar yang tiap putaran cuma nambahin ke elemen array yang itu-itu juga cukup ngelewatin array-nya sekali.
 - loop dibuka ngikutin pola `i % m`, jadi kebanyakan `if` di badannya ilang.
 - jangkauan nilai dilacak lewat loop sama kondisi. cek index array, urusan tanda, sama cabang yang ga mungkin kejadian dibuang. kalo index-nya jalan teratur, ceknya cukup sekali sebelum loop.
@@ -534,11 +560,11 @@ hasil bench di windows x64 (ms, ambil yang paling cepet, output semua bahasa sam
 | print | 26.1 | 88.0 | 103.0 | 40.9 | 29.9 | 627.2 |
 | pipe | 34.8 | 193.4 | 1125.3 | 53.1 | 37.1 | 407.4 |
 
-C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`, Zig pake `-O ReleaseFast`. flag itu bikin kode yang jalan di semua cpu sejenis, sedangkan EnderScript milih AVX2 sendiri. source tiap bench, flag lengkap, sama script buat ngulang bench-nya ada di [enderscript-bench](https://github.com/iRELDevz/enderscript-bench). bench arm64 belom ada.
+C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`, Zig pake `-O ReleaseFast`. `zig` nge-build buat cpu yang lagi dipake, jadi C, C++, sama Zig di sini juga pake AVX2, sedangkan flag Rust bikin kode buat semua cpu x64. program EnderScript jalan di semua cpu sejenis dan milih AVX2 sendiri. source tiap bench, flag lengkap, sama script buat ngulang bench-nya ada di [enderscript-bench](https://github.com/iRELDevz/enderscript-bench). bench arm64 belom ada.
 
 ### kecil
 
-- compilernya cuma satu file: 194 KB buat windows x64, 275 KB buat x86, 257 KB buat arm64.
+- compilernya cuma satu file: 206 KB buat windows x64, 291 KB buat x86, 272 KB buat arm64.
 - program `print>>"halo"` jadinya exe 4 KB.
 
 ### gampang diinget
@@ -560,7 +586,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### yang belom ada
 
-bilangan pecahan.
+ngubah isi ke tipe lain, misalnya `float` jadi `int`.
 
 ## target
 
@@ -636,11 +662,12 @@ jumlah 15
 
 ### Variabel
 
-Variabel dideklarasikan dengan `nama.tipe = nilai`. Ada tiga tipe:
+Variabel dideklarasikan dengan `nama.tipe = nilai`. Ada empat tipe:
 
 | Tipe | Isi | Default kalau kosong |
 |---|---|---|
 | `int` | Integer 32-bit bertanda, -2147483648 sampai 2147483647 | `0` |
+| `float` | Bilangan pecahan 64-bit, sekitar 15 angka | `0.0` |
 | `str` | Teks sampai 65535 byte | `null` |
 | `bool` | `true` atau `false` | `false` |
 
@@ -717,11 +744,34 @@ a *= 2
 ```
 
 - Operator `+ - * / %`, minus unary, dan kurung. `* / %` dihitung lebih dulu daripada `+ -`.
-- Semua operand harus `int`, kecuali `+` yang juga bisa menyambung dua teks (lihat di bawah). Hasil yang melewati batas 32-bit akan wrap.
+- Operand boleh `int` atau `float`, dan `+` juga bisa menyambung dua teks (keduanya dijelaskan di bawah). Hasil `int` yang melewati batas 32-bit akan wrap.
 - `a += 10` itu singkatan dari `a = a + 10`. `-=` dan `*=` juga sama. Elemen array juga bisa, misalnya `nilai[2] += 5`.
-- `/` dan `%` memotong ke arah nol: `-10 / 3` adalah `-3` dan `-10 % 3` adalah `-1`.
+- Pada `int`, `/` dan `%` memotong ke arah nol: `-10 / 3` adalah `-3` dan `-10 % 3` adalah `-1`.
 - Pembagian dengan nol yang ketahuan saat compile adalah error. Kalau terjadi saat program jalan, program mencetak `runtime error: division by zero on line N` lalu keluar dengan exit code 1.
-- Bilangan pecahan belum didukung.
+
+### Bilangan pecahan
+
+```
+declare.harga = float
+harga = 2.5
+jumlah.int = 3
+
+print>>{harga * jumlah}
+print>>{10 / 4}
+print>>{10 / 4.0}
+harga += 0.25
+print>>harga
+```
+
+Hasilnya `7.5`, `2`, `2.5`, dan `2.75`.
+
+- Angka yang memakai titik atau eksponen adalah `float`: `2.5`, `0.1`, `1.5e10`. Di kiri dan kanan titik harus ada angka, jadi tulis `0.5`, bukan `.5`.
+- `+ - * /` dan perbandingan bisa dipakai untuk `float`. Kalau `int` bertemu `float`, `int`-nya diubah dulu menjadi `float`. Karena itu `10 / 4` adalah `2`, tapi `10 / 4.0` adalah `2.5`.
+- Variabel `float` boleh diisi `int`, jadi `harga = 5` menyimpan `5.0`. Sebaliknya adalah error, karena angka di belakang titiknya akan hilang.
+- `%`, `range(...)`, `loops(n)`, dan index array hanya menerima `int`.
+- Nilainya disimpan dalam 64 bit seperti di kebanyakan bahasa, jadi ada yang tidak tepat: `0.1 + 0.2` mencetak `0.30000000000000004`. Bandingkan dengan `<` atau `>`, bukan `==`.
+- Pembagian dengan nol menghentikan program dengan error yang sama seperti `int`.
+- Modal fungsi yang tipenya tidak ditulis menjadi `float` kalau salah satu pemanggilnya memberi `float`.
 
 ### Menggabungkan teks
 
@@ -877,8 +927,8 @@ print>>"Halo "{nama}", tahun depan umurmu "{umur + 1}
 
 - `x.str = input>>"teks"` mencetak teks tanpa baris baru, lalu membaca satu baris dari keyboard atau stdin. `x = input>>"teks"` mengisi ulang variabel yang sudah ada, dan `x.str = input` membaca tanpa teks.
 - Teks pertanyaan ditulis seperti `show>>`, jadi boleh berisi nilai dalam `{ }`.
-- Untuk variabel `int`, angka dibaca dari awal baris (spasi dan tanda `-` atau `+` boleh). Kalau tidak ada angka, hasilnya 0.
-- Baris kosong menghasilkan `""`. Kalau input sudah habis, `str` berisi `null` dan `int` berisi 0.
+- Untuk variabel `int`, angka dibaca dari awal baris (spasi dan tanda `-` atau `+` boleh). Kalau tidak ada angka, hasilnya 0. Variabel `float` juga membaca angka di belakang titik dan eksponen, misalnya `2.5` atau `1e3`.
+- Baris kosong menghasilkan `""`. Kalau input sudah habis, `str` berisi `null` dan angka berisi 0.
 - Variabel `bool` tidak bisa diisi dari input.
 
 ### Array
@@ -900,9 +950,9 @@ print>>nama[3]
 
 - `nama.tipe[N] = nilai` membuat array berisi N elemen. N adalah bilangan bulat 1 sampai 1048576 dan wajib ditulis, jadi `a.int[] =` adalah error.
 - Elemen dinomori mulai dari 1: `nilai[1]` adalah elemen pertama dan `nilai[nilai.len]` elemen terakhir.
-- Nilai dipisah koma dan mengisi array mulai dari elemen pertama. Elemen yang tidak diberi nilai berisi default tipenya (`0`, `null`, atau `false`). Nilai yang lebih banyak dari jumlah elemen adalah error.
+- Nilai dipisah koma dan mengisi array mulai dari elemen pertama. Elemen yang tidak diberi nilai berisi default tipenya (`0`, `0.0`, `null`, atau `false`). Nilai yang lebih banyak dari jumlah elemen adalah error.
 - Satu nilai yang diikuti `.all`, misalnya `true.all`, mengisi semua elemen. `aktif.bool[4] = true` hanya mengisi elemen pertama.
-- `nama[index] = nilai` mengubah satu elemen, dan `nama[index] =` mengembalikannya ke default. `nama[index] = input>>"..."` membaca satu elemen bertipe `int` atau `str`.
+- `nama[index] = nilai` mengubah satu elemen, dan `nama[index] =` mengembalikannya ke default. `nama[index] = input>>"..."` membaca satu elemen bertipe `int`, `float`, atau `str`.
 - Elemen boleh dipakai di mana pun nilai bertipe sama boleh dipakai: di aritmetika, di kondisi, di dalam `{ }` pada `print>>`, dan sebagai isi variabel lain.
 - `nama.len` adalah jumlah elemen. Nilainya sudah diketahui saat compile.
 - Index yang ditulis sebagai angka dicek oleh compiler, misalnya `index 6 is outside 1..5 of array 'nilai'`. Index yang dihitung saat program jalan dicek saat program jalan. Kalau di luar batas, program mencetak `runtime error: array index out of range on line N` ke stderr lalu keluar dengan exit code 1.
@@ -946,7 +996,7 @@ x.int = tambah(1, 2) * 10
 - Satu statement per baris. Baris kosong diabaikan.
 - Komentar diawali `//` sampai akhir baris.
 - Program berjalan dari baris pertama sampai terakhir, tanpa fungsi `main`.
-- Keyword: `print show int str bool true false null if elif else is isnot and or not for in range loops break continue input declare variable def return while`.
+- Keyword: `print show int float str bool true false null if elif else is isnot and or not for in range loops break continue input declare variable def return while`.
 
 ### Pesan error
 
@@ -986,6 +1036,7 @@ EnderScript はインタプリタ、VM、ガベージコレクタ、大きなラ
 コンパイラはループと算術に的を絞った最適化を行います。すべて共通の 1 つのソースから来るため、どのターゲットでも同じ最適化が使われます:
 
 - SIMD でループを最大 32 反復までまとめて実行します。行列の積のような外側のループにも対応します。x64 と x86 のプログラムは AVX2 版と SSE2 版の両方を持ち、起動時に選びます。ARM64 では NEON を使います。
+- 小数の配列を処理するループにも SIMD を使い、結果は最後の桁まで完全に同じです。
 - 加算と乗算だけのループは式に置き換えます。毎回同じ結果になる内側のループは 1 回だけ実行します。毎回同じ配列要素に加算するだけの外側のループは、配列を 1 回通るだけになります。
 - `i % m` のパターンに合わせてループを展開し、本体の `if` のほとんどを取り除きます。
 - 値の範囲をループと条件を通して追跡し、配列インデックスのチェック、符号の処理、起こり得ない分岐を省きます。インデックスが規則的に進む場合、チェックはループの前の 1 回だけです。
@@ -1018,11 +1069,11 @@ Windows x64 でのベンチマーク結果 (ms、最速の実行、すべての�
 | print | 26.1 | 88.0 | 103.0 | 40.9 | 29.9 | 627.2 |
 | pipe | 34.8 | 193.4 | 1125.3 | 53.1 | 37.1 | 407.4 |
 
-C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `-O ReleaseFast` でビルドしています。これらのフラグは同じ種類のすべての CPU で動くコードを作りますが、EnderScript は AVX2 を自動で選びます。各ベンチマークのソース、正確なフラグ、再実行用のスクリプトは [enderscript-bench](https://github.com/iRELDevz/enderscript-bench) にあります。ARM64 のベンチマークはまだありません。
+C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `-O ReleaseFast` でビルドしています。`zig` は実行中の CPU 向けにビルドするので、ここでは C、C++、Zig も AVX2 を使います。Rust のフラグはすべての x64 CPU で動くコードを作ります。EnderScript のプログラムは同じ種類のすべての CPU で動き、AVX2 を自動で選びます。各ベンチマークのソース、正確なフラグ、再実行用のスクリプトは [enderscript-bench](https://github.com/iRELDevz/enderscript-bench) にあります。ARM64 のベンチマークはまだありません。
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 194 KB、x86 版 275 KB、ARM64 版 257 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 206 KB、x86 版 291 KB、ARM64 版 272 KB。
 - `print>>"halo"` のプログラムは 4 KB の exe になります。
 
 ### 覚えやすい構文
@@ -1044,7 +1095,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### まだないもの
 
-小数。
+`float` から `int` のような、ほかの型への変換。
 
 ## ターゲット
 
@@ -1120,11 +1171,12 @@ jumlah 15
 
 ### 変数
 
-変数は `名前.型 = 値` で宣言します。型は 3 種類あります:
+変数は `名前.型 = 値` で宣言します。型は 4 種類あります:
 
 | 型 | 内容 | 空のときのデフォルト |
 |---|---|---|
 | `int` | 符号付き 32 ビット整数、-2147483648 から 2147483647 | `0` |
+| `float` | 64 ビットの小数、約 15 桁 | `0.0` |
 | `str` | 最大 65535 バイトのテキスト | `null` |
 | `bool` | `true` または `false` | `false` |
 
@@ -1201,11 +1253,34 @@ a *= 2
 ```
 
 - 演算子 `+ - * / %`、単項マイナス、括弧が使えます。`* / %` は `+ -` より先に計算されます。
-- すべてのオペランドは `int` でなければなりません。ただし `+` は 2 つの文字列の連結にも使えます (次の節を参照)。32 ビットの範囲を超えた結果はラップアラウンドします。
+- オペランドは `int` か `float` です。`+` は 2 つの文字列の連結にも使えます (どちらも下で説明します)。32 ビットの範囲を超えた `int` の結果はラップアラウンドします。
 - `a += 10` は `a = a + 10` の短い書き方です。`-=` と `*=` も同じです。`nilai[2] += 5` のように配列の要素にも使えます。
-- `/` と `%` はゼロ方向に切り捨てます: `-10 / 3` は `-3`、`-10 % 3` は `-1` です。
+- `int` では `/` と `%` はゼロ方向に切り捨てます: `-10 / 3` は `-3`、`-10 % 3` は `-1` です。
 - コンパイル時に判明したゼロ除算はエラーです。実行中に発生した場合、プログラムは `runtime error: division by zero on line N` を表示して終了コード 1 で終了します。
-- 小数はまだサポートされていません。
+
+### 小数
+
+```
+declare.harga = float
+harga = 2.5
+jumlah.int = 3
+
+print>>{harga * jumlah}
+print>>{10 / 4}
+print>>{10 / 4.0}
+harga += 0.25
+print>>harga
+```
+
+`7.5`、`2`、`2.5`、`2.75` と表示されます。
+
+- 小数点または指数の付いた数は `float` です: `2.5`、`0.1`、`1.5e10`。小数点の両側に数字が必要なので、`.5` ではなく `0.5` と書きます。
+- `+ - * /` と比較は `float` でも使えます。`int` と `float` を組み合わせると、`int` が先に `float` になります。そのため `10 / 4` は `2` ですが、`10 / 4.0` は `2.5` です。
+- `float` 変数には `int` を代入できるので、`harga = 5` は `5.0` になります。逆は小数点以下が失われるためエラーです。
+- `%`、`range(...)`、`loops(n)`、配列のインデックスに使えるのは `int` だけです。
+- 値はほとんどの言語と同じく 64 ビットで保存されるため、正確に表せないものもあります: `0.1 + 0.2` は `0.30000000000000004` と表示されます。`==` ではなく `<` や `>` で比較してください。
+- ゼロ除算は `int` と同じエラーでプログラムを終了します。
+- 型を書いていない関数の引数は、どれかの呼び出しが `float` を渡すと `float` になります。
 
 ### 文字列の連結
 
@@ -1361,8 +1436,8 @@ print>>"Halo "{nama}", tahun depan umurmu "{umur + 1}
 
 - `x.str = input>>"テキスト"` はテキストを改行なしで表示し、キーボードまたは stdin から 1 行読み込みます。`x = input>>"テキスト"` は既存の変数に再代入し、`x.str = input` はプロンプトなしで読み込みます。
 - プロンプトは `show>>` と同じ書き方なので、`{ }` で値を含められます。
-- `int` 変数では、行の先頭から数値を読み取ります (空白と `-` または `+` の符号は使えます)。数値がなければ結果は 0 です。
-- 空行は `""` になります。入力が終わっている場合、`str` は `null`、`int` は 0 になります。
+- `int` 変数では、行の先頭から数値を読み取ります (空白と `-` または `+` の符号は使えます)。数値がなければ結果は 0 です。`float` 変数では `2.5` や `1e3` のように、小数点以下と指数も読み取ります。
+- 空行は `""` になります。入力が終わっている場合、`str` は `null`、数値は 0 になります。
 - `bool` 変数は入力から読み込めません。
 
 ### 配列
@@ -1384,9 +1459,9 @@ print>>nama[3]
 
 - `名前.型[N] = 値` は N 個の要素を持つ配列を宣言します。N は 1 から 1048576 までの整数で、必ず書きます。`a.int[] =` はエラーです。
 - 要素の番号は 1 から始まります。`nilai[1]` が最初の要素、`nilai[nilai.len]` が最後の要素です。
-- 値はカンマで区切り、最初の要素から順に入ります。値のない要素は型のデフォルト (`0`、`null`、`false`) になります。要素数より多い値はエラーです。
+- 値はカンマで区切り、最初の要素から順に入ります。値のない要素は型のデフォルト (`0`、`0.0`、`null`、`false`) になります。要素数より多い値はエラーです。
 - 1 つの値の後に `.all` を付けると (例: `true.all`)、すべての要素にその値が入ります。`aktif.bool[4] = true` は最初の要素だけを設定します。
-- `名前[index] = 値` は 1 つの要素を変更し、`名前[index] =` はデフォルトに戻します。`名前[index] = input>>"..."` は `int` または `str` の要素を 1 つ読み込みます。
+- `名前[index] = 値` は 1 つの要素を変更し、`名前[index] =` はデフォルトに戻します。`名前[index] = input>>"..."` は `int`、`float`、`str` のいずれかの要素を 1 つ読み込みます。
 - 要素は同じ型の値が使える場所ならどこでも使えます。算術、条件、`print>>` の `{ }` の中、別の変数の値などです。
 - `名前.len` は要素数です。コンパイル時に決まります。
 - 数値で書いた index はコンパイラが検査します。例: `index 6 is outside 1..5 of array 'nilai'`。実行中に計算される index は実行時に検査され、範囲外なら `runtime error: array index out of range on line N` を stderr に出して終了コード 1 で終了します。
@@ -1430,7 +1505,7 @@ x.int = tambah(1, 2) * 10
 - 1 行に 1 文です。空行は無視されます。
 - コメントは `//` から行末までです。
 - プログラムは `main` 関数なしで、最初の行から最後の行まで実行されます。
-- キーワード: `print show int str bool true false null if elif else is isnot and or not for in range loops break continue input declare variable def return while`。
+- キーワード: `print show int float str bool true false null if elif else is isnot and or not for in range loops break continue input declare variable def return while`。
 
 ### エラーメッセージ
 
@@ -1470,6 +1545,7 @@ EnderScript 直接编译为机器码，没有解释器、虚拟机、垃圾回�
 编译器的优化主要针对循环和算术。所有优化都来自同一份共用源码，因此每个目标平台得到的优化完全相同:
 
 - 用 SIMD 一次最多执行 32 次迭代，矩阵乘法那样的外层循环也可以。x64 和 x86 的程序同时带有 AVX2 和 SSE2 两个版本，启动时自动选择。ARM64 使用 NEON。
+- 处理小数数组的循环也使用 SIMD，结果到最后一位都完全相同。
 - 只有加法和乘法的循环会变成公式，结果始终相同的内层循环只执行一次。每轮只对相同数组元素做加法的外层循环，只需遍历数组一次。
 - 按 `i % m` 的规律展开循环，循环体中的大部分 `if` 会消失。
 - 沿着循环和条件跟踪数值范围，去掉数组下标检查、符号处理和不可能发生的分支。下标有规律地变化时，只在循环前检查一次。
@@ -1502,11 +1578,11 @@ Windows x64 上的基准测试结果 (ms，取最快一次，所有语言的输�
 | print | 26.1 | 88.0 | 103.0 | 40.9 | 29.9 | 627.2 |
 | pipe | 34.8 | 193.4 | 1125.3 | 53.1 | 37.1 | 407.4 |
 
-C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3`，Zig 使用 `-O ReleaseFast`。这些选项生成的代码能在所有同类 CPU 上运行，而 EnderScript 会自动选择 AVX2。每个基准测试的源代码、完整编译参数和重新运行的脚本都在 [enderscript-bench](https://github.com/iRELDevz/enderscript-bench)。ARM64 的基准测试暂未提供。
+C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3`，Zig 使用 `-O ReleaseFast`。`zig` 会针对当前 CPU 构建，所以这里的 C、C++ 和 Zig 也使用 AVX2，而 Rust 的选项生成的代码能在所有 x64 CPU 上运行。EnderScript 程序能在所有同类 CPU 上运行，并自动选择 AVX2。每个基准测试的源代码、完整编译参数和重新运行的脚本都在 [enderscript-bench](https://github.com/iRELDevz/enderscript-bench)。ARM64 的基准测试暂未提供。
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 194 KB，x86 版 275 KB，ARM64 版 257 KB。
+- 编译器只有一个文件: Windows x64 版 206 KB，x86 版 291 KB，ARM64 版 272 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 4 KB。
 
 ### 语法好记
@@ -1528,7 +1604,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 尚未支持
 
-小数。
+把值转换成另一种类型，例如把 `float` 转成 `int`。
 
 ## 目标平台
 
@@ -1604,11 +1680,12 @@ jumlah 15
 
 ### 变量
 
-变量用 `名称.类型 = 值` 声明。共有三种类型:
+变量用 `名称.类型 = 值` 声明。共有四种类型:
 
 | 类型 | 内容 | 为空时的默认值 |
 |---|---|---|
 | `int` | 有符号 32 位整数，-2147483648 到 2147483647 | `0` |
+| `float` | 64 位小数，约 15 位数字 | `0.0` |
 | `str` | 最多 65535 字节的文本 | `null` |
 | `bool` | `true` 或 `false` | `false` |
 
@@ -1685,11 +1762,34 @@ a *= 2
 ```
 
 - 运算符 `+ - * / %`、一元负号和括号。`* / %` 先于 `+ -` 计算。
-- 所有操作数必须是 `int`，但 `+` 也可以拼接两段文本 (见下文)。超出 32 位范围的结果会回绕。
+- 操作数是 `int` 或 `float`，`+` 也可以拼接两段文本 (两者见下文)。超出 32 位范围的 `int` 结果会回绕。
 - `a += 10` 是 `a = a + 10` 的简写，`-=` 和 `*=` 同理。也可用于数组元素，例如 `nilai[2] += 5`。
-- `/` 和 `%` 向零截断: `-10 / 3` 为 `-3`，`-10 % 3` 为 `-1`。
+- 对于 `int`，`/` 和 `%` 向零截断: `-10 / 3` 为 `-3`，`-10 % 3` 为 `-1`。
 - 编译时发现的除以零是错误。如果在程序运行时发生，程序会输出 `runtime error: division by zero on line N` 并以退出码 1 结束。
-- 暂不支持小数。
+
+### 小数
+
+```
+declare.harga = float
+harga = 2.5
+jumlah.int = 3
+
+print>>{harga * jumlah}
+print>>{10 / 4}
+print>>{10 / 4.0}
+harga += 0.25
+print>>harga
+```
+
+依次输出 `7.5`、`2`、`2.5` 和 `2.75`。
+
+- 带小数点或指数的数字是 `float`: `2.5`、`0.1`、`1.5e10`。小数点两边都要有数字，所以要写 `0.5`，不能写 `.5`。
+- `+ - * /` 和比较都可以用于 `float`。`int` 遇到 `float` 时，`int` 会先变成 `float`。所以 `10 / 4` 是 `2`，而 `10 / 4.0` 是 `2.5`。
+- `float` 变量可以接收 `int`，所以 `harga = 5` 保存为 `5.0`。反过来是错误，因为小数部分会丢失。
+- `%`、`range(...)`、`loops(n)` 和数组下标只接受 `int`。
+- 与大多数语言一样，值用 64 位保存，所以有些值并不精确: `0.1 + 0.2` 输出 `0.30000000000000004`。比较时请用 `<` 或 `>`，不要用 `==`。
+- 除以零会让程序停止，错误信息与 `int` 相同。
+- 没有写类型的函数参数，只要有一次调用传入 `float`，就会成为 `float`。
 
 ### 拼接文本
 
@@ -1845,8 +1945,8 @@ print>>"Halo "{nama}", tahun depan umurmu "{umur + 1}
 
 - `x.str = input>>"文本"` 输出文本 (不换行)，然后从键盘或 stdin 读取一行。`x = input>>"文本"` 给已有变量重新赋值，`x.str = input` 不带提示直接读取。
 - 提示的写法与 `show>>` 相同，因此可以用 `{ }` 包含值。
-- 对于 `int` 变量，从行首读取数字 (允许空格和 `-` 或 `+` 符号)。如果没有数字，结果为 0。
-- 空行得到 `""`。输入结束后，`str` 得到 `null`，`int` 得到 0。
+- 对于 `int` 变量，从行首读取数字 (允许空格和 `-` 或 `+` 符号)。如果没有数字，结果为 0。`float` 变量还会读取小数部分和指数，例如 `2.5` 或 `1e3`。
+- 空行得到 `""`。输入结束后，`str` 得到 `null`，数字得到 0。
 - `bool` 变量不能从输入读取。
 
 ### 数组
@@ -1868,9 +1968,9 @@ print>>nama[3]
 
 - `名称.类型[N] = 值` 声明一个有 N 个元素的数组。N 是 1 到 1048576 的整数，必须写出，所以 `a.int[] =` 是错误。
 - 元素从 1 开始编号: `nilai[1]` 是第一个元素，`nilai[nilai.len]` 是最后一个。
-- 值用逗号分隔，从第一个元素开始依次填入。没有给值的元素是该类型的默认值 (`0`、`null` 或 `false`)。值比元素多是错误。
+- 值用逗号分隔，从第一个元素开始依次填入。没有给值的元素是该类型的默认值 (`0`、`0.0`、`null` 或 `false`)。值比元素多是错误。
 - 单个值后面加 `.all` (例如 `true.all`) 会填入所有元素。`aktif.bool[4] = true` 只设置第一个元素。
-- `名称[index] = 值` 修改一个元素，`名称[index] =` 把它恢复为默认值。`名称[index] = input>>"..."` 读取一个 `int` 或 `str` 元素。
+- `名称[index] = 值` 修改一个元素，`名称[index] =` 把它恢复为默认值。`名称[index] = input>>"..."` 读取一个 `int`、`float` 或 `str` 元素。
 - 元素可以用在任何允许同类型值的地方: 算术、条件、`print>>` 的 `{ }` 中，以及作为另一个变量的值。
 - `名称.len` 是元素个数，在编译时就已确定。
 - 写成数字的 index 由编译器检查，例如 `index 6 is outside 1..5 of array 'nilai'`。运行时计算的 index 在运行时检查，越界时程序向 stderr 输出 `runtime error: array index out of range on line N` 并以退出码 1 结束。
@@ -1914,7 +2014,7 @@ x.int = tambah(1, 2) * 10
 - 每行一条语句。空行会被忽略。
 - 注释以 `//` 开头，直到行尾。
 - 程序从第一行运行到最后一行，不需要 `main` 函数。
-- 关键字: `print show int str bool true false null if elif else is isnot and or not for in range loops break continue input declare variable def return while`。
+- 关键字: `print show int float str bool true false null if elif else is isnot and or not for in range loops break continue input declare variable def return while`。
 
 ### 错误信息
 
