@@ -55,7 +55,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Small
 
-- The compiler is a single file: 210 KB for Windows x64, 296 KB for x86, and 277 KB for ARM64.
+- The compiler is a single file: 219 KB for Windows x64, 308 KB for x86, and 289 KB for ARM64.
 - The program `print>>"halo"` becomes a 4 KB exe.
 
 ### Easy to remember
@@ -77,7 +77,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Not available yet
 
-Turning a number into text, and taking a single letter out of a text.
+Passing an array to a function, and reading and writing files.
 
 ## Target
 
@@ -278,10 +278,34 @@ print>>nama
 This prints `halo budi!`.
 
 - `+` between two `str` values joins them into one text. `nama += "!"` is short for `nama = nama + "!"`.
-- Both sides must be `str`. To print a number next to text, use `{ }`: `print>>"umur : "{umur}`.
+- Both sides must be `str`. A number is turned into text with `str(x)` first: `nama + str(17)`. When it only has to be printed, `{ }` is enough: `print>>"umur : "{umur}`.
 - `null` counts as empty text when joined.
 - `nama.len` is the number of characters in the text, so `"budi"` gives 4 and `"é"` gives 1. Empty text and `null` give 0. It also works on array elements and function results: `kota[2].len`, `sapa("budi").len`.
 - The result can be up to 65535 bytes. If it gets longer while the program runs, the program prints `runtime error: text is longer than 65535 bytes on line N` and exits with code 1.
+
+### Taking one letter
+
+```
+declare.nama = str
+declare.balik = str
+nama = "budi"
+
+print>>nama[1]
+print>>nama[nama.len]
+
+for i in range(nama.len, 1, -1):
+  balik = balik + nama[i]
+print>>balik
+```
+
+This prints `b`, `i`, and `idub`.
+
+- `nama[1]` is the first letter and `nama[nama.len]` the last one. The number must be an `int`, and it can be a variable or a calculation, such as `nama[i + 1]`.
+- The result is a `str` with one letter. It can be compared, joined, stored, and passed to a function: `if nama[1] is "b":`.
+- Letters are counted, not bytes, so `"é"` and `"日"` are one letter each.
+- It also works on array elements and function results: `kota[2][1]`, `sapa("budi")[1]`.
+- Letters can only be read. To change a text, build a new one in a loop as above.
+- A number outside the text stops the program with `runtime error: text index out of range on line N` and exit code 1.
 
 ### Converting types
 
@@ -293,15 +317,18 @@ print>>int(2.7)
 print>>int(teks) + 1
 print>>float(5) / 2
 print>>float("1.5")
+teks = "umur " + str(17)
+print>>teks
 ```
 
-This prints `2`, `26`, `2.5`, and `1.5`.
+This prints `2`, `26`, `2.5`, `1.5`, and `umur 17`.
 
 - `int(x)` turns a `float` or a text into an `int`. The part after the point is dropped, not rounded: `int(2.7)` is `2` and `int(-2.7)` is `-2`.
 - `float(x)` turns an `int` or a text into a `float`.
+- `str(x)` turns an `int`, a `float`, or a `bool` into a text, written the same way as `print>>` writes it: `str(17)` is `"17"` and `str(true)` is `"true"`.
 - A text is read the same way as `input`: the number at the start counts, and a text without a number gives 0. So `int("12 kg")` is `12` and `int("abc")` is `0`.
 - A `float` that does not fit in an `int` becomes the closest `int`: `int(1e10)` is `2147483647`.
-- `bool` and `null` cannot be converted.
+- A `bool` can only be converted with `str(x)`. `null` cannot be converted.
 
 ### Random numbers
 
@@ -605,7 +632,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### kecil
 
-- compilernya cuma satu file: 210 KB buat windows x64, 296 KB buat x86, 277 KB buat arm64.
+- compilernya cuma satu file: 219 KB buat windows x64, 308 KB buat x86, 289 KB buat arm64.
 - program `print>>"halo"` jadinya exe 4 KB.
 
 ### gampang diinget
@@ -627,7 +654,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### yang belom ada
 
-ngubah angka jadi teks, sama ngambil satu huruf dari teks.
+ngasih array ke fungsi, sama baca dan nulis file.
 
 ## target
 
@@ -828,10 +855,34 @@ print>>nama
 Hasilnya `halo budi!`.
 
 - `+` di antara dua `str` menyambungnya menjadi satu teks. `nama += "!"` itu singkatan dari `nama = nama + "!"`.
-- Kedua sisinya harus `str`. Untuk mencetak angka di sebelah teks, pakai `{ }`: `print>>"umur : "{umur}`.
+- Kedua sisinya harus `str`. Angka diubah dulu menjadi teks dengan `str(x)`: `nama + str(17)`. Kalau cuma mau dicetak, cukup pakai `{ }`: `print>>"umur : "{umur}`.
 - `null` dianggap teks kosong saat disambung.
 - `nama.len` adalah jumlah huruf di teksnya, jadi `"budi"` menghasilkan 4 dan `"é"` menghasilkan 1. Teks kosong dan `null` menghasilkan 0. Elemen array dan hasil fungsi juga bisa: `kota[2].len`, `sapa("budi").len`.
 - Hasilnya maksimal 65535 byte. Kalau lebih panjang dari itu saat program jalan, program mencetak `runtime error: text is longer than 65535 bytes on line N` lalu keluar dengan exit code 1.
+
+### Mengambil satu huruf
+
+```
+declare.nama = str
+declare.balik = str
+nama = "budi"
+
+print>>nama[1]
+print>>nama[nama.len]
+
+for i in range(nama.len, 1, -1):
+  balik = balik + nama[i]
+print>>balik
+```
+
+Hasilnya `b`, `i`, dan `idub`.
+
+- `nama[1]` adalah huruf pertama dan `nama[nama.len]` huruf terakhir. Nomornya harus `int`, boleh variabel atau hitungan, misalnya `nama[i + 1]`.
+- Hasilnya `str` berisi satu huruf. Bisa dibandingkan, disambung, disimpan, dan jadi parameter fungsi: `if nama[1] is "b":`.
+- Yang dihitung adalah huruf, bukan byte, jadi `"é"` dan `"日"` masing-masing satu huruf.
+- Elemen array dan hasil fungsi juga bisa: `kota[2][1]`, `sapa("budi")[1]`.
+- Huruf hanya bisa dibaca. Untuk mengubah teks, susun teks baru di dalam loop seperti di atas.
+- Nomor di luar teks menghentikan program dengan `runtime error: text index out of range on line N` dan exit code 1.
 
 ### Mengubah tipe
 
@@ -843,15 +894,18 @@ print>>int(2.7)
 print>>int(teks) + 1
 print>>float(5) / 2
 print>>float("1.5")
+teks = "umur " + str(17)
+print>>teks
 ```
 
-Hasilnya `2`, `26`, `2.5`, dan `1.5`.
+Hasilnya `2`, `26`, `2.5`, `1.5`, dan `umur 17`.
 
 - `int(x)` mengubah `float` atau teks menjadi `int`. Angka di belakang titik dibuang, bukan dibulatkan: `int(2.7)` adalah `2` dan `int(-2.7)` adalah `-2`.
 - `float(x)` mengubah `int` atau teks menjadi `float`.
+- `str(x)` mengubah `int`, `float`, atau `bool` menjadi teks, dengan tulisan yang sama seperti di `print>>`: `str(17)` adalah `"17"` dan `str(true)` adalah `"true"`.
 - Teks dibaca dengan cara yang sama seperti `input`: yang dihitung adalah angka di awalnya, dan teks tanpa angka menghasilkan 0. Jadi `int("12 kg")` adalah `12` dan `int("abc")` adalah `0`.
 - `float` yang tidak muat di `int` menjadi `int` yang paling dekat: `int(1e10)` adalah `2147483647`.
-- `bool` dan `null` tidak bisa diubah.
+- `bool` hanya bisa diubah dengan `str(x)`. `null` tidak bisa diubah.
 
 ### Angka acak
 
@@ -1155,7 +1209,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 210 KB、x86 版 296 KB、ARM64 版 277 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 219 KB、x86 版 308 KB、ARM64 版 289 KB。
 - `print>>"halo"` のプログラムは 4 KB の exe になります。
 
 ### 覚えやすい構文
@@ -1177,7 +1231,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### まだないもの
 
-数値から文字列への変換と、文字列から 1 文字を取り出すこと。
+配列を関数に渡すことと、ファイルの読み書き。
 
 ## ターゲット
 
@@ -1378,10 +1432,34 @@ print>>nama
 結果は `halo budi!` です。
 
 - 2 つの `str` の間の `+` は、それらを 1 つの文字列につなげます。`nama += "!"` は `nama = nama + "!"` の短い書き方です。
-- 両辺とも `str` でなければなりません。文字列の隣に数値を表示するには `{ }` を使います: `print>>"umur : "{umur}`。
+- 両辺とも `str` でなければなりません。数値は先に `str(x)` で文字列にします: `nama + str(17)`。表示するだけなら `{ }` で十分です: `print>>"umur : "{umur}`。
 - 連結するとき、`null` は空の文字列として扱われます。
 - `nama.len` は文字数です。`"budi"` は 4、`"é"` は 1 になります。空の文字列と `null` は 0 です。配列の要素や関数の結果にも使えます: `kota[2].len`、`sapa("budi").len`。
 - 結果は最大 65535 バイトです。実行中にそれより長くなると、プログラムは `runtime error: text is longer than 65535 bytes on line N` を表示して終了コード 1 で終了します。
+
+### 1 文字を取り出す
+
+```
+declare.nama = str
+declare.balik = str
+nama = "budi"
+
+print>>nama[1]
+print>>nama[nama.len]
+
+for i in range(nama.len, 1, -1):
+  balik = balik + nama[i]
+print>>balik
+```
+
+`b`、`i`、`idub` と表示されます。
+
+- `nama[1]` は最初の文字、`nama[nama.len]` は最後の文字です。番号は `int` で、変数や計算式も使えます (例: `nama[i + 1]`)。
+- 結果は 1 文字の `str` です。比較、連結、保存ができ、関数にも渡せます: `if nama[1] is "b":`。
+- バイトではなく文字で数えます。`"é"` も `"日"` も 1 文字です。
+- 配列の要素や関数の結果にも使えます: `kota[2][1]`、`sapa("budi")[1]`。
+- 文字は読み取り専用です。文字列を変えるには、上のようにループで新しい文字列を作ります。
+- 文字列の範囲外の番号を使うと、プログラムは `runtime error: text index out of range on line N` を表示して終了コード 1 で終了します。
 
 ### 型の変換
 
@@ -1393,15 +1471,18 @@ print>>int(2.7)
 print>>int(teks) + 1
 print>>float(5) / 2
 print>>float("1.5")
+teks = "umur " + str(17)
+print>>teks
 ```
 
-`2`、`26`、`2.5`、`1.5` と表示されます。
+`2`、`26`、`2.5`、`1.5`、`umur 17` と表示されます。
 
 - `int(x)` は `float` または文字列を `int` に変換します。小数点以下は四捨五入ではなく切り捨てられます: `int(2.7)` は `2`、`int(-2.7)` は `-2` です。
 - `float(x)` は `int` または文字列を `float` に変換します。
+- `str(x)` は `int`、`float`、`bool` を文字列に変換します。`print>>` での表示と同じ形になります: `str(17)` は `"17"`、`str(true)` は `"true"` です。
 - 文字列は `input` と同じ方法で読み取ります。先頭の数値が使われ、数値がなければ 0 になります。`int("12 kg")` は `12`、`int("abc")` は `0` です。
 - `int` に収まらない `float` は、最も近い `int` になります: `int(1e10)` は `2147483647` です。
-- `bool` と `null` は変換できません。
+- `bool` は `str(x)` でのみ変換できます。`null` は変換できません。
 
 ### 乱数
 
@@ -1705,7 +1786,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 210 KB，x86 版 296 KB，ARM64 版 277 KB。
+- 编译器只有一个文件: Windows x64 版 219 KB，x86 版 308 KB，ARM64 版 289 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 4 KB。
 
 ### 语法好记
@@ -1727,7 +1808,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 尚未支持
 
-把数字转换成文本，以及从文本中取出单个字符。
+把数组传给函数，以及读写文件。
 
 ## 目标平台
 
@@ -1928,10 +2009,34 @@ print>>nama
 结果是 `halo budi!`。
 
 - 两个 `str` 之间的 `+` 会把它们拼接成一段文本。`nama += "!"` 是 `nama = nama + "!"` 的简写。
-- 两边都必须是 `str`。要在文本旁输出数字，请使用 `{ }`: `print>>"umur : "{umur}`。
+- 两边都必须是 `str`。数字要先用 `str(x)` 转换成文本: `nama + str(17)`。如果只是输出，用 `{ }` 就够了: `print>>"umur : "{umur}`。
 - 拼接时，`null` 视为空文本。
 - `nama.len` 是文本的字符数，所以 `"budi"` 是 4，`"é"` 是 1。空文本和 `null` 是 0。也可用于数组元素和函数结果: `kota[2].len`、`sapa("budi").len`。
 - 结果最长 65535 字节。如果在程序运行时超过这个长度，程序会输出 `runtime error: text is longer than 65535 bytes on line N` 并以退出码 1 结束。
+
+### 取出单个字符
+
+```
+declare.nama = str
+declare.balik = str
+nama = "budi"
+
+print>>nama[1]
+print>>nama[nama.len]
+
+for i in range(nama.len, 1, -1):
+  balik = balik + nama[i]
+print>>balik
+```
+
+依次输出 `b`、`i` 和 `idub`。
+
+- `nama[1]` 是第一个字符，`nama[nama.len]` 是最后一个字符。序号必须是 `int`，可以是变量或算式，例如 `nama[i + 1]`。
+- 结果是只有一个字符的 `str`，可以比较、拼接、保存，也可以传给函数: `if nama[1] is "b":`。
+- 按字符计数，而不是按字节，所以 `"é"` 和 `"日"` 都是一个字符。
+- 也可用于数组元素和函数结果: `kota[2][1]`、`sapa("budi")[1]`。
+- 字符只能读取。要修改文本，请像上面那样在循环中生成新的文本。
+- 序号超出文本范围时，程序会输出 `runtime error: text index out of range on line N` 并以退出码 1 结束。
 
 ### 转换类型
 
@@ -1943,15 +2048,18 @@ print>>int(2.7)
 print>>int(teks) + 1
 print>>float(5) / 2
 print>>float("1.5")
+teks = "umur " + str(17)
+print>>teks
 ```
 
-依次输出 `2`、`26`、`2.5` 和 `1.5`。
+依次输出 `2`、`26`、`2.5`、`1.5` 和 `umur 17`。
 
 - `int(x)` 把 `float` 或文本转换成 `int`。小数部分直接舍去，不会四舍五入: `int(2.7)` 是 `2`，`int(-2.7)` 是 `-2`。
 - `float(x)` 把 `int` 或文本转换成 `float`。
+- `str(x)` 把 `int`、`float` 或 `bool` 转换成文本，写法与 `print>>` 的输出相同: `str(17)` 是 `"17"`，`str(true)` 是 `"true"`。
 - 文本的读取方式与 `input` 相同: 使用开头的数字，没有数字则为 0。所以 `int("12 kg")` 是 `12`，`int("abc")` 是 `0`。
 - 超出 `int` 范围的 `float` 会变成最接近的 `int`: `int(1e10)` 是 `2147483647`。
-- `bool` 和 `null` 不能转换。
+- `bool` 只能用 `str(x)` 转换。`null` 不能转换。
 
 ### 随机数
 
