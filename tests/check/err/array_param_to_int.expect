@@ -1,0 +1,1 @@
+array_param_to_int.es:4:14: semantic error: array 'nilai' needs an index, like nilai[1]

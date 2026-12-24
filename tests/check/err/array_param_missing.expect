@@ -1,0 +1,1 @@
+array_param_missing.es:3:8: semantic error: missing value for 'a' in the call to 'total'
