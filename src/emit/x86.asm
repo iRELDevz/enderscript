@@ -32,7 +32,12 @@ CODE_AFTER_RODATA
 %define R_C 2
 %define R_D 4
 %define R_ACD 7
-%define R_CALL (7 | 0x3E0000)       ; manggil runtime: eax ecx edx sama xmm1-5
+; manggil runtime: eax ecx edx sama xmm1-5. windows 32-bit boleh ngerusak xmm6 sama xmm7 juga
+%ifdef CPU_X64
+%define R_CALL (7 | 0x3E0000)
+%else
+%define R_CALL (7 | 0xFE0000)
+%endif
 %define R_CALLY (7 | 0xFFFE0000)    ; sama, tapi separo atas ymm ikut ilang semua
 %ifdef CPU_X64                      ; manggil fungsi: register modalnya sama semua xmm
 %define R_FCALL (0x107 | 0xFFFF0000)

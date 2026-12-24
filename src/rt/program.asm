@@ -338,12 +338,6 @@ CODE_AFTER_RODATA
 %elifdef CPU_X86
     PUSH ebp
     PUSH ebp
-    %ifdef OS_WINDOWS
-    ; di windows 32-bit semua xmm boleh dirusak
-    sub rsp, 32
-    movups [rsp], xmm6
-    movups [rsp + 16], xmm7
-    %endif
 %else
     dd 0xA9BF0780, 0xA9BF0F82, 0xA9BF1784, 0xA9BF1F86   ; stp x0,x1 .. x6,x7, [x28, -16]!
     dd 0xA9BF378C, 0xA9BF3F8E                           ; stp x12,x13 x14,x15
@@ -370,11 +364,6 @@ CODE_AFTER_RODATA
     pop r9
     pop r8
 %elifdef CPU_X86
-    %ifdef OS_WINDOWS
-    movups xmm6, [rsp]
-    movups xmm7, [rsp + 16]
-    add rsp, 32
-    %endif
     POP ebp
     POP ebp
 %else
