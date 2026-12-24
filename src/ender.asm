@@ -72,6 +72,7 @@ CODE
 %include "opt/loop.asm"
 %include "opt/array.asm"
 %include "opt/ra.asm"
+%include "opt/tile.asm"
 %ifdef CPU_X64
 %include "opt/recip.asm"
 %endif
