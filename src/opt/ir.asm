@@ -818,6 +818,14 @@ FUNC mk_r, 32
     mov r14d, eax
     jmp .again
 .add_c_sub:
+    cmp byte [rsi + N_OP], O_NEG
+    jne .add_c_sub2
+    ; -x + k = k - x, biar index yang jalan mundur bentuknya satu macem
+    mov r13d, r14d
+    mov r14d, [rsi + N_A]
+    mov r12d, O_SUB
+    jmp .again
+.add_c_sub2:
     cmp byte [rsi + N_OP], O_SUB
     jne .gvn
     ; (k1 - x) + k2

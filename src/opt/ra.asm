@@ -703,6 +703,8 @@ FUNC ra_down, 8
     call mk_const
     mov [rbx + N_B], eax
     inc r15d
+    mov ecx, esi
+    call ra_twin
     jmp .l
 .shift:
     ; semuanya harus angka
@@ -759,18 +761,251 @@ FUNC ra_down, 8
 .done:
     test r15d, r15d
     jz .r
-    ; hitung ulang siapa dipake siapa
-    mov esi, H_FIRST
-.reset:
-    add rsi, [ir]
-    mov dword [rsi + N_USE], 0
-    and byte [rsi + N_FL], ~FL_LIVE & 0xFF
-    mov esi, [rsi + N_NEXT]
-    cmp esi, H_LAST
-    jne .reset
-    call mark_live
+    call ra_recount
 .r:
     ENDF
+
+; hitung ulang siapa dipake siapa
+ra_recount:
+    mov eax, H_FIRST
+.reset:
+    add rax, [ir]
+    mov dword [rax + N_USE], 0
+    and byte [rax + N_FL], ~FL_LIVE & 0xFF
+    mov eax, [rax + N_NEXT]
+    cmp eax, H_LAST
+    jne .reset
+    jmp mark_live
+
+; s + x1 + x2 + .. + xn di satu putaran jadi s + (x1 + x2 + .. + xn): yang nunggu putaran sebelumnya
+; tinggal satu tambah, jadi cpu bisa ngerjain beberapa putaran barengan
+FUNC ra_sums, 8
+    xor r15d, r15d
+    mov esi, H_FIRST
+.l:
+    add rsi, [ir]
+    mov esi, [rsi + N_NEXT]
+    cmp esi, H_LAST
+    je .done
+    ND rdi, esi
+    cmp byte [rdi + N_OP], O_PHI
+    jne .l
+    test byte [rdi + N_FL], FL_LIVE
+    jz .l
+    test byte [rdi + N_FL], FL_VEC
+    jnz .l
+    ND rax, [rdi + N_A]
+    mov eax, [rax + N_C]
+    test eax, eax
+    jz .l
+    ND rax, eax
+    cmp dword [rax + N_C], 0
+    jne .l
+    mov r12d, [rax + N_A]           ; nilai buat putaran depan
+    ; ditelusuri dari ujungnya sampai ketemu s
+    mov ebx, r12d
+    ND r14, r12d
+    mov r14d, [r14 + N_RG]
+    xor r13d, r13d
+.walk:
+    ND rax, ebx
+    cmp byte [rax + N_OP], O_ADD
+    jne .l
+    test byte [rax + N_FL], FL_VEC
+    jnz .l
+    cmp [rax + N_RG], r14d
+    jne .l
+    cmp ebx, r12d
+    je .last
+    cmp dword [rax + N_USE], 1
+    jne .l
+.last:
+    inc r13d
+    mov ebx, [rax + N_A]
+    cmp ebx, esi
+    jne .walk
+    cmp r13d, 4
+    jb .l
+    ; rax = s + x1. pemakainya tinggal x1
+    mov [L(0)], rax
+    mov ecx, [rax + N_B]
+    ND rbx, r12d
+.find:
+    ND rdx, [rbx + N_A]
+    cmp rdx, [L(0)]
+    je .found
+    mov dword [rdx + N_LO], INT_MIN
+    mov dword [rdx + N_HI], INT_MAX
+    mov rbx, rdx
+    jmp .find
+.found:
+    mov [rbx + N_A], ecx
+    ; yang paling ujung dipecah: jumlahnya dulu, baru ditambah ke s
+    mov [ins_at], r12d
+    mov [rg_cur], r14d
+    mov ecx, O_ADD
+    call nd_new
+    mov dword [rax + N_LO], INT_MIN
+    mov dword [rax + N_HI], INT_MAX
+    ND rbx, r12d
+    mov ecx, [rbx + N_A]
+    mov [rax + N_A], ecx
+    mov ecx, [rbx + N_B]
+    mov [rax + N_B], ecx
+    mov [rbx + N_A], esi
+    mov [rbx + N_B], edx
+    inc r15d
+    jmp .l
+.done:
+    test r15d, r15d
+    jz .r
+    call ra_recount
+.r:
+    ENDF
+
+; counter loop ecx barusan jadi turun ke nol. ada penghitung lain yang turunnya bareng dan cuma dipake
+; buat alamat? numpang counternya aja, bedanya masuk ke angka alamatnya
+FUNC ra_twin, 24
+    mov esi, ecx
+    ND rdi, ecx
+    mov r12d, [rdi + N_C]
+    ND rax, r12d
+    call .start
+    mov [L(0)], eax
+    mov [L(4)], edx
+    mov r13d, 60
+.l:
+    dec r13d
+    jz .r
+    mov ecx, [rdi + N_NEXT]
+    cmp ecx, H_LAST
+    je .r
+    ND rdi, ecx
+    cmp byte [rdi + N_OP], O_PHI
+    jne .l
+    cmp [rdi + N_B], esi
+    jne .l
+    cmp ecx, r12d
+    je .l
+    test byte [rdi + N_FL], FL_VEC
+    jnz .l
+    mov r14d, ecx
+    ; langkahnya sama?
+    ND rax, r12d
+    call .step
+    jnz .l
+    mov r15d, edx
+    mov rax, rdi
+    call .step
+    jnz .l
+    cmp edx, r15d
+    jne .l
+    mov rax, rdi
+    call .start
+    cmp eax, [L(0)]
+    jne .l
+    sub edx, [L(4)]
+    mov r15d, edx                   ; bedanya
+    ; semua pemakainya alamat, angkanya ga kegedean
+    mov dword [L(8)], 1
+    mov ebx, esi
+    mov edx, 600
+.u:
+    call .access
+    jz .u_done
+    inc dword [L(8)]
+    mov eax, [rcx + N_D]
+    add eax, r15d
+    jo .l
+    add eax, FOLD_MAX
+    cmp eax, FOLD_MAX * 2
+    ja .l
+    jmp .u
+.u_done:
+    mov eax, [L(8)]
+    cmp eax, [rdi + N_USE]
+    jne .l
+    mov ebx, esi
+    mov edx, 600
+.set:
+    call .access
+    jz .l
+    mov [rcx + N_A], r12d
+    add [rcx + N_D], r15d
+    jmp .set
+.r:
+    ENDF
+; akses berikutnya sesudah ebx yang alamatnya r14d -> rcx. z kalo abis
+.access:
+    dec edx
+    jz .a_r
+    ND rcx, ebx
+    mov ebx, [rcx + N_NEXT]
+    cmp ebx, H_LAST
+    je .a_r
+    ND rcx, ebx
+    movzx eax, byte [rcx + N_OP]
+    cmp eax, O_LOAD
+    je .a_go
+    cmp eax, O_STORE
+    jne .access
+.a_go:
+    cmp [rcx + N_A], r14d
+    jne .access
+    test ebx, ebx
+.a_r:
+    ret
+; nilai awal phi rax = node eax (0 = ga ada) + angka edx
+.start:
+    ND rax, [rax + N_A]
+    mov eax, [rax + N_A]
+    call strip
+    cmp byte [rcx + N_OP], O_CONST
+    je .s_num
+    cmp byte [rcx + N_OP], O_ADD
+    jne .s_node
+    ND rdx, [rcx + N_B]
+    cmp byte [rdx + N_OP], O_CONST
+    jne .s_node
+    mov eax, [rcx + N_A]
+    push rdx
+    push rdx
+    call strip
+    pop rdx
+    pop rdx
+    mov edx, [rdx + N_LO]
+    ret
+.s_node:
+    xor edx, edx
+    ret
+.s_num:
+    mov edx, [rcx + N_LO]
+    xor eax, eax
+    ret
+; phi rax tiap putaran ditambah angka edx doang? z kalo iya
+.step:
+    mov r8, rax
+    ND rax, [rax + N_A]
+    mov eax, [rax + N_C]
+    test eax, eax
+    jz .st_no
+    ND rax, eax
+    cmp dword [rax + N_C], 0
+    jne .st_r
+    ND rax, [rax + N_A]
+    cmp byte [rax + N_OP], O_ADD
+    jne .st_r
+    ND rcx, [rax + N_A]
+    cmp rcx, r8
+    jne .st_r
+    ND rcx, [rax + N_B]
+    mov edx, [rcx + N_LO]
+    cmp byte [rcx + N_OP], O_CONST
+.st_r:
+    ret
+.st_no:
+    inc eax
+    ret
 
 ; buang yang ga kepake dari daftar, gabung perbandingan ke pemakainya, kasih nomor posisi
 FUNC ra_clean
@@ -1470,6 +1705,7 @@ ilog:
 ; bagi register buat seluruh unit
 FUNC ra_run, 32
     call mark_live
+    call ra_sums
     call ra_down
     call ra_sels
     call ra_clean
