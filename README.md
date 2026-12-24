@@ -55,7 +55,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Small
 
-- The compiler is a single file: 219 KB for Windows x64, 308 KB for x86, and 289 KB for ARM64.
+- The compiler is a single file: 224 KB for Windows x64, 317 KB for x86, and 297 KB for ARM64.
 - The program `print>>"halo"` becomes a 4 KB exe.
 
 ### Easy to remember
@@ -77,7 +77,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Not available yet
 
-Passing an array to a function, and reading and writing files.
+Reading and writing files.
 
 ## Target
 
@@ -515,7 +515,7 @@ print>>nama[3]
 - An element can be used anywhere a value of its type is allowed: in arithmetic, in conditions, inside `{ }` in `print>>`, and as the value of another variable.
 - `name.len` on an array is the number of elements. It is known at compile time.
 - An index written as a number is checked by the compiler, for example `index 6 is outside 1..5 of array 'nilai'`. An index computed while the program runs is checked at run time. If it is out of range, the program prints `runtime error: array index out of range on line N` to stderr and exits with code 1.
-- Arrays are declared at the top level, not inside `if` or a loop. Declaring the same array again with the same type and size gives a warning and resets every element.
+- Arrays are declared at the top level or directly in the body of a function, not inside `if` or a loop. Declaring the same array again with the same type and size gives a warning and resets every element.
 - Inside a `for` loop, an index such as `i` that the compiler can prove is in range is used without the run-time check.
 
 ### Functions
@@ -548,7 +548,35 @@ x.int = tambah(1, 2) * 10
 - A function can read and change variables created outside it. Variables created inside it, including parameters and the variable of its `for` loops, exist only there and start over at every call.
 - A function may call itself. Each call has its own variables. A call that is the last thing a function does uses no extra memory. If the calls never stop, the program prints `runtime error: function calls nested too deep on line N` to stderr and exits with code 1.
 - Values are computed from left to right. When a `print>>` line calls functions, all its values are computed first and then printed.
-- Arrays cannot be parameters, but a function can use an array created outside it.
+
+An array can be given to a function by writing its name without an index:
+
+```
+nilai.int[5] = 80, 95, 70, 60, 100
+suhu.float[3] = 36.5, 38.2, 37.1
+
+def terbesar(a):
+  m.int = 1
+  for i in range(a.len):
+    if a[i] > a[m]:
+      m = i
+  return a[m]
+
+def tukar(a, i, j):
+  t.int = a[i]
+  a[i] = a[j]
+  a[j] = t
+
+print>>terbesar(nilai)
+print>>terbesar(suhu)
+tukar(nilai, 1, 5)
+print>>nilai[1]
+```
+
+- The function works on the array itself, not on a copy, so `tukar(nilai, 1, 5)` changes `nilai`. `a.len` is the number of elements of the array that was given.
+- One function can be used for arrays of different sizes and types, as long as its body fits the type: `terbesar` above works for `int` and `float`. The type can also be fixed with empty brackets, as in `def tukar(a.int[], i, j):`.
+- The compiler makes a separate version of the function for every array it is given, so using `a[i]` is exactly as fast as using `nilai[i]` directly.
+- An array created inside a function can be given to other functions too. `return` cannot send back a whole array. Let the function fill an array that it receives instead.
 
 ### General rules
 
@@ -632,7 +660,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### kecil
 
-- compilernya cuma satu file: 219 KB buat windows x64, 308 KB buat x86, 289 KB buat arm64.
+- compilernya cuma satu file: 224 KB buat windows x64, 317 KB buat x86, 297 KB buat arm64.
 - program `print>>"halo"` jadinya exe 4 KB.
 
 ### gampang diinget
@@ -654,7 +682,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### yang belom ada
 
-ngasih array ke fungsi, sama baca dan nulis file.
+baca sama nulis file.
 
 ## target
 
@@ -1092,7 +1120,7 @@ print>>nama[3]
 - Elemen boleh dipakai di mana pun nilai bertipe sama boleh dipakai: di aritmetika, di kondisi, di dalam `{ }` pada `print>>`, dan sebagai isi variabel lain.
 - `nama.len` pada array adalah jumlah elemen. Nilainya sudah diketahui saat compile.
 - Index yang ditulis sebagai angka dicek oleh compiler, misalnya `index 6 is outside 1..5 of array 'nilai'`. Index yang dihitung saat program jalan dicek saat program jalan. Kalau di luar batas, program mencetak `runtime error: array index out of range on line N` ke stderr lalu keluar dengan exit code 1.
-- Array dideklarasikan di tingkat atas, tidak di dalam `if` atau loop. Deklarasi ulang array yang sama dengan tipe dan ukuran sama memberi warning dan mengosongkan semua elemen.
+- Array dideklarasikan di tingkat atas atau langsung di badan fungsi, tidak di dalam `if` atau loop. Deklarasi ulang array yang sama dengan tipe dan ukuran sama memberi warning dan mengosongkan semua elemen.
 - Di dalam loop `for`, index seperti `i` yang bisa dibuktikan compiler masih dalam batas dipakai tanpa pengecekan saat program jalan.
 
 ### Fungsi
@@ -1125,7 +1153,35 @@ x.int = tambah(1, 2) * 10
 - Fungsi boleh membaca dan mengubah variabel yang dibuat di luar fungsi. Variabel yang dibuat di dalam fungsi, termasuk modal dan variabel loop `for`-nya, hanya ada di situ dan mulai dari awal lagi di setiap panggilan.
 - Fungsi boleh memanggil dirinya sendiri. Tiap panggilan punya variabelnya sendiri. Panggilan yang jadi langkah terakhir fungsi tidak menambah memori. Kalau panggilannya tidak berhenti-berhenti, program mencetak `runtime error: function calls nested too deep on line N` ke stderr lalu keluar dengan exit code 1.
 - Nilai dihitung dari kiri ke kanan. Kalau satu baris `print>>` memanggil fungsi, semua nilainya dihitung dulu, baru dicetak.
-- Array tidak bisa jadi modal, tapi fungsi boleh memakai array yang dibuat di luar fungsi.
+
+Array bisa diberikan ke fungsi dengan menulis namanya tanpa index:
+
+```
+nilai.int[5] = 80, 95, 70, 60, 100
+suhu.float[3] = 36.5, 38.2, 37.1
+
+def terbesar(a):
+  m.int = 1
+  for i in range(a.len):
+    if a[i] > a[m]:
+      m = i
+  return a[m]
+
+def tukar(a, i, j):
+  t.int = a[i]
+  a[i] = a[j]
+  a[j] = t
+
+print>>terbesar(nilai)
+print>>terbesar(suhu)
+tukar(nilai, 1, 5)
+print>>nilai[1]
+```
+
+- Fungsi memakai array aslinya, bukan salinan, jadi `tukar(nilai, 1, 5)` mengubah `nilai`. `a.len` adalah jumlah elemen array yang diberikan.
+- Satu fungsi bisa dipakai untuk array dengan ukuran dan tipe berbeda, asal isi fungsinya cocok dengan tipenya: `terbesar` di atas bisa untuk `int` dan `float`. Tipenya juga bisa ditentukan dengan kurung siku kosong, misalnya `def tukar(a.int[], i, j):`.
+- Compiler membuat versi khusus fungsi itu untuk setiap array yang diberikan, jadi `a[i]` sama persis cepatnya dengan memakai `nilai[i]` langsung.
+- Array yang dibuat di dalam fungsi juga bisa diberikan ke fungsi lain. `return` tidak bisa mengembalikan satu array utuh. Sebagai gantinya, biarkan fungsi mengisi array yang diterimanya.
 
 ### Aturan umum
 
@@ -1209,7 +1265,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 219 KB、x86 版 308 KB、ARM64 版 289 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 224 KB、x86 版 317 KB、ARM64 版 297 KB。
 - `print>>"halo"` のプログラムは 4 KB の exe になります。
 
 ### 覚えやすい構文
@@ -1231,7 +1287,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### まだないもの
 
-配列を関数に渡すことと、ファイルの読み書き。
+ファイルの読み書き。
 
 ## ターゲット
 
@@ -1669,7 +1725,7 @@ print>>nama[3]
 - 要素は同じ型の値が使える場所ならどこでも使えます。算術、条件、`print>>` の `{ }` の中、別の変数の値などです。
 - 配列の `名前.len` は要素数です。コンパイル時に決まります。
 - 数値で書いた index はコンパイラが検査します。例: `index 6 is outside 1..5 of array 'nilai'`。実行中に計算される index は実行時に検査され、範囲外なら `runtime error: array index out of range on line N` を stderr に出して終了コード 1 で終了します。
-- 配列はトップレベルで宣言します。`if` やループの中では宣言できません。同じ型と同じサイズで同じ配列を再宣言すると warning が出て、すべての要素がリセットされます。
+- 配列はトップレベルか、関数本体の直下で宣言します。`if` やループの中では宣言できません。同じ型と同じサイズで同じ配列を再宣言すると warning が出て、すべての要素がリセットされます。
 - `for` ループの中で `i` のように範囲内だとコンパイラが証明できる index は、実行時の検査なしで使われます。
 
 ### 関数
@@ -1702,7 +1758,35 @@ x.int = tambah(1, 2) * 10
 - 関数は、外で作られた変数を読み書きできます。中で作られた変数は、引数や `for` ループの変数も含めて関数の中だけにあり、呼び出すたびに最初からになります。
 - 関数は自分自身を呼び出せます。呼び出しごとに自分の変数を持ちます。関数の最後の処理としての呼び出しは、メモリを追加で使いません。呼び出しが止まらない場合は、`runtime error: function calls nested too deep on line N` を stderr に出して終了コード 1 で終了します。
 - 値は左から右の順に計算されます。`print>>` の行で関数を呼び出すと、すべての値を計算してから表示します。
-- 配列は引数にできませんが、関数は外で作られた配列を使えます。
+
+配列は、index を付けずに名前だけを書くと関数に渡せます:
+
+```
+nilai.int[5] = 80, 95, 70, 60, 100
+suhu.float[3] = 36.5, 38.2, 37.1
+
+def terbesar(a):
+  m.int = 1
+  for i in range(a.len):
+    if a[i] > a[m]:
+      m = i
+  return a[m]
+
+def tukar(a, i, j):
+  t.int = a[i]
+  a[i] = a[j]
+  a[j] = t
+
+print>>terbesar(nilai)
+print>>terbesar(suhu)
+tukar(nilai, 1, 5)
+print>>nilai[1]
+```
+
+- 関数はコピーではなく配列そのものを使います。そのため `tukar(nilai, 1, 5)` は `nilai` を変更します。`a.len` は渡された配列の要素数です。
+- 本体が型に合っていれば、1 つの関数をサイズや型の違う配列に使えます。上の `terbesar` は `int` と `float` の両方で動きます。`def tukar(a.int[], i, j):` のように、空の角括弧で型を決めることもできます。
+- コンパイラは渡された配列ごとに専用の関数を作るので、`a[i]` は `nilai[i]` を直接使うのとまったく同じ速さです。
+- 関数の中で作った配列も別の関数に渡せます。`return` で配列全体を返すことはできません。代わりに、受け取った配列に関数が値を入れるようにします。
 
 ### 一般的なルール
 
@@ -1786,7 +1870,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 219 KB，x86 版 308 KB，ARM64 版 289 KB。
+- 编译器只有一个文件: Windows x64 版 224 KB，x86 版 317 KB，ARM64 版 297 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 4 KB。
 
 ### 语法好记
@@ -1808,7 +1892,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 尚未支持
 
-把数组传给函数，以及读写文件。
+读写文件。
 
 ## 目标平台
 
@@ -2246,7 +2330,7 @@ print>>nama[3]
 - 元素可以用在任何允许同类型值的地方: 算术、条件、`print>>` 的 `{ }` 中，以及作为另一个变量的值。
 - 数组的 `名称.len` 是元素个数，在编译时就已确定。
 - 写成数字的 index 由编译器检查，例如 `index 6 is outside 1..5 of array 'nilai'`。运行时计算的 index 在运行时检查，越界时程序向 stderr 输出 `runtime error: array index out of range on line N` 并以退出码 1 结束。
-- 数组在顶层声明，不能在 `if` 或循环内声明。用相同类型和大小再次声明同一个数组会给出 warning，并重置所有元素。
+- 数组在顶层或直接在函数体内声明，不能在 `if` 或循环内声明。用相同类型和大小再次声明同一个数组会给出 warning，并重置所有元素。
 - 在 `for` 循环中，编译器能证明在范围内的 index (例如 `i`) 不做运行时检查。
 
 ### 函数
@@ -2279,7 +2363,35 @@ x.int = tambah(1, 2) * 10
 - 函数可以读取和修改在外面创建的变量。在函数内创建的变量，包括参数和 `for` 循环的变量，只存在于函数内，每次调用都重新开始。
 - 函数可以调用自己，每次调用都有自己的变量。作为函数最后一步的调用不会占用额外内存。如果调用一直不停，程序向 stderr 输出 `runtime error: function calls nested too deep on line N` 并以退出码 1 结束。
 - 值从左到右计算。如果一行 `print>>` 调用了函数，会先算出所有的值，再输出。
-- 数组不能作为参数，但函数可以使用在外面创建的数组。
+
+写数组名而不加 index，就可以把数组传给函数:
+
+```
+nilai.int[5] = 80, 95, 70, 60, 100
+suhu.float[3] = 36.5, 38.2, 37.1
+
+def terbesar(a):
+  m.int = 1
+  for i in range(a.len):
+    if a[i] > a[m]:
+      m = i
+  return a[m]
+
+def tukar(a, i, j):
+  t.int = a[i]
+  a[i] = a[j]
+  a[j] = t
+
+print>>terbesar(nilai)
+print>>terbesar(suhu)
+tukar(nilai, 1, 5)
+print>>nilai[1]
+```
+
+- 函数使用的是数组本身，而不是副本，所以 `tukar(nilai, 1, 5)` 会改变 `nilai`。`a.len` 是传入数组的元素个数。
+- 只要函数体适合该类型，同一个函数可以用于不同大小和类型的数组: 上面的 `terbesar` 可以用于 `int` 和 `float`。也可以用空方括号固定类型，例如 `def tukar(a.int[], i, j):`。
+- 编译器会为每个传入的数组生成专用版本的函数，所以使用 `a[i]` 与直接使用 `nilai[i]` 完全一样快。
+- 在函数内创建的数组也可以传给其他函数。`return` 不能返回整个数组。可以改为让函数填写它收到的数组。
 
 ### 通用规则
 
