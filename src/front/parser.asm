@@ -1014,6 +1014,8 @@ FUNC parse
     je .bare
     cmp eax, TK_KFLOAT
     je .bare
+    cmp eax, TK_KSTR
+    je .bare
     SYNERR s_exp_eol
 .bare:
     mov rax, [g_nroots]
@@ -2078,9 +2080,12 @@ parse_primary:
     mov r9d, OP_TOFLT
     cmp eax, TK_KFLOAT
     je .conv
+    mov r9d, OP_TOSTR
+    cmp eax, TK_KSTR
+    je .conv
 .no_value:
     SYNERR s_exp_value
-    ; int(nilai), float(nilai)
+    ; int(nilai), float(nilai), str(nilai)
 .conv:
     lea rax, [r13 + 1]
     shl rax, 4
@@ -2100,6 +2105,8 @@ parse_primary:
 .conv_ok:
     inc r13
     mov eax, r8d
+    call .wrap
+    jmp .maybe_len
 ; node eax dibungkus operasi r9d, token r11d
 .wrap:
     push rax
@@ -2185,10 +2192,12 @@ parse_primary:
     mov edx, r13d
     call new_node
     inc r13
-; node eax diikutin .len?
+; node eax diikutin .len atau [huruf ke berapa]?
 .maybe_len:
     mov r11d, eax
     CUR
+    cmp eax, TK_LBRACK
+    je .char
     cmp eax, TK_DOT
     jne .no_len
     push r11
@@ -2209,6 +2218,25 @@ parse_primary:
 .no_len:
     mov eax, r11d
     ret
+.char:
+    push r11
+    push r11
+    inc r13
+    call parse_expr
+    mov r8d, eax
+    CUR
+    cmp eax, TK_RBRACK
+    je .char_close
+    SYNERR s_exp_rbrack
+.char_close:
+    inc r13
+    pop rax
+    pop rax
+    PART r10, eax
+    mov r11d, [r10 + V_TOK]
+    mov r9d, OP_CHAR
+    call new_op
+    jmp .maybe_len
 .maybe_call:
     ; "n(" di ujung baris itu blok ulang, bukan panggilan
     cmp word [r12 + rax + T_SIZE], TK_NL

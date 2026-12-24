@@ -181,6 +181,8 @@ FUNC arr_scan
     ENDF
 ; variabel ecx array angka? z kalo iya, eax = banyaknya elemen
 .int_arr:
+    cmp ecx, [g_nv0]
+    jae .ia_flat
     VARP rdx, ecx
     mov eax, [rdx + VR_ALEN]
     test eax, eax
@@ -190,6 +192,9 @@ FUNC arr_scan
 .ia_no:
     cmp eax, 1
     ret
+.ia_flat:
+    xor eax, eax
+    jmp .ia_no
 ; isi awal semua variabel balik ke nol
 .zero:
     xor ecx, ecx

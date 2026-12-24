@@ -411,6 +411,14 @@ FUNC lv_after, 16
 ; nilai variabel ecx sesudah loop statement edx masih dipake? r8d = 1 kalo loopnya disambung
 ; salinan lain dari badan yang sama. nz kalo iya
 lv_live:
+    ; banyak isi tumpukan huruf ga kelihatan di statementnya, dibacanya di pile_close
+    cmp ecx, [g_nv0]
+    jb .seen
+    cmp ecx, dword [g_nvars]
+    jae .seen
+    cmp dword [pile_go], 0
+    jne .hidden
+.seen:
     push rbx
     push rsi
     mov ebx, edx
@@ -449,6 +457,7 @@ lv_live:
     test ecx, ecx
     pop rsi
     pop rbx
+.hidden:
     ret
     ; di badan fungsi: sampai ujungnya aja
 .fn:

@@ -249,11 +249,13 @@
 %define OP_RANGE    7         ; banyak putaran range(a, b, c): kiri a, kanan OP_PAIR
 %define OP_PAIR     8         ; b, c
 %define OP_JOIN     9         ; + antar teks: disambung. dibikin sema dari OP_ADD
-; dari sini operand kanannya kosong (angka 0), kecuali OP_RAND
+; dari sini operand kanannya kosong (angka 0), kecuali OP_RAND sama OP_CHAR
 %define OP_TOINT    10        ; int(x)
 %define OP_TOFLT    11        ; float(x)
 %define OP_SLEN     12        ; banyak huruf teks
 %define OP_RAND     13        ; random(a, b), dibikin sema dari VK_CALL
+%define OP_TOSTR    14        ; str(x)
+%define OP_CHAR     15        ; teks[n], hurufnya jadi teks. yang variabel biasa dibikin sema dari VK_ELEM
 
 %define NO_TOKEN    0xFFFFFFFF
 %define NO_EXPR     0xFFFFFFFF

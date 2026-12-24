@@ -519,6 +519,10 @@ FUNC b_loop, 144
 .two:
     ; dua versi: tanpa cek batas array, sama yang biasa. kondisinya diisi sambil jalan
     mov r13d, [bl_path]
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    mov r8d, r15d
+    call pile_plan
     call .hold
     mov [L(8)], edx
     mov ecx, edx
@@ -527,14 +531,27 @@ FUNC b_loop, 144
     call b_if
     mov ebx, [rax + CF_MARK]
     mov [fc_if], ebx
+    mov [tx_if], ebx
     mov eax, [rg_cur]
     mov [fc_rg], eax
     mov [fc_n], r15d
     xor eax, eax
     mov [fc_cond], eax
     mov [fc_cnt], eax
-    inc eax
+    cmp [pile_n], eax
+    je .two_go
+    mov eax, [pile_cnd]
+    test eax, eax
+    jz .two_pile
+    mov [fc_cond], eax
+    mov [fc_list], eax
+    inc dword [fc_cnt]
+.two_pile:
+    call pile_open
+.two_go:
+    mov eax, 1
     call .version
+    call pile_close
     mov eax, [fc_cond]
     test eax, eax
     jz .no_cond
@@ -552,6 +569,7 @@ FUNC b_loop, 144
     call b_else
     mov eax, 2
     call .version
+    mov dword [tx_if], 0
     call b_endif
     mov [bl_path], r13d
     jmp .ret

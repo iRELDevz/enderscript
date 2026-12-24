@@ -179,7 +179,8 @@ fc_regions:
     jne .l
     ret
 
-; index ecx ke array isi edx elemen: ceknya dipindah ke sebelum loop. eax = 1 kalo bisa
+; index ecx ke array isi edx elemen: ceknya dipindah ke sebelum loop. eax = 1 kalo bisa.
+; edx minus: banyak elemennya di node -edx, yang udah ada sebelum loopnya
 FUNC fc_try, 24
     mov ebx, ecx
     mov [L(0)], edx
@@ -255,7 +256,12 @@ FUNC fc_try, 24
     MK O_ADD, esi, eax, 0
     mov esi, eax
     mov ecx, [L(0) + 16]
+    mov eax, ecx
+    neg eax
+    test ecx, ecx
+    js .top
     call mk_const
+.top:
     MK O_CMP, esi, eax, 0, C_ULT
     pop rcx
 ; kondisi eax ikut dicek. kalo pasti salah: r12d = 0, ceknya tetep di dalam loop
@@ -310,9 +316,21 @@ FUNC fc_worth
     movzx eax, byte [rbx + N_OP]
     cmp eax, O_LOOP
     je .loop
+    cmp eax, O_STREQ
+    je .char
     cmp eax, O_CHECK
     jne .l
     mov eax, [rbx + N_A]
+    jmp .slope
+    ; huruf teks yang ada salinannya
+.char:
+    cmp word [rbx + N_AUX], SQ_CHARF
+    jne .l
+    ND rcx, [rbx + N_A]
+    cmp word [rcx + N_AUX], SQ_FLAT
+    jne .l
+    mov eax, [rbx + N_B]
+.slope:
     call fc_slope
     or edi, eax
     jmp .l

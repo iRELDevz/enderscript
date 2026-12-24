@@ -295,12 +295,92 @@ FUNC vars_read
     mov dword [rax + rcx * 4], 1
     jmp .l
 .r:
+    ; salinan sama tumpukan teks dibaca lewat runtime
+    mov ecx, [g_nv0]
+.hidden:
+    cmp ecx, dword [g_nvars]
+    jae .done
+    mov dword [rax + rcx * 4], 1
+    inc ecx
+    jmp .hidden
+.done:
+    ENDF
+
+; teks biasa yang diambil per huruf dikasih satu array buat salinan isinya. nomornya di flat_of
+%define FLAT_MAX 64
+BSS
+g_nv0    resd 1         ; mulai sini isinya array salinan teks
+flat_of  resq 1         ; per variabel teks: nomor array salinannya, 0 = ga punya
+CODE
+FUNC flat_vars, 8
+    mov eax, dword [g_nvars]
+    mov [g_nv0], eax
+    cmp dword [g_extra], 0
+    je .none
+    lea ecx, [rax * 4 + 16]
+    call mem_alloc
+    mov [flat_of], rax
+    mov ecx, dword [g_nvars]
+.zero:
+    mov dword [rax + rcx * 4], 0
+    dec ecx
+    jns .zero
+    mov edx, dword [g_nvars]
+    shl edx, 5
+    lea r8d, [edx + (FLAT_MAX + PILE_VARS * 2 + 2) * VR_SIZE]
+    lea rcx, [g_vars]
+    call rc_grow
+    xor esi, esi
+.l:
+    cmp esi, dword [g_nparts]
+    jae .piles
+    PART rbx, esi
+    inc esi
+    cmp word [rbx + V_KIND], VK_EXPR | OP_CHAR << 8
+    jne .l
+    PART rcx, [rbx + V_DATA]
+    cmp byte [rcx + V_KIND], VK_VAR
+    jne .l
+    mov edi, [rcx + V_DATA]
+    mov rax, [flat_of]
+    cmp dword [rax + rdi * 4], 0
+    jne .l
+    ; punya fungsi rekursif: salinannya bisa ketimpa panggilan yang di dalam
+    VARP rcx, edi
+    mov eax, [rcx + VR_FN]
+    test eax, eax
+    jz .new
+    dec eax
+    FNP rcx, eax
+    test dword [rcx + FN_FLAG], FF_REC
+    jnz .l
+.new:
+    mov eax, dword [g_nvars]
+    mov ecx, eax
+    sub ecx, [g_nv0]
+    cmp ecx, FLAT_MAX
+    jae .piles
+    inc dword [g_nvars]
+    mov rcx, [flat_of]
+    mov [rcx + rdi * 4], eax
+    VARP rdx, eax
+    ZERO8 rdx
+    ZERO8 rdx + 8
+    ZERO8 rdx + 16
+    ZERO8 rdx + 24
+    mov word [rdx + VR_TYPE], TY_INT
+    mov dword [rdx + VR_ALEN], TX_MAX + 65
+    jmp .l
+.piles:
+    call pile_vars
+.none:
     ENDF
 
 FUNC codegen, 16
     call pool_compact
     call fn_total
     call if_join
+    call flat_vars
     ; catatan per variabel
     mov ebx, dword [g_nvars]
     lea ecx, [rbx + 4]
@@ -358,6 +438,19 @@ FUNC codegen, 16
     inc esi
     jmp .vars
 .vars_done:
+    ; salinan isi teks: satu byte per huruf, 0 sampai 127
+    mov esi, [g_nv0]
+.flats:
+    cmp esi, ebx
+    jae .flats_done
+    mov rax, [av_range]
+    mov dword [rax + rsi * 8], 0
+    mov dword [rax + rsi * 8 + 4], 127
+    mov rax, [av_sz]
+    mov dword [rax + rsi * 4], 1
+    inc esi
+    jmp .flats
+.flats_done:
     call vars_read
     ; satu variabel tambahan buat optimizernya sendiri, ga pernah punya tempat di memori
     VARP rax, ebx
@@ -462,30 +555,49 @@ FUNC codegen, 16
     mov rcx, rax
     lea rdx, [tf_end]
     mov r8d, tx_end - tf_end
-%ifndef CPU_X86
     push rax
     push rax
     call mem_copy
     pop rcx
     pop rcx
-    ; alamat p_seed diitung dari tempat kodenya
-    mov edx, p_seed - p_rnd_ref
-    add edx, [tx_move]
+    push rax
+    push rax
+    ; yang nunjuk ke luar jadi lebih jauh
+    mov r9d, [tx_move]
+    lea rdx, [xr_tab]
+    mov r10d, XRN
+.xr:
+    movzx eax, word [rdx]
+    add rdx, 2
+    add rax, rcx
 %ifdef CPU_ARM64
-    add edx, 4
-    mov r8d, edx
-    shl r8d, 30
-    shr r8d, 1
-    shl edx, 11
-    shr edx, 13
-    shl edx, 5
-    or edx, r8d
-    or edx, 0x10000000 | 11         ; adr x11, p_seed
-%endif
-    mov [rcx + p_rnd_ref - tf_end - 4], edx
+    mov r8d, [rax]
+    mov r11d, r8d
+    and r11d, 0x7C000000
+    cmp r11d, 0x14000000
+    mov r11d, r9d
+    je .xr_b
+    ; adr
+    shl r11d, 3
+    add r8d, r11d
+    jmp .xr_put
+    ; b, bl
+.xr_b:
+    shr r11d, 2
+    mov ebx, r8d
+    and ebx, 0xFC000000
+    add r8d, r11d
+    and r8d, 0x03FFFFFF
+    or r8d, ebx
+.xr_put:
+    mov [rax], r8d
 %else
-    call mem_copy
+    add [rax], r9d
 %endif
+    dec r10d
+    jnz .xr
+    pop rax
+    pop rax
 .tp_done:
     mov rcx, rax
     mov rdx, [g_pool]

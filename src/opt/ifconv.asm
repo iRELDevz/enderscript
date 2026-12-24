@@ -405,6 +405,13 @@ FUNC if_stores, 8
 .one_arm:
     mov esi, [rdi]
     add rsi, [ir]
+    ; tumpukan huruf: yang di atas isinya boleh apa aja, jadi selalu ditulis
+    mov eax, [g_nv0]
+    cmp [rsi + N_C], eax
+    jb .old
+    mov eax, [rsi + N_B]
+    jmp .b_found
+.old:
     ; cari yang baca elemen itu, mundur dari endif
     mov ebx, r13d
     mov dword [L(0)], 100
