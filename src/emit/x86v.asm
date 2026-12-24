@@ -1199,6 +1199,8 @@ FUNC v_value, 16
     jnz .far
     mov rcx, rbx
     call rm_elem
+    cmp word [rbx + N_AUX], 0
+    jne .ld_all
     mov r14d, r13d
     mov ecx, 0x10 | X0F
     cmp r13d, 3
@@ -1255,6 +1257,35 @@ FUNC v_value, 16
     call vins1
 .r:
     ENDF
+    ; satu elemen buat semua lajur
+.ld_all:
+    mov edx, r12d
+    cmp dword [v_avx], 0
+    je .ld_sse
+    mov ecx, 0x58 | X38 | X66
+    cmp r13d, 3
+    jne .ld_ins
+    mov ecx, 0x19 | X38 | X66       ; yang 16 byte: movddup
+    cmp dword [v_len], 0
+    jne .ld_ins
+    mov ecx, 0x12 | X0F | XF2
+.ld_ins:
+    call vins1
+    jmp .r
+.ld_sse:
+    mov ecx, 0x6E | VX
+    cmp r13d, 3
+    jne .ld_sgo
+    mov ecx, 0x10 | X0F | XF2
+.ld_sgo:
+    call vins1
+    cmp r13d, 3
+    je .ld_sdup
+    VRI 0x70 | VX, r12d, r12d, 0
+    jmp .r
+.ld_sdup:
+    VRR 0x14 | VX, r12d, r12d
+    jmp .r
 
 ; node simd rcx (double) ada yang nol? hasilnya di flag: nz kalo ada. SCRATCH rusak
 FUNC v_zero_lane

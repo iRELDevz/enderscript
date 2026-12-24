@@ -1121,6 +1121,68 @@ FUNC ra_clean
     dec dword [rcx + N_USE]
     jmp .m1
 .m_done:
+    ; elemen array yang cuma buat disebar: dibaca sama disebar sekali jalan
+    mov esi, H_FIRST
+.v1:
+    call .step
+    jz .v_done
+    cmp byte [rbx + N_OP], O_VSPLAT
+    jne .v1
+    cmp word [rbx + N_AUX], 0
+    jne .v1
+    mov ecx, [rbx + N_A]
+    mov r14d, ecx
+    call .single
+    jne .v1
+    cmp byte [rcx + N_OP], O_LOAD
+    jne .v1
+    mov r13, rcx
+    movzx eax, byte [rbx + N_FL]
+    and eax, FL_L16 | FL_L8
+    mov r12d, 4
+    jz_ eax, .v_size
+    cmp eax, FL_L16 | FL_L8
+    jne .v1
+    mov r12d, 8
+.v_size:
+    mov ecx, [r13 + N_C]
+    call el_size
+    cmp eax, r12d
+    jne .v1
+    mov ecx, [rbx + N_PREV]
+.v_back:
+    cmp ecx, r14d
+    je .v_do
+    ND r8, ecx
+    mov ecx, [r8 + N_PREV]
+    movzx eax, byte [r8 + N_OP]
+    cmp eax, O_VREV
+    jbe .v_back
+    cmp eax, O_CHECK
+    je .v_back
+    cmp eax, O_DIVCHK
+    je .v_back
+    cmp eax, O_STORE
+    jne .v1
+    mov eax, [r8 + N_C]
+    cmp eax, [r13 + N_C]
+    jne .v_back
+    jmp .v1
+.v_do:
+    mov byte [rbx + N_OP], O_LOAD
+    mov word [rbx + N_AUX], 1
+    mov eax, [r13 + N_A]
+    mov [rbx + N_A], eax
+    mov eax, [r13 + N_B]
+    mov [rbx + N_B], eax
+    mov eax, [r13 + N_C]
+    mov [rbx + N_C], eax
+    mov eax, [r13 + N_D]
+    mov [rbx + N_D], eax
+    mov rcx, r13
+    call nd_unlink
+    jmp .v1
+.v_done:
 %endif
     ; perbandingan yang semua pemakainya if / sel dihitung di tempat
     mov esi, H_FIRST
