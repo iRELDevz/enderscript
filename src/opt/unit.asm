@@ -183,20 +183,17 @@ FUNC layout
     mov [r13 + FN_REG], edi
     test dword [r13 + FN_FLAG], FF_REC
     jz .fn_tmp
+    ; array angka dulu, terus teks (sama array teks) nyambung sampai teks sementaranya
     mov ebx, [r13 + FN_VLO]
 .fv:
     cmp ebx, [r13 + FN_VHI]
-    jae .fn_tmp
+    jae .fv_strs
     VARP rsi, ebx
     inc ebx
     cmp dword [rsi + VR_ALEN], 0
-    jne .fv_arr
+    je .fv
     cmp word [rsi + VR_TYPE], TY_STR
-    jne .fv
-    mov [rsi + VR_OFF], edi
-    add edi, 16
-    jmp .fv
-.fv_arr:
+    je .fv
     add edi, 63
     and edi, -64
     mov [rsi + VR_OFF], edi
@@ -206,6 +203,28 @@ FUNC layout
     lea edi, [rdi + rax + 15]
     and edi, -16
     jmp .fv
+.fv_strs:
+    mov [r13 + FN_STRS], edi
+    mov ebx, [r13 + FN_VLO]
+.fs:
+    cmp ebx, [r13 + FN_VHI]
+    jae .fn_tmp
+    VARP rsi, ebx
+    inc ebx
+    cmp word [rsi + VR_TYPE], TY_STR
+    jne .fs
+    lea eax, [rbx - 1]
+    cmp eax, [r13 + FN_OUT]
+    je .fs
+    mov [rsi + VR_OFF], edi
+    mov eax, [rsi + VR_ALEN]
+    test eax, eax
+    jnz .fs_n
+    inc eax
+.fs_n:
+    shl eax, 4
+    add edi, eax
+    jmp .fs
 .fn_tmp:
     mov eax, edi
     sub eax, [r13 + FN_REG]
@@ -226,6 +245,11 @@ FUNC layout
     jz .rec_r
     dec edx
     FNP rdx, edx
+    push rax
+    lea eax, [rbx - 1]
+    cmp eax, [rdx + FN_OUT]
+    pop rax
+    je .rec_r
     mov edx, [rdx + FN_FLAG]
     and edx, FF_REC | FF_USED
     cmp edx, FF_REC | FF_USED

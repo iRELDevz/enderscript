@@ -592,12 +592,8 @@ c_fail:
     push rcx
     mov ecx, 11
     call mov_ri
-    pop rax
-    lea rcx, [p_div_zero]
-    test eax, eax
-    jz .go
-    lea rcx, [p_index]
-.go:
+    pop rcx
+    call fail_of
     mov eax, 0x14000000
     jmp c_rel
 
@@ -852,6 +848,8 @@ cpu_info:
     je .r
     cmp eax, O_FLUSH
     je .r
+    cmp dword [g_join], 0
+    jne .call
     cmp eax, O_STRCPY
     ja .call
     cmp eax, O_STRSET
@@ -1612,6 +1610,10 @@ FUNC c_effect, 16
     je .instr
     cmp eax, O_FILL
     je .fill
+    cmp eax, O_STRADD
+    je .stradd
+    cmp eax, O_STRREP
+    je .strrep
     cmp eax, O_RET
     je .ret
     cmp eax, O_FLUSH
@@ -1706,7 +1708,7 @@ FUNC c_effect, 16
     jmp .r
 
 .divchk:
-    xor ecx, ecx
+    call chk_kind
     mov edx, [rbx + N_D]
     call stub_label
     mov r13d, eax
@@ -1755,7 +1757,12 @@ FUNC c_effect, 16
     mov edx, [rbx + N_C]
     mov r8d, 10
     call str_addr
+    cmp word [rbx + N_AUX], 1
+    je .say
     RT p_str
+    jmp .r
+.say:
+    RT p_say
     jmp .r
 .instr:
     mov ecx, esi
@@ -1765,10 +1772,166 @@ FUNC c_effect, 16
     mov ecx, 11
     mov edx, [rbx + N_D]
     call mov_ri
+    cmp dword [g_join], 0
+    jne .own_input
     RT p_input_str
+    jmp .r
+.own_input:
+    RT p_own_input
+    jmp .r
+
+.stradd:
+    cmp word [rbx + N_AUX], 1
+    je .sa_lit
+    call .line
+    call two_addr
+    RT p_join_var
+    jmp .r
+.sa_lit:
+    ; pendek, tempatnya tetap: kalo muat langsung ditulis di sini
+    test esi, esi
+    jnz .sa_call
+    mov eax, [rbx + N_W]
+    dec eax
+    cmp eax, 16
+    jae .sa_call
+    mov ecx, [rbx + N_C]
+    call str_va
+    mov ecx, 10
+    mov edx, eax
+    call adr_to
+    mov eax, 0x29412D49             ; ldp w9, w11, [x10, 8]
+    call o4
+    mov eax, [rbx + N_W]
+    shl eax, 10
+    or eax, 0x11000131              ; add w17, w9, panjangnya
+    call o4
+    mov eax, 0x6B0B023F             ; cmp w17, w11
+    call o4
+    mov r12, [o_ptr]
+    call o4                         ; b.ls: diisi belakangan
+    call .line
+    call .own_lit
+    RT p_join
+    mov r13, [o_ptr]
+    call o4                         ; b
+    mov rax, [o_ptr]
+    sub rax, r12
+    shl eax, 3
+    or eax, 0x54000009
+    mov [r12], eax
+    mov ecx, SCRATCH
+    mov edx, [rbx + N_D]
+    add edx, [pool_va]
+    call adr_to
+    mov eax, 0x3DC0021F             ; ldr q31, [x16]
+    call o4
+    mov eax, 0xF940014B             ; ldr x11, [x10]
+    call o4
+    mov eax, 0x3CA9697F             ; str q31, [x11, x9]
+    call o4
+    mov eax, 0xB9000951             ; str w17, [x10, 8]
+    call o4
+    mov rax, [o_ptr]
+    sub rax, r13
+    shr eax, 2
+    or eax, 0x14000000
+    mov [r13], eax
+    jmp .r
+.sa_call:
+    call .line
+    call .own_lit
+    RT p_join
+    jmp .r
+; baris buat pesan error
+.line:
+    mov ecx, [rbx + N_HI]
+    mov edx, S_LINE
+; angka ecx ditulis di tempat runtime ke-edx
+.put_state:
+    push rcx
+    push rcx
+    add edx, S_RVA
+    mov ecx, SCRATCH
+    call adr_to
+    pop rdx
+    pop rdx
+    mov ecx, X17
+    call mov_ri
+    mov eax, STR_W | (SCRATCH << 5) | X17
+    jmp o4
+.strrep:
+    mov ecx, 9
+    mov edx, esi
+    call mov_rn
+    mov ecx, SCRATCH
+    mov edx, S_RVA + S_COUNT
+    call adr_to
+    mov eax, STR_W | (SCRATCH << 5) | 9
+    call o4
+    call .line
+    xor esi, esi
+    cmp word [rbx + N_AUX], 1
+    je .sr_lit
+    xor ecx, ecx
+    mov edx, [rbx + N_C]
+    mov r8d, 10
+    call str_addr
+    xor ecx, ecx
+    mov edx, [rbx + N_D]
+    mov r8d, 11
+    call str_addr
+    RT p_repeat_var
+    jmp .r
+.sr_lit:
+    call .own_lit
+    RT p_repeat
+    jmp .r
+; alamat tujuannya ke x10, isinya (d, w) ke x11, panjangnya ke x9
+.own_lit:
+    mov ecx, esi
+    mov edx, [rbx + N_C]
+    mov r8d, 10
+    call str_addr
+    mov ecx, 11
+    mov edx, [rbx + N_D]
+    add edx, [pool_va]
+    call adr_to
+    mov ecx, 9
+    mov edx, [rbx + N_W]
+    jmp mov_ri
+.own_set:
+    cmp word [rbx + N_AUX], 1
+    je .os_null
+    call .own_lit
+    RT p_take
+    jmp .r
+.os_null:
+    mov ecx, esi
+    mov edx, [rbx + N_C]
+    mov r8d, 10
+    call str_addr
+    mov ecx, 11
+    xor edx, edx
+    call mov_ri
+    mov ecx, 9
+    xor edx, edx
+    call mov_ri
+    RT p_take
+    jmp .r
+.own_copy:
+    call two_addr
+    cmp word [rbx + N_AUX], 1
+    je .swap
+    RT p_own
+    jmp .r
+.swap:
+    RT p_swap
     jmp .r
 
 .strset:
+    cmp dword [g_join], 0
+    jne .own_set
     mov ecx, esi
     mov edx, [rbx + N_C]
     mov r8d, SCRATCH
@@ -1796,6 +1959,8 @@ FUNC c_effect, 16
     jmp .r
 
 .strcpy:
+    cmp dword [g_join], 0
+    jne .own_copy
     mov ecx, edi
     mov edx, [rbx + N_D]
     mov r8d, SCRATCH
@@ -1822,6 +1987,8 @@ FUNC c_effect, 16
     cmp r15d, 2
     jb .f_str
     je .f_lit
+    cmp dword [g_join], 0
+    jne .f_lit
     mov ecx, 9
     xor edx, edx
     call mov_ri
@@ -1834,12 +2001,19 @@ FUNC c_effect, 16
     jmp .f_call16
 .f_lit:
     mov ecx, 9
-    mov edx, S_RVA + 64
+    mov edx, S_RVA + S_PAT
     call adr_to
     mov ecx, X17
+    cmp r15d, 2
+    jne .f_null
     mov edx, [rbx + N_D]
     add edx, [pool_va]
     call adr_to
+    jmp .f_len
+.f_null:
+    xor edx, edx
+    call mov_ri
+.f_len:
     mov ecx, X8
     mov edx, [rbx + N_W]
     call mov_ri
@@ -1847,7 +2021,12 @@ FUNC c_effect, 16
     call o4
 .f_call16:
     call .f_args
+    cmp dword [g_join], 0
+    jne .f_own
     RT p_fill16
+    jmp .r
+.f_own:
+    RT p_own_all
     jmp .r
 .f_int:
     mov ecx, [rbx + N_C]
@@ -2162,6 +2341,7 @@ FUNC c_enter
     call sp_add
     xor ecx, ecx
     call c_region
+    call c_blank
     mov dword [fl_node], 0
     ENDF
 ; stacknya masih cukup?
@@ -2280,6 +2460,16 @@ FUNC c_pairs
 
 ; penutup fungsi: hasilnya udah di x9
 FUNC c_leave
+    cmp dword [fu_strn], 0
+    je .back
+    mov ecx, 10
+    mov edx, [fu_str]
+    call adr_to
+    mov ecx, 11
+    mov edx, [fu_strn]
+    call mov_ri
+    RT p_shed
+.back:
     mov ecx, 1
     call c_region
     mov ecx, [fu_frm]
@@ -2311,6 +2501,37 @@ FUNC c_leave
     call o4
     mov dword [fl_node], 0
     ENDF
+
+; isi teks yang barusan disalin ke stack itu punya pemanggilnya: di sini semua mulai ga punya tempat
+FUNC c_blank
+    mov edi, [fu_strn]
+    test edi, edi
+    jz .r
+    mov ecx, SCRATCH
+    mov edx, [fu_str]
+    add edx, TX_OWN
+    call adr_to
+    cmp edi, 128
+    ja .loop
+.u:
+    call .one
+    sub edi, 16
+    jnz .u
+    jmp .r
+.loop:
+    mov ecx, X8
+    mov edx, edi
+    call mov_ri
+    call .one
+    mov eax, 0xF1004108             ; subs x8, x8, 16
+    call o4
+    mov eax, 0x54FFFFC1             ; b.ne ke str-nya
+    call o4
+.r:
+    ENDF
+.one:
+    mov eax, 0xB8010400 | (SCRATCH << 5) | 31 ; str wzr, [x16], 16
+    jmp o4
 
 ; teks sama array punya fungsi rekursif: ecx = 0 disalin ke stack, 1 dibalikin. x16 = asal, x17 = tujuan
 FUNC c_region

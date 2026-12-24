@@ -15,6 +15,7 @@ bl_stmt  resd 1         ; nomor statement loop yang lagi dibangun
 av_range resq 1
 tmp_str  resd 1         ; tempat teks sementara yang lagi kepake
 tmp_max  resd 1
+bs_part  resd 1                 ; teksnya baru sepotong dari sambungan, sisanya masih mau dibaca
 bj_slots resd 1         ; yang diisi fungsi di kondisi if yang lagi dibangun
 bj_n     resd 1
 CODE
@@ -843,6 +844,8 @@ FUNC b_expr, 16
     movzx r12d, byte [rbx + V_NEG]
     cmp r12d, OP_NEG
     je .neg
+    cmp r12d, OP_RANGE
+    je .range
     mov ecx, [rbx + V_DATA + 4]
     call b_expr
     mov edi, eax
@@ -868,6 +871,183 @@ FUNC b_expr, 16
     jmp .r
 .neg:
     MK O_NEG, esi, 0, 0
+    jmp .r
+.range:
+    PART rcx, [rbx + V_DATA + 4]
+    mov edx, [rcx + V_DATA + 4]
+    mov ecx, [rcx + V_DATA]
+    call b_rounds
+.r:
+    ENDF
+
+; range(a, b, c): esi = nilai a, node ecx = b, edx = c -> eax = banyak putarannya
+FUNC b_rounds
+    mov r12d, esi
+    mov ebx, edx
+    call b_expr
+    mov r13d, eax
+    mov ecx, ebx
+    call b_expr
+    mov ecx, eax
+    mov edx, [bl_line]
+    mov r9d, GD_STEP
+    call mk_nonzero
+    mov r14d, eax
+    ; selalu dihitung naik dari r12 ke r13 pakai langkah r14
+    ND rcx, eax
+    cmp dword [rcx + N_LO], 0
+    jg .up
+    cmp dword [rcx + N_HI], 0
+    jl .down
+    xor ecx, ecx
+    call mk_const
+    MK O_CMP, r14d, eax, 0, C_GT
+    mov ebx, eax
+    MK O_SEL, ebx, r12d, r13d
+    mov esi, eax
+    MK O_SEL, ebx, r13d, r12d
+    mov r13d, eax
+    mov r12d, esi
+    MK O_NEG, r14d, 0, 0
+    mov esi, eax
+    MK O_SEL, ebx, r14d, esi
+    mov r14d, eax
+    jmp .up
+.down:
+    xchg r12d, r13d
+    MK O_NEG, r14d, 0, 0
+    mov r14d, eax
+.up:
+    ND rcx, r12d
+    ND rdx, r13d
+    ; jaraknya muat?
+    mov eax, [rdx + N_HI]
+    sub eax, [rcx + N_LO]
+    jo .far
+    cmp eax, INT_MAX
+    je .far
+    mov eax, [rdx + N_LO]
+    sub eax, [rcx + N_HI]
+    jo .far
+    MK O_SUB, r13d, r12d, 0
+    mov esi, eax
+    ND rcx, eax
+    ND rdx, r14d
+    cmp dword [rdx + N_HI], 1
+    je .plus
+    cmp dword [rcx + N_LO], 0
+    jge .divide
+    mov eax, [rcx + N_HI]
+    add eax, [rdx + N_HI]
+    jo .pick
+    ; (jarak + c) / c: jarak minus hasilnya nol atau kurang
+    MK O_ADD, esi, r14d, 0
+    mov esi, eax
+    MK O_DIV, esi, r14d, 0
+    jmp .r
+.divide:
+    MK O_DIV, esi, r14d, 0
+    mov esi, eax
+.plus:
+    mov ecx, 1
+    call mk_const
+    MK O_ADD, esi, eax, 0
+    jmp .r
+.pick:
+    call .empty
+    MK O_DIV, esi, r14d, 0
+    mov esi, eax
+    jmp .count
+    ; jaraknya bisa lewat 31 bit: dianggap angka tanpa tanda
+.far:
+    call .empty
+    MK O_SUB, r13d, r12d, 0
+    mov esi, eax
+    ND rdx, r14d
+    cmp dword [rdx + N_HI], 1
+    je .count
+    ; bagi tanpa tanda: separonya dulu, sisanya dibenerin
+    MK O_SHR, esi, 0, 1
+    mov edi, eax
+    MK O_DIV, edi, r14d, 0
+    mov edi, eax
+    MK O_ADD, edi, edi, 0
+    mov edi, eax
+    MK O_MUL, edi, r14d, 0
+    mov r8d, eax
+    MK O_SUB, esi, r8d, 0
+    MK O_CMP, eax, r14d, 0, C_UGE
+    mov r8d, eax
+    MK O_ADD, edi, r8d, 0
+    mov esi, eax
+.count:
+    mov ecx, 1
+    call mk_const
+    MK O_ADD, esi, eax, 0
+    mov esi, eax
+    ND rdx, r14d
+    cmp dword [rdx + N_LO], 3
+    jge .sel
+    xor ecx, ecx
+    call mk_const
+    MK O_CMP, esi, eax, 0, C_GT
+    mov edi, eax
+    MK O_OR, ebx, edi, 0
+    mov ecx, eax
+    mov edx, [bl_line]
+    mov r9d, GD_LONG
+    call mk_nonzero
+.sel:
+    xor ecx, ecx
+    call mk_const
+    mov edi, eax
+    MK O_SEL, ebx, edi, esi
+.r:
+    ENDF
+; ebx = kosong?
+.empty:
+    MK O_CMP, r12d, r13d, 0, C_GT
+    mov ebx, eax
+    ret
+
+; eax = isi variabel for yang diisi statement r12, for-nya persis di atasnya (rcx).
+; ga pernah lewat dari a sama b
+FUNC b_within
+    mov ebx, eax
+    mov eax, [rcx + S_PARTS]
+    mov rdx, [g_roots]
+    PART rcx, [rdx + rax * 4]
+    cmp byte [rcx + V_KIND], VK_EXPR
+    jne .same
+    PART rdx, [rcx + V_DATA + 4]
+    mov edi, [rdx + V_DATA]
+    mov esi, [rdx + V_DATA + 4]
+    mov ecx, [rcx + V_DATA]
+    call b_expr
+    mov r12d, eax
+    mov ecx, edi
+    call b_expr
+    mov r13d, eax
+    mov ecx, esi
+    call b_expr
+    ND rsi, r12d
+    ND rdi, r13d
+    ND rcx, eax
+    cmp dword [rcx + N_LO], 0
+    jge .have
+    xchg rsi, rdi
+    cmp dword [rcx + N_HI], 0
+    jg .same
+.have:
+    mov edx, [rsi + N_LO]
+    mov r8d, [rdi + N_HI]
+    cmp edx, r8d
+    jg .same
+    mov ecx, ebx
+    call mk_pi_range
+    jmp .r
+.same:
+    mov eax, ebx
 .r:
     ENDF
 
@@ -912,11 +1092,27 @@ b_str:
     je .elem
     cmp eax, VK_CALL
     je .call
+    cmp eax, VK_EXPR
+    je .join
     cmp eax, VK_STR
     jne .null
     mov eax, [rbx + V_DATA]
     mov edx, [rbx + V_DATA + 4]
     mov r8d, 1
+    pop rbx
+    ret
+    ; sambungan: disusun di tempat sementara
+.join:
+    mov ebx, ecx
+    call tmp_new
+    mov edx, eax
+    mov r8d, ebx
+    mov ebx, eax
+    xor ecx, ecx
+    call b_join
+    xor eax, eax
+    mov edx, ebx
+    xor r8d, r8d
     pop rbx
     ret
 .call:
@@ -958,40 +1154,249 @@ b_keep:
     call nd_new
     mov [rax + N_B], ebx
     mov [rax + N_D], esi
+    mov rbx, rax
+    call tmp_new
+    mov [rbx + N_C], eax
+    pop rsi
+    pop rbx
+    ret
+
+; tempat sementara buat satu teks -> eax = nomor variabelnya
+tmp_new:
     mov ecx, [tmp_str]
-    add ecx, dword [g_nvars]
-    mov [rax + N_C], ecx
-    mov eax, [tmp_str]
-    inc eax
+    lea eax, [rcx + 1]
     mov [tmp_str], eax
     cmp eax, [tmp_max]
     jbe .r
     mov [tmp_max], eax
 .r:
-    mov eax, ecx
-    pop rsi
-    pop rbx
+    mov eax, dword [g_nvars]
+    add eax, ecx
+    ret
+
+; node ecx sambungan teks? z kalo iya. rax = alamatnya
+is_join:
+    PART rax, ecx
+    cmp word [rax + V_KIND], VK_EXPR | OP_JOIN << 8
+    ret
+
+; sambungan node r8d disusun langsung di teks (ecx = index, edx = variabel)
+FUNC b_join, 8
+    mov esi, ecx
+    mov edi, edx
+    PART rbx, r8d
+    ; yang paling kiri jadi isinya dulu
+    mov ecx, [rbx + V_DATA]
+    call is_join
+    jne .first
+    mov r8d, ecx
+    mov ecx, esi
+    mov edx, edi
+    call b_join
+    jmp .rest
+.first:
+    ; udah di situ dari tadi?
+    mov r12d, ecx
+    cmp [rax + V_DATA], edi
+    jne .set
+    cmp byte [rax + V_KIND], VK_VAR
+    je .rest
+    cmp byte [rax + V_KIND], VK_ELEM
+    jne .set
+    mov ecx, edi
+    mov edx, [rax + V_DATA + 4]
+    call b_index
+    cmp eax, esi
+    je .rest
+.set:
+    mov ecx, esi
+    mov edx, edi
+    mov r8d, r12d
+    mov dword [bs_part], 1
+    call b_strset
+.rest:
+    mov ecx, [rbx + V_DATA + 4]
+    call .tail
+    ENDF
+; node ecx ditempel di belakangnya
+.tail:
+    call is_join
+    jne .leaf
+    push rcx
+    push rcx
+    mov ecx, [rax + V_DATA]
+    call .tail
+    pop rcx
+    pop rcx
+    PART rax, ecx
+    mov ecx, [rax + V_DATA + 4]
+    jmp .tail
+.leaf:
+    call b_str
+    mov r12d, eax
+    mov r13d, edx
+    mov r14d, r8d
+    mov ecx, O_STRADD
+    call nd_new
+    mov [rax + N_A], esi
+    mov [rax + N_C], edi
+    mov [rax + N_D], r12d
+    mov [rax + N_W], r13d
+    mov [rax + N_AUX], r14w
+    mov ecx, [bl_line]
+    mov [rax + N_HI], ecx
+    test r14d, r14d
+    jnz .l_r
+    mov [rax + N_B], r12d
+    mov [rax + N_D], r13d
+.l_r:
+    ret
+
+; sambungan node ecx bisa langsung disusun di variabel edx? eax = 1 kalo iya: yang manggil fungsi cuma
+; yang paling kiri, terus selain itu ga ada yang baca variabelnya
+FUNC join_safe
+    mov edi, edx
+    PART rbx, ecx
+.l:
+    mov ecx, [rbx + V_DATA]
+    call is_join
+    mov rsi, rax
+    jne .first
+    call .right
+    mov rbx, rsi
+    jnz .l
+    jmp .no
+.first:
+    cmp byte [rsi + V_KIND], VK_CALL
+    je .second
+    mov rcx, rsi
+    call has_call
+    jnz .no
+    ; s + s: yang kanan dibaca sebelum ada yang berubah
+    cmp byte [rsi + V_KIND], VK_VAR
+    jne .second
+    cmp [rsi + V_DATA], edi
+    jne .second
+    PART rcx, [rbx + V_DATA + 4]
+    cmp byte [rcx + V_KIND], VK_VAR
+    jne .second
+    cmp [rcx + V_DATA], edi
+    je .yes
+.second:
+    call .right
+    jz .no
+.yes:
+    mov eax, 1
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+; yang kanan dari rbx ga manggil fungsi, ga baca variabel edi? nz kalo iya
+.right:
+    PART rcx, [rbx + V_DATA + 4]
+    call has_call
+    jnz .calls
+    mov ecx, [rbx + V_DATA + 4]
+    jmp .reads
+.calls:
+    xor eax, eax
+    test eax, eax
+    ret
+; node ecx ga baca variabel edi? nz kalo iya
+.reads:
+    call is_join
+    jne .leaf
+    push rcx
+    push rcx
+    mov ecx, [rax + V_DATA]
+    call .reads
+    pop rcx
+    pop rcx
+    jz .rd_r
+    PART rax, ecx
+    mov ecx, [rax + V_DATA + 4]
+    jmp .reads
+.leaf:
+    cmp byte [rax + V_KIND], VK_STR
+    je .free
+    cmp [rax + V_DATA], edi
+    jne .free
+    cmp eax, eax
+.rd_r:
+    ret
+.free:
+    mov eax, 1
+    test eax, eax
     ret
 
 ; isi teks: ecx = index tujuan (0 = variabel biasa), edx = variabel tujuan, r8d = node nilai (-1 = null)
 FUNC b_strset, 16
     mov esi, ecx
     mov edi, edx
+    mov eax, [tmp_str]
+    mov [L(0)], eax
+    mov eax, [bs_part]
+    mov [L(4)], eax
     xor eax, eax
+    mov [bs_part], eax
     xor edx, edx
     cmp r8d, -1
     je .null
+    mov ebx, r8d
     mov ecx, r8d
+    call is_join
+    jne .value
+    mov edx, edi
+    call join_safe
+    test eax, eax
+    jz .value
+    mov ecx, esi
+    mov edx, edi
+    mov r8d, ebx
+    call b_join
+    jmp .r
+.value:
+    mov ecx, ebx
     call b_str
     cmp r8d, 1
     je .lit
     ja .null
     mov r12d, eax
     mov r13d, edx
+    ; udah di situ
+    cmp edx, edi
+    jne .copy
+    cmp eax, esi
+    je .r
+.copy:
     mov ecx, O_STRCPY
     call nd_new
     mov [rax + N_B], r12d
     mov [rax + N_D], r13d
+    ; hasil sambungan, hasil fungsi, sama variabel fungsi yang di-return ga dibaca lagi abis ini:
+    ; tukeran aja
+    PART rcx, ebx
+    cmp byte [rcx + V_KIND], VK_EXPR
+    je .move
+    cmp byte [rcx + V_KIND], VK_CALL
+    je .move
+    cmp byte [rcx + V_KIND], VK_VAR
+    jne .dst
+    cmp dword [L(4)], 0
+    jne .dst
+    mov ecx, [b_fn]
+    test ecx, ecx
+    jz .dst
+    VARP rdx, r13d
+    cmp [rdx + VR_FN], ecx
+    jne .dst
+    dec ecx
+    FNP rcx, ecx
+    cmp [rcx + FN_RVAR], edi
+    jne .dst
+.move:
+    mov word [rax + N_AUX], 1
     jmp .dst
 .null:
     mov ecx, O_STRSET
@@ -1008,6 +1413,9 @@ FUNC b_strset, 16
 .dst:
     mov [rax + N_A], esi
     mov [rax + N_C], edi
+.r:
+    mov eax, [L(0)]
+    mov [tmp_str], eax
     ENDF
 
 ; ---- kondisi
@@ -1150,6 +1558,8 @@ is_str:
     je .var
     cmp edx, VK_CALL
     je .call
+    cmp edx, VK_EXPR
+    je .expr
     cmp edx, VK_ELEM
     jne .no
 .var:
@@ -1160,6 +1570,10 @@ is_str:
 .no:
     xor eax, eax
     ret
+.expr:
+    cmp byte [rax + V_NEG], OP_JOIN
+    je .yes
+    jmp .no
 .call:
     FNP rax, [rax + V_DATA]
     cmp dword [rax + FN_TYPE], TY_STR
@@ -1679,6 +2093,14 @@ FUNC b_range, 32
     je .zero
     mov ecx, edi
     call b_expr
+    lea rcx, [r12 - S_SIZE]
+    cmp rcx, [g_stmts]
+    jb .put
+    mov edx, [rcx + S_KIND]
+    and edx, 0xFFFF | FOR_FROM << 16
+    cmp edx, SK_FROM
+    jne .put
+    call b_within
     jmp .put
 .zero:
     xor ecx, ecx
@@ -1735,6 +2157,7 @@ FUNC b_range, 32
     lea ecx, [ebx + 1]
     mov ebx, [r12 + S_PIECES]
     mov edx, ebx
+    call .repeat
     call b_loop
     mov eax, [L(0)]
     and eax, [sweep]
@@ -1743,6 +2166,71 @@ FUNC b_range, 32
     mov edx, [L(4)]
     call arr_full
     jmp .next
+
+; loop r12 yang isinya (ecx sampai edx) cuma nempelin teks yang sama terus: ditempel sekaligus, terus
+; isinya jadi kosong. r8d = berapa putaran
+.repeat:
+    cmp dword [r12 + S_KIND], SK_FOR
+    jne .rp_r
+    lea eax, [rcx + 1]
+    cmp eax, edx
+    jne .rp_r
+    STMT rsi, ecx
+    cmp word [rsi + S_KIND], SK_ASSIGN
+    jne .rp_r
+    cmp dword [rsi + S_NPARTS], 1
+    jne .rp_r
+    mov r13d, ecx
+    mov ecx, [rsi + S_PARTS]
+    mov rax, [g_roots]
+    mov ecx, [rax + rcx * 4]
+    call is_join
+    mov ecx, r13d
+    jne .rp_r
+    mov rdi, rax
+    PART rax, [rdi + V_DATA]
+    cmp byte [rax + V_KIND], VK_VAR
+    jne .rp_r
+    mov r9d, [rax + V_DATA]
+    cmp r9d, [rsi + S_VAR]
+    jne .rp_r
+    PART rdi, [rdi + V_DATA + 4]
+    cmp byte [rdi + V_KIND], VK_STR
+    je .rp_do
+    cmp byte [rdi + V_KIND], VK_VAR
+    jne .rp_r
+    cmp r9d, [rdi + V_DATA]
+    je .rp_r
+.rp_do:
+    mov r13d, edx
+    push r8
+    push r8
+    mov ecx, O_STRREP
+    call nd_new
+    pop r8
+    pop r8
+    mov [rax + N_A], r8d
+    mov ecx, [rsi + S_VAR]
+    mov [rax + N_C], ecx
+    mov ecx, [rdi + V_DATA]
+    mov [rax + N_D], ecx
+    mov ecx, [rdi + V_DATA + 4]
+    mov [rax + N_W], ecx
+    mov ecx, [rsi + S_TOK]
+    shl rcx, 4
+    add rcx, [g_tokens]
+    mov ecx, [rcx + T_LINE]
+    mov [rax + N_HI], ecx
+    xor ecx, ecx
+    cmp byte [rdi + V_KIND], VK_STR
+    jne .rp_var
+    inc ecx
+.rp_var:
+    mov [rax + N_AUX], cx
+    mov ecx, r13d
+    mov edx, r13d
+.rp_r:
+    ret
 
 .group:
     lea r13d, [ebx + 1]
@@ -2027,6 +2515,15 @@ FUNC b_out, 32
     mov rax, [L(0)]
     test rax, rax
     jnz .kept
+    ; sambungan cuma buat dicetak: potongannya langsung dicetak, ga usah disambung dulu
+    cmp dword [rbx + P_KIND], PK_CALL
+    jne .single
+    mov ecx, [rbx + P_A]
+    call is_join
+    jne .single
+    call .say
+    jmp .next
+.single:
     call .value
 .print:
     cmp r15d, TY_STR
@@ -2083,6 +2580,45 @@ FUNC b_out, 32
     jmp .next
 .r:
     ENDF
+
+; sambungan node ecx dicetak. yang null ga nyetak apa-apa
+.say:
+    push rcx
+    push rcx
+    mov ecx, [rax + V_DATA]
+    call is_join
+    jne .say_l
+    call .say
+    jmp .say_right
+.say_l:
+    call .say_leaf
+.say_right:
+    pop rcx
+    pop rcx
+    PART rax, ecx
+    mov ecx, [rax + V_DATA + 4]
+    call is_join
+    je .say
+.say_leaf:
+    call b_str
+    mov r13d, eax
+    mov r14d, edx
+    test r8d, r8d
+    jnz .say_lit
+    mov ecx, O_PSTR
+    call nd_new
+    mov word [rax + N_AUX], 1
+    mov [rax + N_A], r13d
+    mov [rax + N_C], r14d
+    ret
+.say_lit:
+    test r14d, r14d
+    jz .t_r
+    mov ecx, O_PTEXT
+    call nd_new
+    mov [rax + N_C], r13d
+    mov [rax + N_D], r14d
+    ret
 
 ; jenis potongan rbx -> r15d
 .type:
@@ -2239,6 +2775,8 @@ FUNC b_adecl, 32
     mov eax, -1
     cmp dword [r12 + S_NPIECES], 0
     je .eval_put
+    cmp edi, VK_EXPR
+    je .eval_keep
     cmp edi, VK_ELEM
     jne .eval_put
 .eval_keep:

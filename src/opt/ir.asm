@@ -2932,6 +2932,9 @@ mk_guard:
 
 ; ecx = pembagi, edx = baris -> eax = pembagi yang pasti bukan nol
 mk_divchk:
+    xor r9d, r9d
+; sama, r9d = pesannya
+mk_nonzero:
     mov eax, ecx
     add rax, [ir]
     cmp dword [rax + N_LO], 0
@@ -2944,7 +2947,6 @@ mk_divchk:
     mov edi, edx
     mov edx, ecx
     mov ecx, O_DIVCHK
-    xor r9d, r9d
     call mk_guard
     mov ecx, ebx
     mov eax, ebx

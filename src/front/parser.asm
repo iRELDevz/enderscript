@@ -24,6 +24,7 @@ s_exp_colon_w db "expected ':' after the while condition", 0
 s_exp_blk_whl db "expected an indented block after 'while'", 0
 s_unexp_ind   db "unexpected indentation", 0
 s_exp_cmp     db "expected 'is', '==', 'isnot', '!=', '<', '>', '<=' or '>=' in the if condition", 0
+s_is_not      db "write 'isnot' instead of 'is not'", 0
 s_exp_cmp_w   db "expected 'is', '==', 'isnot', '!=', '<', '>', '<=' or '>=' in the while condition", 0
 s_elif_no_if  db "'elif' must follow an 'if' block", 0
 s_many_elif   db "more than 2000 'elif' in one chain", 0
@@ -108,6 +109,12 @@ pg_tok   resd 1
 pg_rhs   resd 1
 pg_rtok  resd 1         ; token awal sisi kanan, sama banyak panggilan sebelumnya
 pg_rcall resd 1
+pg_not   resd 1         ; 1 = ada not, 2 = hasilnya kebalik
+pg_lone  resq 1         ; sampai token ini udah pasti ga ada perbandingan
+pf_tok   resd 1         ; range(a, b, c): token variabelnya, node masing-masing
+pf_a     resd 1
+pf_b     resd 1
+pf_s     resd 1
 ps_while resd 1         ; 1 = lagi baca kondisi while
 ps_ncall resd 1         ; banyak panggilan sebelum index elemennya
 ps_ret   resq 1         ; lompatan dari return yang langsung di badan fungsi
@@ -190,7 +197,7 @@ FUNC parse
     mov [g_stmts], rax
     mov r14, rax
     mov rcx, [g_ntok]
-    inc rcx
+    add rcx, 2
     lea rcx, [rcx + rcx * 2]
     shl rcx, 3
     call mem_alloc
@@ -207,9 +214,15 @@ FUNC parse
     mov qword [ps_gn], 0
     mov qword [ps_ret], 0
     mov dword [ps_while], 0
+    mov qword [pg_lone], 0
     mov r12, [g_tokens]
     xor r13d, r13d
+    ; node 0: true, sisi kanan semua kondisi yang ga ditulis perbandingannya
     xor r15d, r15d
+    mov ecx, VK_BOOL
+    xor edx, edx
+    call new_node
+    mov dword [r10 + V_DATA], 1
 
 .stmt:
     CUR
@@ -1453,8 +1466,11 @@ FUNC parse
     mov eax, [r14 + S_KIND]
     add r14, S_SIZE
     cmp eax, SK_WHILE
+    je .if_two
+    cmp eax, SK_FROM
     jne .stmt
-    add r14, S_SIZE
+.if_two:
+    add r14, S_SIZE                 ; statement kedua buatan sendiri
     jmp .stmt
 
     ; loop tanpa batas yang isinya satu if. kondisinya salah = keluar, sama kayak yang ditandain wh_mark
@@ -1542,8 +1558,172 @@ FUNC parse
     inc r13
     CUR
     cmp eax, TK_LPAREN
-    je .loop_count
+    je .for_first
     SYNERR s_exp_lp_r
+.for_first:
+    inc r13
+    call parse_value
+    mov r8d, eax
+    CUR
+    cmp eax, TK_COMMA
+    je .range_from
+.for_count:
+    mov rax, [g_nroots]
+    mov [r14 + S_PARTS], eax
+    mov dword [r14 + S_NPARTS], 1
+    mov eax, r8d
+    call push_root
+    jmp .loop_counted
+
+    ; range(a, b, c): yang bukan angka dititipin dulu di statement sebelum loopnya, terus
+    ; for titipan in range(banyaknya): i = a + (titipan - 1) * c
+.range_from:
+    inc r13
+    mov eax, [r14 + S_TOK]
+    mov [pf_tok], eax
+    mov eax, r8d
+    call .range_keep
+    mov [pf_a], eax
+    call parse_value
+    mov r8d, eax
+    CUR
+    cmp eax, TK_COMMA
+    je .range_b
+    ; mulai dari 1: sama aja kayak range(b)
+    PART rcx, [pf_a]
+    cmp word [rcx + V_KIND], VK_INT
+    jne .range_b
+    mov eax, [rcx + V_TOK]
+    shl rax, 4
+    add rax, r12
+    cmp dword [rax + T_LEN], 1
+    jne .range_b
+    mov eax, [rax + T_OFF]
+    add rax, [g_src]
+    cmp byte [rax], '1'
+    je .for_count
+.range_b:
+    mov eax, r8d
+    call .range_keep
+    mov [pf_b], eax
+    CUR
+    cmp eax, TK_COMMA
+    jne .range_one
+    inc r13
+    call parse_value
+    call .range_keep
+    mov [pf_s], eax
+    jmp .range_loop
+.range_one:
+    call .new_one
+    mov [pf_s], eax
+.range_loop:
+    mov dword [r14 + S_KIND], SK_FROM
+    mov dword [r14 + S_MODETOK], 0
+    mov dword [r14 + S_PIECES], 0
+    call .range_stmt
+    mov ecx, [pf_b]
+    mov edx, [pf_s]
+    mov r8d, OP_PAIR
+    call .new_two
+    mov ecx, [pf_a]
+    mov edx, eax
+    mov r8d, OP_RANGE
+    call .new_two
+    call push_root
+    add r14, S_SIZE
+    mov dword [r14 + S_KIND], SK_ASSIGN
+    call .range_stmt
+    lea rcx, [r14 - S_SIZE]
+    call .new_take
+    mov ebx, eax
+    call .new_one
+    mov ecx, ebx
+    mov edx, eax
+    mov r8d, OP_SUB
+    call .new_two
+    mov ebx, eax
+    PART rcx, [pf_s]
+    cmp byte [rcx + V_TYPE], 0
+    jne .range_add
+    mov eax, [pf_s]
+    call .new_same
+    mov ecx, ebx
+    mov edx, eax
+    mov r8d, OP_MUL
+    call .new_two
+    mov ebx, eax
+.range_add:
+    mov eax, [pf_a]
+    call .new_same
+    mov ecx, eax
+    mov edx, ebx
+    mov r8d, OP_ADD
+    call .new_two
+    call push_root
+    sub r14, S_SIZE
+    jmp .loop_counted
+
+; nilai eax: angka dipake langsung, selain itu dititipin di statement r14 -> eax
+.range_keep:
+    PART rcx, eax
+    cmp byte [rcx + V_KIND], VK_INT
+    je .range_r
+    mov dword [r14 + S_KIND], SK_SPAN
+    call .range_stmt
+    call push_root
+    mov rcx, r14
+    add r14, S_SIZE
+; node: titipan statement rcx
+.new_take:
+    sub rcx, [g_stmts]
+    shr rcx, 5
+    push rcx
+    mov ecx, VK_TAKE
+    mov edx, [pf_tok]
+    call new_node
+    pop rcx
+    mov [r10 + V_DATA], ecx
+.range_r:
+    ret
+.range_stmt:
+    mov ecx, [pf_tok]
+    mov [r14 + S_TOK], ecx
+    mov rcx, [g_nroots]
+    mov [r14 + S_PARTS], ecx
+    mov dword [r14 + S_NPARTS], 1
+    ret
+.new_one:
+    mov ecx, VK_INT
+    mov edx, [pf_tok]
+    call new_node
+    mov byte [r10 + V_TYPE], TY_INT
+    mov dword [r10 + V_DATA], 1
+    ret
+; node hitungan: ecx (operasi r8d) edx
+.new_two:
+    push rcx
+    push rdx
+    mov ecx, VK_EXPR
+    mov edx, [pf_tok]
+    call new_node
+    mov [r10 + V_NEG], r8b
+    pop rdx
+    mov [r10 + V_DATA + 4], edx
+    pop rcx
+    mov [r10 + V_DATA], ecx
+    ret
+; salinan node eax
+.new_same:
+    PART r8, eax
+    mov ecx, [r8 + V_KIND]
+    mov edx, [r8 + V_TOK]
+    call new_node
+    mov ecx, [r8]
+    mov [r10], ecx
+    mov ecx, [r8 + V_DATA]
+    mov [r10 + V_DATA], ecx
+    ret
 
 .loops_stmt:
     lea rax, [s_exp_blk_lps]
@@ -1574,6 +1754,7 @@ FUNC parse
     mov dword [r14 + S_NPARTS], 1
     call parse_value
     call push_root
+.loop_counted:
     CUR
     cmp eax, TK_RPAREN
     je .loop_rparen
@@ -2091,6 +2272,83 @@ parse_group:
     inc qword [pg_ncmp]
     cmp qword [pg_ncmp], MAX_COND
     ja .too_long
+    mov dword [pg_not], 0
+.nots:
+    CUR
+    cmp eax, TK_NOT
+    jne .first
+    xor dword [pg_not], 2
+    or dword [pg_not], 1
+    inc r13
+    jmp .nots
+.first:
+    test dword [pg_not], 1
+    jnz .single
+    call .scan
+    jnz .operand
+.single:
+    ; satu nilai, boleh tanpa perbandingan
+    push r13
+    call parse_value
+    mov [pg_ops], eax
+    mov qword [pg_nops], 1
+    pop rdx
+    CUR
+    cmp eax, TK_COLON
+    je .lone
+    cmp eax, TK_AND
+    je .lone
+    cmp eax, TK_OR
+    je .lone
+    cmp eax, TK_NL
+    jne .compare
+.lone:
+    mov ecx, VK_CMP
+    xor r8d, r8d
+    mov r9d, CMP_IS | CMP_LONE
+    cmp dword [pg_not], 2
+    jb .lone_go
+    mov r9d, CMP_ISNOT | CMP_LONE
+.lone_go:
+    mov eax, [pg_ops]
+    jmp new_pair
+; dari sini sampai ujung kondisinya (atau not berikutnya) ada perbandingan? ZF = ga ada
+.scan:
+    mov rcx, r13
+    cmp rcx, [pg_lone]
+    jb .scan_none
+.scan_l:
+    mov rax, rcx
+    shl rax, 4
+    movzx eax, word [r12 + rax]
+    inc rcx
+    cmp eax, TK_IS
+    je .scan_yes
+    cmp eax, TK_ISNOT
+    je .scan_yes
+    cmp eax, TK_LT
+    je .scan_yes
+    cmp eax, TK_GT
+    je .scan_yes
+    cmp eax, TK_LE
+    je .scan_yes
+    cmp eax, TK_GE
+    je .scan_yes
+    cmp eax, TK_NOT
+    je .scan_end
+    cmp eax, TK_COLON
+    je .scan_end
+    cmp eax, TK_NL
+    je .scan_end
+    cmp eax, TK_EOF
+    jne .scan_l
+.scan_end:
+    mov [pg_lone], rcx
+.scan_none:
+    xor eax, eax
+.scan_yes:
+    test eax, eax
+    ret
 .operand:
     mov rax, [pg_nops]
     cmp rax, MAX_OR
@@ -2141,9 +2399,23 @@ parse_group:
 .while_cmp:
     SYNERR s_exp_cmp_w
 .have_op:
+    cmp dword [pg_not], 2
+    jb .op_ok
+    ; is <-> isnot, < <-> >=, > <-> <=
+    lea ecx, [r9d - 1]
+    mov r9d, 0x345612
+    shl ecx, 2
+    shr r9d, cl
+    and r9d, 15
+.op_ok:
     mov [pg_op], r9d
     mov [pg_tok], r13d
     inc r13
+    CUR
+    cmp eax, TK_NOT
+    jne .rhs
+    SYNERR s_is_not
+.rhs:
     mov [pg_rtok], r13d
     mov eax, [g_ncall]
     mov [pg_rcall], eax
@@ -2169,6 +2441,12 @@ parse_group:
     mov eax, [rdx + rsi * 4]
     mov r8d, [pg_rhs]
     mov r9d, [pg_op]
+    lea eax, [esi + 1]
+    cmp rax, [pg_nops]
+    je .cmp_own
+    or r9d, CMP_SHARE
+.cmp_own:
+    mov eax, [rdx + rsi * 4]
     mov edx, [pg_tok]
     mov ecx, VK_CMP
     call new_pair
@@ -2207,6 +2485,11 @@ parse_group:
 .chain_done:
     call .flush_and
     mov eax, [pg_oracc]
+    cmp qword [pg_nops], 1
+    je .chain_r
+    PART rcx, eax
+    mov byte [rcx + V_NEG], 1       ; satu kelompok, dipake sema
+.chain_r:
     ret
 .flush_and:
     mov eax, [pg_and]

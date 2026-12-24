@@ -38,6 +38,8 @@ fu_save  resd 1                 ; register yang disimpen fungsi ini
 fu_frm   resd 1                 ; stack buat nilai yang ga kebagian register
 fu_reg   resd 1                 ; teks sama array yang disalin ke stack: alamat, panjang
 fu_regn  resd 1
+fu_str   resd 1                 ; bagian teksnya, kalo ada yang disambung: alamat, panjang
+fu_strn  resd 1
 ; tinggal satu panggilan ke dirinya sendiri: ga usah call / ret. yang masih dipake ditaruh di stack,
 ; terus lompat ke awal. pas return: stacknya udah balik ke dasar berarti beneran selesai, kalo belum
 ; lompat ke belakang panggilannya
@@ -460,6 +462,20 @@ FUNC fn_frame
     add eax, [r12 + FN_REGN]
 .regn:
     mov [fu_regn], eax
+    mov dword [fu_strn], 0
+    test eax, eax
+    jz .strn
+    cmp dword [g_join], 0
+    je .strn
+    mov ecx, [r12 + FN_STRS]
+    mov edx, ecx
+    add edx, [data_va]
+    mov [fu_str], edx
+    sub ecx, [r12 + FN_REG]
+    mov edx, eax
+    sub edx, ecx
+    mov [fu_strn], edx
+.strn:
     mov dword [fu_own], 0
     test eax, eax
     jnz .full
@@ -631,6 +647,7 @@ FUNC fn_body, 8
     mov [rax + N_C], ecx
     mov ecx, [rbx + PR_TOK]
     mov [rax + N_D], ecx
+    mov word [rax + N_AUX], 1
     jmp .par
 .kind_n:
     inc dword [L(0)]
@@ -657,6 +674,7 @@ FUNC fn_body, 8
     mov [rax + N_D], esi
     mov ecx, [r12 + FN_OUT]
     mov [rax + N_C], ecx
+    mov word [rax + N_AUX], 1
 .out:
     mov ecx, O_RET
     call nd_new
@@ -852,6 +870,7 @@ FUNC b_call, 80
     call nd_new
     mov [rax + N_C], edi
     mov [rax + N_D], ebx
+    mov word [rax + N_AUX], 1
     jmp .move
 .move_lit:
     neg ebx

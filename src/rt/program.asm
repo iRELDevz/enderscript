@@ -191,6 +191,11 @@ p_dec    equ PST(104)           ; huruf yang bytenya baru dateng sebagian + sisa
 p_need   equ PST(108)
 %define S_SLIM 112              ; (ditulis kode yang dihasilin) rekursi: stack ga boleh lewat sini
 %define S_HASV 120              ; hasil ngecek avx2, buat fungsi yang ada simdnya
+%define S_LINE 52
+%define S_COUNT 232             ; berapa kali diulang, buat p_repeat
+%define S_PAT  64
+p_free   equ PST(128)           ; tempat teks yang kosong, satu daftar tiap kelas (sampai 232)
+p_count  equ PST(S_COUNT)
 p_out    equ PST(0x100)
 p_rd     equ PST(0x10200)
 p_wide   equ PST(0x20300)       ; teks utf-16 buat konsol windows
@@ -203,6 +208,9 @@ pc_dig   equ PL(pt_digits)
 pc_divz  equ PL(pt_divz)
 pc_index equ PL(pt_index)
 pc_big   equ PL(pt_big)
+pc_wide  equ PL(pt_wide)
+pc_step  equ PL(pt_step)
+pc_long  equ PL(pt_long)
 pc_nl    equ PL(pt_nl)
 %else
 %define pc_true  pt_true
@@ -212,6 +220,9 @@ pc_nl    equ PL(pt_nl)
 %define pc_divz  pt_divz
 %define pc_index pt_index
 %define pc_big   pt_big
+%define pc_wide  pt_wide
+%define pc_step  pt_step
+%define pc_long  pt_long
 %define pc_nl    pt_nl
 %endif
 
@@ -266,8 +277,14 @@ pt_divz  db "runtime error: division by zero on line "
 pt_divz_len equ $ - pt_divz
 pt_index db "runtime error: array index out of range on line "
 pt_index_len equ $ - pt_index
-pt_big   db "runtime error: too much input on line "
+pt_wide  db "runtime error: text is longer than 65535 bytes on line "
+pt_wide_len equ $ - pt_wide
+pt_big   db "runtime error: out of memory on line "
 pt_big_len equ $ - pt_big
+pt_step  db "runtime error: range step is 0 on line "
+pt_step_len equ $ - pt_step
+pt_long  db "runtime error: range is longer than 2147483647 on line "
+pt_long_len equ $ - pt_long
 pt_digits:
 %assign d 0
 %rep 100
@@ -282,10 +299,26 @@ CODE_AFTER_RODATA
     dd 0xA9400000 | (17 << 10) | (A_%2 << 5) | 16
     dd 0xA9000000 | (17 << 10) | (A_%1 << 5) | 16
 %endmacro
+%macro COPY64 2
+    %assign %%i 0
+    %rep 4
+    dd 0xA9400000 | %%i << 15 | (17 << 10) | (A_%2 << 5) | 16
+    dd 0xA9000000 | %%i << 15 | (17 << 10) | (A_%1 << 5) | 16
+    %assign %%i %%i + 2
+    %endrep
+%endmacro
 %else
 %macro COPY16 2
     movups xmm0, [%2]
     movups [%1], xmm0
+%endmacro
+%macro COPY64 2
+    %assign %%i 0
+    %rep 4
+    movups xmm0, [%2 + %%i]
+    movups [%1 + %%i], xmm0
+    %assign %%i %%i + 16
+    %endrep
 %endmacro
 %endif
 
@@ -544,6 +577,14 @@ p_div_zero:
     lea rcx, [pc_divz]
     mov eax, pt_divz_len
     jmp p_fail
+p_step:
+    lea rcx, [pc_step]
+    mov eax, pt_step_len
+    jmp p_fail
+p_long:
+    lea rcx, [pc_long]
+    mov eax, pt_long_len
+    jmp p_fail
 p_index:
     lea rcx, [pc_index]
     mov eax, pt_index_len
@@ -789,6 +830,362 @@ p_eq_yes:
 p_eq_no:
     xor eax, eax
     pop rbx
+    ret
+
+; ---- teks yang disambung. TX_OWN itu panjang yang muat di tempatnya. kalo bukan nol, isinya punya dia
+; sendiri: boleh ditambahin di situ juga, dan ga ada variabel lain yang nunjuk ke situ. yang udah ga
+; kepake masuk daftar kosong, jadi loop yang nyambung terus memorinya muter di situ-situ aja
+
+; eax = panjang + 15 (nyalinnya per 16 byte) -> edx = gede tempatnya, rcx = daftar kosongnya
+p_class:
+    lea rcx, [p_free]
+    mov edx, 32
+.l:
+    cmp edx, eax
+    jae .r
+    add edx, edx
+    add rcx, 8
+    jmp .l
+.r:
+    ret
+
+; tempat milik teks rcx dibalikin. rax rcx aman
+p_drop:
+    mov edx, [rcx + TX_OWN]
+    test edx, edx
+    jz .r
+    push rax
+    push rcx
+    push rbx
+    push rbx
+    mov dword [rcx + TX_OWN], 0
+    mov rbx, [rcx]
+    lea eax, [rdx + 15]
+    call p_class
+    mov rax, [rcx]
+    mov [rbx], rax
+    mov [rcx], rbx
+    pop rbx
+    pop rbx
+    pop rcx
+    pop rax
+.r:
+    ret
+
+; teks rbx dipindah ke tempat yang muat eax byte. rsi yang nunjuk ke isi lamanya ikut pindah
+p_room:
+    push rdi
+    add eax, 15
+    call p_class
+    mov rax, [rcx]
+    test rax, rax
+    jz .fresh
+    mov rdi, [rax]
+    mov [rcx], rdi
+.got:
+    sub edx, 15
+    cmp edx, TX_MAX
+    jbe .cap
+    mov edx, TX_MAX
+.cap:
+    push rdx
+    push rax
+    mov rdi, rax
+    mov rdx, [rbx]
+    mov ecx, [rbx + TX_LEN]
+    mov rax, rsi
+    sub rax, rdx
+    cmp rax, rcx
+    jae .copy
+    lea rsi, [rdi + rax]
+.copy:
+    test ecx, ecx
+    jz .copied
+.c:
+    COPY16 rdi, rdx
+    add rdi, 16
+    add rdx, 16
+    sub ecx, 16
+    ja .c
+.copied:
+    mov rcx, rbx
+    call p_drop
+    pop rax
+    pop rdx
+    mov [rbx], rax
+    mov [rbx + TX_OWN], edx
+    pop rdi
+    ret
+.fresh:
+    mov rax, [p_inpos]
+    add rax, 31
+    and rax, -32
+    lea rdi, [rax + rdx]
+    cmp rdi, [p_inend]
+    ja .chunk
+    mov [p_inpos], rdi
+    jmp .got
+.chunk:
+    call p_chunk
+    jmp .fresh
+
+; salin eax byte (minimal 1) dari rsi ke rdx, boleh kelebihan 15 byte. rax rcx rdx rsi rdi rusak
+p_copy:
+    cmp eax, 64
+    jb .c
+%ifndef CPU_ARM64
+    cmp eax, 2048
+    jae .big
+%endif
+.b:
+    COPY64 rdx, rsi
+    add rdx, 64
+    add rsi, 64
+    sub eax, 64
+    jz .r
+    cmp eax, 64
+    jae .b
+.c:
+    COPY16 rdx, rsi
+    add rdx, 16
+    add rsi, 16
+    sub eax, 16
+    ja .c
+.r:
+    ret
+%ifndef CPU_ARM64
+.big:
+    mov ecx, eax
+    mov rdi, rdx
+    rep movsb
+    ret
+%endif
+
+; rcx = teks tujuan, rdx = asalnya
+p_own:
+    cmp dword [rdx + TX_OWN], 0
+    jne .copy
+    mov eax, [rdx + TX_LEN]
+    mov rdx, [rdx]
+; rcx = tujuan, rdx = isi yang ga bakal berubah (0 = null), eax = panjangnya
+p_take:
+    cmp dword [rcx + TX_OWN], 0
+    jne .has
+.put:
+    mov [rcx], rdx
+    mov [rcx + TX_LEN], eax
+    ret
+.has:
+    test rdx, rdx
+    jz .drop
+    cmp eax, 16
+    ja .drop
+    ; pendek: tempatnya dipake terus, siapa tau ditambahin lagi
+    mov [rcx + TX_LEN], eax
+    mov rcx, [rcx]
+    COPY16 rcx, rdx
+    ret
+.drop:
+    push rdx
+    push rdx
+    call p_drop
+    pop rdx
+    pop rdx
+    jmp .put
+p_own.copy:
+    cmp rcx, rdx
+    je p_drop.r
+    mov dword [rcx + TX_LEN], 0
+; rcx = teks yang ditambahin, rdx = tambahannya
+p_join_var:
+    mov eax, [rdx + TX_LEN]
+    mov rdx, [rdx]
+; rcx = teks yang ditambahin, rdx = isi tambahannya, eax = panjangnya
+p_join:
+    push rbx
+    push rsi
+    push rdi
+    mov rbx, rcx
+    mov rsi, rdx
+    mov edx, [rbx + TX_LEN]
+    add eax, edx
+    mov ecx, [rbx + TX_OWN]
+    test ecx, ecx
+    jz .grow
+    cmp eax, ecx
+    ja .grow
+.fit:
+    mov edx, [rbx + TX_LEN]
+    mov [rbx + TX_LEN], eax
+    sub eax, edx
+    jz .r
+    add rdx, [rbx]
+    call p_copy
+.r:
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+.grow:
+    call p_need_room
+    jmp .fit
+
+; tempat teks rbx dilegain sampai muat eax byte, atau error kalo kepanjangan. rax aman
+p_need_room:
+    cmp eax, TX_MAX
+    ja .long
+    push rax
+    call p_room
+    pop rax
+    ret
+.long:
+    mov edx, [p_line]
+    lea rcx, [pc_wide]
+    mov eax, pt_wide_len
+    jmp p_fail
+
+; rcx = teks yang ditambahin, rdx = tambahannya, diulang sebanyak p_count
+p_repeat_var:
+    mov eax, [rdx + TX_LEN]
+    mov rdx, [rdx]
+; rcx = teks yang ditambahin, rdx = isi tambahannya, eax = panjangnya
+p_repeat:
+    push rbx
+    push rsi
+    push rdi
+    mov rbx, rcx
+    mov ecx, [p_count]
+    cmp ecx, 0
+    jle p_join.r
+    mov rsi, rdx
+    ; totalnya. dua-duanya di bawah 65536 jadi muat 32 bit
+    mov edx, eax
+    test eax, eax
+    jz .total
+    cmp ecx, TX_MAX
+    ja p_need_room.long
+    imul edx, ecx
+    cmp edx, TX_MAX
+    ja p_need_room.long
+.total:
+    push rdx
+    push rax
+    mov eax, [rbx + TX_LEN]
+    add eax, edx
+    cmp dword [rbx + TX_OWN], 0
+    je .grow
+    cmp eax, [rbx + TX_OWN]
+    jbe .fit
+.grow:
+    call p_need_room
+.fit:
+    mov edx, [rbx + TX_LEN]
+    mov [rbx + TX_LEN], eax
+    add rdx, [rbx]
+    pop rax
+    pop rcx                     ; semuanya yang mau diisi
+    test ecx, ecx
+    jz p_join.r
+    ; yang pertama dari tambahannya, sisanya dilipatgandain dari yang udah keisi
+    push rcx
+    push rdx
+    push rax
+    call p_copy
+.l:
+    pop rax                     ; yang udah keisi
+    pop rsi
+    pop rcx
+    mov edx, ecx
+    sub edx, eax
+    jz p_join.r
+    push rcx
+    push rsi
+    lea ecx, [rax + rax]
+    cmp edx, eax
+    jbe .last
+    push rcx
+    mov ecx, eax
+    lea rdx, [rsi + rcx]
+    call p_copy
+    jmp .l
+.last:
+    lea ecx, [rax + rdx]
+    push rcx
+    mov ecx, eax
+    mov eax, edx
+    lea rdx, [rsi + rcx]
+    call p_copy
+    jmp .l
+
+; isi teks rcx sama rdx dituker
+p_swap:
+    push rbx
+    mov rax, [rcx]
+    mov rbx, [rdx]
+    mov [rcx], rbx
+    mov [rdx], rax
+    mov eax, [rcx + TX_LEN]
+    mov ebx, [rdx + TX_LEN]
+    mov [rcx + TX_LEN], ebx
+    mov [rdx + TX_LEN], eax
+    mov eax, [rcx + TX_OWN]
+    mov ebx, [rdx + TX_OWN]
+    mov [rcx + TX_OWN], ebx
+    mov [rdx + TX_OWN], eax
+    pop rbx
+    ret
+
+; semua teks di rcx sepanjang rdx byte diisi teks rax
+p_own_all:
+    push rbx
+    push rsi
+    mov ebx, edx
+    add rbx, rcx
+    mov rsi, rax
+.l:
+    push rcx
+    push rcx
+    mov rdx, rsi
+    call p_own
+    pop rcx
+    pop rcx
+    add rcx, 16
+    cmp rcx, rbx
+    jb .l
+    pop rsi
+    pop rbx
+    ret
+
+; tempat milik semua teks di rcx sepanjang rdx byte dibalikin. rax aman
+p_shed:
+    push rbx
+    push rbx
+    mov ebx, edx
+    add rbx, rcx
+.l:
+    call p_drop
+    add rcx, 16
+    cmp rcx, rbx
+    jb .l
+    pop rbx
+    pop rbx
+    ret
+
+; sama kayak p_input_str, tapi tempat lamanya dibalikin dulu
+p_own_input:
+    push rdx
+    push rdx
+    call p_drop
+    pop rdx
+    pop rdx
+    jmp p_input_str
+
+; cetak teks rcx, null ga nyetak apa-apa
+p_say:
+    mov edx, [rcx + TX_LEN]
+    mov rcx, [rcx]
+    test edx, edx
+    jnz p_text
     ret
 
 ; isi array: rcx = tujuan (kelipatan 16), rdx = byte (> 0, dibuletin ke 16), eax = pola 4 byte
