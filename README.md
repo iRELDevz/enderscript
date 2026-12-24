@@ -18,7 +18,7 @@ EnderScript compiles straight to machine code, with no interpreter, VM, garbage 
 The compiler applies optimizations aimed at loops and arithmetic. All of them come from one shared source, so every target gets the same ones:
 
 - Loops run up to 32 iterations at a time with SIMD, including outer loops such as in matrix multiplication. On x64 and x86 the program carries both an AVX2 and an SSE2 version and picks one when it starts. ARM64 uses NEON.
-- Loops made only of adds and multiplies become a formula, and an inner loop that always gives the same result runs once.
+- Loops made only of adds and multiplies become a formula, and an inner loop that always gives the same result runs once. An outer loop that only adds to the same array elements every round becomes a single pass over the array.
 - Loops are unrolled to match the pattern of `i % m`, so most of the `if`s in the body disappear.
 - Value ranges are tracked through loops and conditions. Array index checks, sign handling, and branches that can never happen are dropped. When the index moves steadily, the check happens once before the loop.
 - Arrays whose values fit are stored in 1 or 2 bytes per element.
@@ -54,7 +54,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Small
 
-- The compiler is a single file: 176 KB for Windows x64, 250 KB for x86, and 232 KB for ARM64.
+- The compiler is a single file: 186 KB for Windows x64, 263 KB for x86, and 245 KB for ARM64.
 - The program `print>>"halo"` becomes a 4 KB exe.
 
 ### Easy to remember
@@ -469,7 +469,7 @@ EnderScript itu bahasa yang langsung di-compile jadi machine code. ga ada interp
 compilernya punya optimasi yang ngincer loop sama hitung-hitungan. semuanya dari satu sumber yang dipake bareng, jadi tiap target dapet yang sama:
 
 - loop jalan sampe 32 putaran sekaligus pake SIMD, loop luar kayak di perkalian matriks juga bisa. di x64 sama x86 programnya bawa versi AVX2 sama SSE2, dipilih sendiri pas mulai jalan. arm64 pake NEON.
-- loop yang isinya cuma tambah sama kali jadi rumus, loop dalam yang hasilnya selalu sama cukup jalan sekali.
+- loop yang isinya cuma tambah sama kali jadi rumus, loop dalam yang hasilnya selalu sama cukup jalan sekali. loop luar yang tiap putaran cuma nambahin ke elemen array yang itu-itu juga cukup ngelewatin array-nya sekali.
 - loop dibuka ngikutin pola `i % m`, jadi kebanyakan `if` di badannya ilang.
 - jangkauan nilai dilacak lewat loop sama kondisi. cek index array, urusan tanda, sama cabang yang ga mungkin kejadian dibuang. kalo index-nya jalan teratur, ceknya cukup sekali sebelum loop.
 - array yang isinya muat disimpen 1 atau 2 byte per elemen.
@@ -505,7 +505,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### kecil
 
-- compilernya cuma satu file: 176 KB buat windows x64, 250 KB buat x86, 232 KB buat arm64.
+- compilernya cuma satu file: 186 KB buat windows x64, 263 KB buat x86, 245 KB buat arm64.
 - program `print>>"halo"` jadinya exe 4 KB.
 
 ### gampang diinget
@@ -920,7 +920,7 @@ EnderScript はインタプリタ、VM、ガベージコレクタ、大きなラ
 コンパイラはループと算術に的を絞った最適化を行います。すべて共通の 1 つのソースから来るため、どのターゲットでも同じ最適化が使われます:
 
 - SIMD でループを最大 32 反復までまとめて実行します。行列の積のような外側のループにも対応します。x64 と x86 のプログラムは AVX2 版と SSE2 版の両方を持ち、起動時に選びます。ARM64 では NEON を使います。
-- 加算と乗算だけのループは式に置き換えます。毎回同じ結果になる内側のループは 1 回だけ実行します。
+- 加算と乗算だけのループは式に置き換えます。毎回同じ結果になる内側のループは 1 回だけ実行します。毎回同じ配列要素に加算するだけの外側のループは、配列を 1 回通るだけになります。
 - `i % m` のパターンに合わせてループを展開し、本体の `if` のほとんどを取り除きます。
 - 値の範囲をループと条件を通して追跡し、配列インデックスのチェック、符号の処理、起こり得ない分岐を省きます。インデックスが規則的に進む場合、チェックはループの前の 1 回だけです。
 - 値が収まる配列は 1 要素あたり 1 または 2 バイトで格納します。
@@ -956,7 +956,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 176 KB、x86 版 250 KB、ARM64 版 232 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 186 KB、x86 版 263 KB、ARM64 版 245 KB。
 - `print>>"halo"` のプログラムは 4 KB の exe になります。
 
 ### 覚えやすい構文
@@ -1371,7 +1371,7 @@ EnderScript 直接编译为机器码，没有解释器、虚拟机、垃圾回�
 编译器的优化主要针对循环和算术。所有优化都来自同一份共用源码，因此每个目标平台得到的优化完全相同:
 
 - 用 SIMD 一次最多执行 32 次迭代，矩阵乘法那样的外层循环也可以。x64 和 x86 的程序同时带有 AVX2 和 SSE2 两个版本，启动时自动选择。ARM64 使用 NEON。
-- 只有加法和乘法的循环会变成公式，结果始终相同的内层循环只执行一次。
+- 只有加法和乘法的循环会变成公式，结果始终相同的内层循环只执行一次。每轮只对相同数组元素做加法的外层循环，只需遍历数组一次。
 - 按 `i % m` 的规律展开循环，循环体中的大部分 `if` 会消失。
 - 沿着循环和条件跟踪数值范围，去掉数组下标检查、符号处理和不可能发生的分支。下标有规律地变化时，只在循环前检查一次。
 - 值放得下的数组每个元素只用 1 或 2 字节存储。
@@ -1407,7 +1407,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 176 KB，x86 版 250 KB，ARM64 版 232 KB。
+- 编译器只有一个文件: Windows x64 版 186 KB，x86 版 263 KB，ARM64 版 245 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 4 KB。
 
 ### 语法好记
