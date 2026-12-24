@@ -93,4 +93,5 @@ CODE
     align 512, db 0
 %endif
 TEXT_FILE equ $ - text_start
+times -((HEAD_SIZE + TEXT_FILE) / (TEXT_MAX + 1)) db 0  ; TEXT_MAX (os/image.inc) kurang gede
 BSS_SIZE equ bss_e%[BSS_N] - bss_e0
