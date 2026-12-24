@@ -1220,6 +1220,11 @@ FUNC loop_core, 176
     mov ecx, edx
     xor edx, edx
     call rg_open
+    ND rcx, eax
+    mov eax, [L(0)]
+    mov [rcx + RG_S0], eax
+    mov eax, [L(4)]
+    mov [rcx + RG_S1], eax
     ; phi buat tiap variabel yang berubah di dalam, sesudahnya nomor tebakan jangkauannya
     ; (yang ngikutin counter ga butuh phi: phi-nya 0, terus nilai di kepala putaran sama nilai awalnya)
     mov ecx, [rbx + CF_N]

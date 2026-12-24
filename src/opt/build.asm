@@ -909,6 +909,9 @@ FUNC b_expr, 16
     MK O_LOAD, eax, 0, [rbx + V_DATA]
     jmp .r
 .op:
+    movzx r12d, byte [rbx + V_NEG]
+    cmp r12d, OP_TOINT
+    jae .conv
     cmp byte [rbx + V_TYPE], TY_FLOAT
     je .fop
     mov ecx, [rbx + V_DATA]
@@ -945,6 +948,110 @@ FUNC b_expr, 16
 .neg:
     MK O_NEG, esi, 0, 0
     jmp .r
+    ; int(x), float(x), teks.len, random(a, b)
+.conv:
+    mov esi, [rbx + V_DATA]
+    cmp r12d, OP_RAND
+    je .rand
+    PART rax, esi
+    cmp byte [rax + V_TYPE], TY_STR
+    je .text
+    mov ecx, esi
+    call b_expr
+    cmp r12d, OP_TOINT
+    je .to_int
+    call to_flt
+    jmp .r
+.to_int:
+    MK O_F2I, eax, 0, 0
+    jmp .r
+.text:
+    mov r15d, [tmp_str]
+    mov ecx, esi
+    call b_str
+    mov r13d, eax
+    mov r14d, edx
+    test r8d, r8d
+    jz .in_mem
+    ; teks konstan: ditaruh dulu di tempat sementara
+    call tmp_new
+    mov r14d, eax
+    xor r13d, r13d
+    xor ecx, ecx
+    mov edx, eax
+    mov r8d, esi
+    call b_strset
+.in_mem:
+    mov [tmp_str], r15d
+    ; teksnya ga berubah di dalam loop: bacanya cukup sekali, sebelum loopnya
+    push qword [ins_at]
+    push qword [rg_cur]
+    test r13d, r13d
+    jnz .read
+    mov ecx, r14d
+    call tx_home
+    test eax, eax
+    jz .read
+    mov esi, eax
+    mov ecx, eax
+    call before_loop
+    mov [ins_at], eax
+    ND rcx, esi
+    mov eax, [rcx + N_RG]
+    mov [rg_cur], eax
+.read:
+    mov ecx, O_STREQ
+    call nd_new
+    pop rcx
+    mov [rg_cur], ecx
+    pop rcx
+    mov [ins_at], ecx
+    mov [rax + N_A], r13d
+    mov [rax + N_C], r14d
+    lea ecx, [r12d + SQ_INT - OP_TOINT]
+    mov [rax + N_AUX], cx
+    cmp r12d, OP_TOINT
+    je .got
+    cmp r12d, OP_SLEN
+    je .len
+    mov byte [rax + N_FL], FL_FLT
+    jmp .got
+.len:
+    mov dword [rax + N_LO], 0
+    mov dword [rax + N_HI], TX_MAX
+.got:
+    mov eax, edx
+    jmp .r
+.rand:
+    mov ecx, esi
+    call b_expr
+    mov esi, eax
+    mov ecx, [rbx + V_DATA + 4]
+    call b_expr
+    mov edi, eax
+    mov ecx, O_INPUT
+    call nd_new
+    mov word [rax + N_AUX], 3
+    mov [rax + N_A], esi
+    mov [rax + N_B], edi
+    ; hasilnya selalu di antara dua-duanya
+    ND rsi, esi
+    ND rdi, edi
+    mov ecx, [rsi + N_LO]
+    mov r8d, [rdi + N_LO]
+    cmp ecx, r8d
+    jle .lo
+    mov ecx, r8d
+.lo:
+    mov [rax + N_LO], ecx
+    mov ecx, [rsi + N_HI]
+    mov r8d, [rdi + N_HI]
+    cmp ecx, r8d
+    jge .hi
+    mov ecx, r8d
+.hi:
+    mov [rax + N_HI], ecx
+    jmp .got
 .range:
     PART rcx, [rbx + V_DATA + 4]
     mov edx, [rcx + V_DATA + 4]
@@ -1253,6 +1360,130 @@ is_join:
     cmp word [rax + V_KIND], VK_EXPR | OP_JOIN << 8
     ret
 
+BSS
+tw_head resq 1                  ; per variabel teks: pengisi terakhirnya (1 + statement). -1 = diisi dari fungsi juga
+tw_next resq 1                  ; per statement: pengisi sebelumnya
+CODE
+
+; catet statement mana aja yang ngisi tiap variabel teks
+FUNC tx_scan
+    mov ecx, dword [g_nvars]
+    lea ecx, [rcx * 4 + 16]
+    call mem_alloc
+    mov [tw_head], rax
+    mov ecx, dword [g_nstmt]
+    lea ecx, [rcx * 4 + 16]
+    call mem_alloc
+    mov [tw_next], rax
+    xor esi, esi
+    xor edi, edi                    ; lagi di badan fungsi: 1 + nomor statement def-nya
+    xor r12d, r12d                  ; sampai sini
+.l:
+    cmp esi, dword [g_nstmt]
+    jae .r
+    cmp esi, r12d
+    jb .in
+    xor edi, edi
+.in:
+    STMT rbx, esi
+    movzx eax, word [rbx + S_KIND]
+    cmp eax, SK_DEF
+    je .def
+    cmp eax, SK_DECL
+    je .w
+    cmp eax, SK_ASSIGN
+    je .w
+    cmp eax, SK_INPUT
+    jne .n
+.w:
+    mov ecx, [rbx + S_VAR]
+    cmp ecx, dword [g_nvars]
+    jae .n
+    VARP rdx, ecx
+    cmp word [rdx + VR_TYPE], TY_STR
+    jne .n
+    mov rax, [tw_head]
+    lea rax, [rax + rcx * 4]
+    cmp dword [rdx + VR_FN], 0
+    jne .own
+    test edi, edi
+    jnz .far
+.own:
+    mov ecx, [rax]
+    cmp ecx, -1
+    je .n
+    mov rdx, [tw_next]
+    mov [rdx + rsi * 4], ecx
+    lea ecx, [rsi + 1]
+    mov [rax], ecx
+    jmp .n
+.far:
+    mov dword [rax], -1
+.n:
+    inc esi
+    jmp .l
+.def:
+    mov edi, 1
+    mov r12d, [rbx + S_PIECES]
+    jmp .n
+.r:
+    ENDF
+
+; teks ecx dibaca di sini: marker loop paling luar yang ga ngubah isinya -> eax, 0 = ga ada
+FUNC tx_home
+    xor r12d, r12d
+    cmp ecx, dword [g_nvars]
+    jae .r
+    VARP rbx, ecx
+    mov rax, [tw_head]
+    mov r13d, [rax + rcx * 4]
+    cmp r13d, -1
+    je .r
+    mov r14d, 200
+    mov esi, [rg_cur]
+.up:
+    ND rdi, esi
+    cmp dword [rdi + RG_LOOP], 0
+    je .par
+    mov ecx, [rdi + RG_S0]
+    mov edx, [rdi + RG_S1]
+    ; punya fungsi: loop yang di luar fungsinya ga keitung
+    mov eax, [rbx + VR_FN]
+    test eax, eax
+    jz .list
+    dec eax
+    FNP rax, eax
+    mov eax, [rax + FN_STMT]
+    cmp ecx, eax
+    jbe .r
+    STMT rax, eax
+    cmp ecx, [rax + S_PIECES]
+    jae .r
+.list:
+    mov eax, r13d
+.w:
+    test eax, eax
+    jz .free
+    dec eax
+    cmp eax, ecx
+    jb .free
+    cmp eax, edx
+    jb .r
+    dec r14d
+    js .r
+    mov r8, [tw_next]
+    mov eax, [r8 + rax * 4]
+    jmp .w
+.free:
+    mov r12d, [rdi + RG_LOOP]
+.par:
+    mov esi, [rdi + RG_PAR]
+    test esi, esi
+    jnz .up
+.r:
+    mov eax, r12d
+    ENDF
+
 ; sambungan node r8d disusun langsung di teks (ecx = index, edx = variabel)
 FUNC b_join, 8
     mov esi, ecx
@@ -1378,8 +1609,25 @@ FUNC join_safe
     ret
 ; node ecx ga baca variabel edi? nz kalo iya
 .reads:
-    call is_join
-    jne .leaf
+    PART rax, ecx
+    movzx edx, byte [rax + V_KIND]
+    cmp edx, VK_EXPR
+    je .both
+    cmp edx, VK_ELEM
+    je .elem
+    cmp edx, VK_VAR
+    jne .free
+    cmp [rax + V_DATA], edi
+    ret
+    ; indexnya bisa baca teks juga: t[s.len]
+.elem:
+    cmp [rax + V_DATA], edi
+    je .rd_r
+    mov ecx, [rax + V_DATA + 4]
+    jmp .reads
+.both:
+    cmp byte [rax + V_NEG], OP_NEG
+    je .one
     push rcx
     push rcx
     mov ecx, [rax + V_DATA]
@@ -1390,12 +1638,9 @@ FUNC join_safe
     PART rax, ecx
     mov ecx, [rax + V_DATA + 4]
     jmp .reads
-.leaf:
-    cmp byte [rax + V_KIND], VK_STR
-    je .free
-    cmp [rax + V_DATA], edi
-    jne .free
-    cmp eax, eax
+.one:
+    mov ecx, [rax + V_DATA]
+    jmp .reads
 .rd_r:
     ret
 .free:
@@ -1818,6 +2063,8 @@ FUNC cond_cost, 16
     je .div
     cmp eax, OP_NEG
     je .one
+    cmp eax, OP_RAND
+    je .bad
     jmp .two
 .div:
     PART rcx, [rbx + V_DATA + 4]

@@ -194,6 +194,7 @@ p_need   equ PST(108)
 %define S_LINE 52
 %define S_COUNT 232             ; berapa kali diulang, buat p_repeat
 %define S_PAT  64
+p_seed   equ PST(240)           ; isi pengacak angka
 p_free   equ PST(128)           ; tempat teks yang kosong, satu daftar tiap kelas (sampai 232)
 p_count  equ PST(S_COUNT)
 p_out    equ PST(0x100)
@@ -1560,6 +1561,11 @@ tp_end:
     align 16, db 0
 %endif
 tf_end:
+%include "rt/extra.asm"
+%ifdef CPU_ARM64
+    align 16, db 0
+%endif
+tx_end:
 CODE_AFTER_RODATA
 %define IATP iat_
 %define VSB vsb

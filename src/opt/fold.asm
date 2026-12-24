@@ -586,11 +586,17 @@ FUNC lf_same
     jne .r
     cmp byte [rbx + V_NEG], OP_NEG
     je .r
+    cmp byte [rbx + V_NEG], OP_RAND
+    je .differ
 .right:
     mov ecx, [rbx + V_DATA + 4]
     mov edx, [rsi + V_DATA + 4]
     call lf_same
 .r:
+    ENDF
+.differ:
+    mov eax, 1
+    test eax, eax
     ENDF
 
 ; statement rbx: a[index] = a[index] + angka? angkanya dijumlahin. eax = -1 kalo ga bisa

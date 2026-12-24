@@ -58,10 +58,12 @@
 %define TK_RETURN   54
 %define TK_WHILE    55
 %define TK_NOT      56
-; urutannya sama kayak OP_ADD, OP_SUB, OP_MUL
+; urutannya sama kayak OP_ADD .. OP_MOD
 %define TK_ADDEQ    57
 %define TK_SUBEQ    58
 %define TK_MULEQ    59
+%define TK_DIVEQ    60
+%define TK_MODEQ    61
 
 %define T_KIND      0
 %define T_COL       2
@@ -247,6 +249,11 @@
 %define OP_RANGE    7         ; banyak putaran range(a, b, c): kiri a, kanan OP_PAIR
 %define OP_PAIR     8         ; b, c
 %define OP_JOIN     9         ; + antar teks: disambung. dibikin sema dari OP_ADD
+; dari sini operand kanannya kosong (angka 0), kecuali OP_RAND
+%define OP_TOINT    10        ; int(x)
+%define OP_TOFLT    11        ; float(x)
+%define OP_SLEN     12        ; banyak huruf teks
+%define OP_RAND     13        ; random(a, b), dibikin sema dari VK_CALL
 
 %define NO_TOKEN    0xFFFFFFFF
 %define NO_EXPR     0xFFFFFFFF

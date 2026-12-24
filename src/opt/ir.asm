@@ -589,6 +589,54 @@ range_of:
     mov eax, [rax]
     jmp .set
 
+; edx:eax = isi double -> eax = int-nya, dibuletin ke arah nol. kelewatan: mentok, nan: 0
+flt_int:
+    push rbx
+    mov ebx, edx
+    mov ecx, edx
+    shr ecx, 20
+    and ecx, 0x7FF
+    sub ecx, 1023
+    js .zero
+    cmp ecx, 31
+    jae .big
+    and edx, 0xFFFFF
+    or edx, 0x100000
+    sub ecx, 20
+    ja .wide
+    neg ecx
+    shr edx, cl
+    jmp .got
+.wide:
+    shl edx, cl
+    neg ecx
+    add ecx, 32
+    shr eax, cl
+    or edx, eax
+.got:
+    mov eax, edx
+    test ebx, ebx
+    jns .r
+    neg eax
+    jmp .r
+.big:
+    and edx, 0xFFFFF
+    or edx, eax
+    test edx, edx
+    jz .sat
+    cmp ecx, 1024
+    je .zero
+.sat:
+    mov eax, ebx
+    shr eax, 31
+    add eax, INT_MAX
+    jmp .r
+.zero:
+    xor eax, eax
+.r:
+    pop rbx
+    ret
+
 ; op pecahan r12d dengan operand konstan rsi, rdi, kondisi ebx -> [ff_val], atau eax kalo perbandingan
 fold_float:
 %ifdef CPU_ARM64
@@ -881,7 +929,7 @@ FUNC mk_r, 32
     mov edi, r14d
     add rdi, [ir]
     lea eax, [r12d - O_FADD]
-    cmp eax, O_FCMP - O_FADD
+    cmp eax, O_F2I - O_FADD
     jbe .float
     cmp r12d, O_SEL
     jne .not_fsel
@@ -2284,6 +2332,8 @@ FUNC mk_r, 32
     call range_meet
     cmp r12d, O_I2F
     je .f_i2f
+    cmp r12d, O_F2I
+    je .f_f2i
 %ifndef CPU_ARM64
     cmp r12d, O_FNEG
     jne .f_go
@@ -2318,6 +2368,19 @@ FUNC mk_r, 32
     cmp byte [rsi + N_OP], O_CONST
     je .f_fold
     jmp .gvn
+.f_f2i:
+    ; int yang tadinya dijadiin pecahan: ya balik lagi
+    mov eax, [rsi + N_A]
+    cmp byte [rsi + N_OP], O_I2F
+    je .wrap
+    cmp byte [rsi + N_OP], O_FCONST
+    jne .gvn
+    mov eax, [rsi + N_C]
+    mov edx, [rsi + N_D]
+    call flt_int
+    mov ecx, eax
+    call mk_const
+    jmp .ret
 .f_left:
     ; konstanta di kanan
     cmp r12d, O_FADD

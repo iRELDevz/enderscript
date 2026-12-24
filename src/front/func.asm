@@ -487,6 +487,11 @@ FUNC fn_guess
     je .call
     cmp ecx, VK_EXPR
     jne .int
+    movzx ecx, byte [r15 + V_NEG]
+    cmp ecx, OP_TOFLT
+    je .r                           ; (eax masih TY_FLOAT)
+    cmp ecx, OP_TOINT
+    jae .int
     ; salah satunya teks: hasilnya teks. salah satunya float: float. selain itu int
     mov ecx, [r15 + V_DATA]
     mov edx, r12d

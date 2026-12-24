@@ -1277,9 +1277,14 @@ cpu_info:
     mov dword [ci_out], 0
     cmp eax, O_INPUT
     jne .call
+    cmp byte [rbx + N_AUX], 3
+    je .rand
     cmp byte [rbx + N_AUX], 2
     jne .call
     mov dword [ci_late], R_FCALL
+    ret
+.rand:
+    mov dword [ci_late], R_ACD
     ret
     ; modal yang lewat register: registernya jangan dipake dulu sebelum diambil
 .param:
@@ -1700,6 +1705,8 @@ FUNC c_value, 16
     je .cmp
     cmp eax, O_FCMP
     je .cmp_set
+    cmp eax, O_F2I
+    je .f2i
     cmp eax, O_SEL
     je .sel
     cmp eax, O_LOAD
@@ -1729,8 +1736,14 @@ FUNC c_value, 16
 .flt:
     cmp byte [rbx + N_OP], O_INPUT
     je .input
+    mov esi, [rbx + N_A]
+    cmp byte [rbx + N_OP], O_STREQ
+    je .streq_one
     call f_value
     jmp .r
+.f2i:
+    call f_to_int
+    jmp .store
 
 %ifdef CPU_X64
 .recip:
@@ -2364,6 +2377,8 @@ FUNC c_value, 16
 .input:
     cmp byte [rbx + N_AUX], 2
     je .fn
+    cmp byte [rbx + N_AUX], 3
+    je .rand
     mov ecx, 2
     mov edx, [rbx + N_D]
     call mov_ri
@@ -2383,6 +2398,35 @@ FUNC c_value, 16
     mov edx, VEC0
     call f_set
     jmp .r
+
+.rand:
+    ; batasnya boleh ketuker, jadi yang udah pas di ecx / edx dibiarin
+    mov ecx, edi
+    call loc_of
+    cmp eax, 1
+    je .rand_swap
+    mov ecx, esi
+    call loc_of
+    cmp eax, 2
+    jne .rand_go
+.rand_swap:
+    xchg esi, edi
+.rand_go:
+    mov ecx, 1
+    mov edx, esi
+    call mov_rn
+    mov ecx, 2
+    mov edx, edi
+    call mov_rn
+    ; ga nyentuh register simd, jadi ga usah vzeroupper
+    mov dword [fl_node], 0
+    mov dword [fl_val], 0
+    lea rcx, [p_random]
+    mov eax, [tx_move]
+    sub rcx, rax
+    mov eax, 0xE8
+    call c_rel
+    jmp .from_eax
 
 .fn:
     call fn_args
@@ -2426,7 +2470,17 @@ FUNC c_value, 16
     mov edx, [rbx + N_C]
     mov r8d, 1
     call str_addr
-    cmp word [rbx + N_AUX], 1
+    movzx eax, word [rbx + N_AUX]
+    lea rcx, [p_str_len]
+    cmp eax, SQ_LEN
+    je .streq_rt
+    lea rcx, [p_str_int]
+    cmp eax, SQ_INT
+    je .streq_rt
+    lea rcx, [p_str_flt]
+    cmp eax, SQ_FLT
+    je .streq_rt
+    cmp eax, 1
     jne .streq_null
     mov ecx, 2
     mov edx, [rbx + N_D]
@@ -2436,6 +2490,11 @@ FUNC c_value, 16
     mov edx, [rbx + N_HI]
     call mov_ri
     RT p_str_lit
+    jmp .from_eax
+.streq_rt:
+    mov eax, [tx_move]
+    sub rcx, rax
+    call c_call
     jmp .from_eax
 .streq_null:
     xor ecx, ecx

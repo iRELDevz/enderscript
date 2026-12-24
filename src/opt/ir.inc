@@ -29,6 +29,8 @@
 %define RG_DEP  N_D     ; berapa loop di luarnya (termasuk diri sendiri)
 %define RG_ELSE N_LO    ; marker else kalo region ini cabang else
 %define RG_IF   N_HI    ; marker if-nya
+%define RG_S0   N_SEG   ; loop: statement badannya, dari..sebelum
+%define RG_S1   N_LOC
 
 ; nilai
 %define O_CONST   1
@@ -63,54 +65,60 @@
 %define O_FNEG    29    ; b = topeng tandanya (x86 doang)
 %define O_I2F     30    ; int a jadi pecahan
 %define O_FCMP    31    ; aux = FC_*, hasil 0/1
-%define O_PUREEND 31    ; op biasa sampai sini
-%define O_VSPLAT  32    ; a disebar ke semua lajur, aux 1: + 0 1 2 3 .., aux 2: - 0 1 2 3 ..
+%define O_F2I     32    ; pecahan a jadi int, dibuletin ke arah nol. kelewatan: mentok, nan: 0
+%define O_PUREEND 32    ; op biasa sampai sini
+%define O_VSPLAT  33    ; a disebar ke semua lajur, aux 1: + 0 1 2 3 .., aux 2: - 0 1 2 3 ..
 %define VS_PUT    0xFFFF ; aux-nya segini: a itu udah simd, cuma disalin biar bisa dititip di memori
 %define VS_GET    0xFFFE ; sama, tapi buat ngambil titipannya ke register
-%define O_VSUM    33    ; jumlah semua lajur 32 bit a
-%define O_INPUT   34    ; d = baris. aux 2 + 256 * n: manggil fungsi d, n modal di a b c
-%define O_STREQ   35    ; a,c = kiri, b,d = kanan (aux 1: kanan teks konstan d,w ; aux 2: kanan null)
+%define O_VSUM    34    ; jumlah semua lajur 32 bit a
+%define O_INPUT   35    ; d = baris. aux 2 + 256 * n: manggil fungsi d, n modal di a b c. aux 3: angka acak a..b
+                        ; aux 4: yang dibaca pecahan
+%define O_STREQ   36    ; a,c = kiri, b,d = kanan (aux 1: kanan teks konstan d,w ; aux 2: kanan null)
                         ; aux 3 + 256 * kondisi (+ 2048: mundur): nyari index dari a + d yang isi array c-nya
                         ; <kondisi> b. ga ada yang kena: hasilnya index di luar array
+                        ; aux SQ_*: a, c doang
+%define SQ_INT 4        ; teksnya dibaca jadi int
+%define SQ_FLT 5        ; jadi pecahan
+%define SQ_LEN 6        ; banyak hurufnya
 %define FIND_BACK 0x800
 ; efek
-%define O_VLAST   36    ; lajur terakhir a, aux 1: lajur pertama. kalo a isinya double: aux = lajur keberapa
-%define O_VACC    37    ; a (lajur 32 bit) + jumlah tetangga lajur sempit b. aux 1: dikurangin
-%define O_VMM     38    ; tiap lajur yang lebih gede dari a sama b. aux + 1: yang lebih kecil,
+%define O_VLAST   37    ; lajur terakhir a, aux 1: lajur pertama. kalo a isinya double: aux = lajur keberapa
+%define O_VACC    38    ; a (lajur 32 bit) + jumlah tetangga lajur sempit b. aux 1: dikurangin
+%define O_VMM     39    ; tiap lajur yang lebih gede dari a sama b. aux + 1: yang lebih kecil,
                         ; + 2: bisa negatif, + 4: muat 16 bit bertanda, + 8: urutannya sama kayak float
-%define O_VROT    39    ; a digeser turun aux byte (yang kepake cuma lajur bawahnya)
-%define O_VDOT    40    ; a (lajur 32 bit) + jumlah tetangga b * c (lajur 16 bit). aux 1: dikurangin
-%define O_VREV    41    ; urutan lajur a dibalik
+%define O_VROT    40    ; a digeser turun aux byte (yang kepake cuma lajur bawahnya)
+%define O_VDOT    41    ; a (lajur 32 bit) + jumlah tetangga b * c (lajur 16 bit). aux 1: dikurangin
+%define O_VREV    42    ; urutan lajur a dibalik
 
-%define O_ARG     42    ; a = nilai, b = phi, c = arg berikutnya dari phi yang sama
-%define O_IF      43    ; a = kondisi, b = else
-%define O_ELSE    44    ; b = endif
-%define O_ENDIF   45
-%define O_LOOP    46    ; a = nilai counter terakhir, b = exit, c = phi counter, d = langkah
-%define O_ENDLOOP 47    ; b = loop
-%define O_EXIT    48    ; b = loop
-%define O_BLOCK   49    ; b = endblk
-%define O_ENDBLK  50    ; b = block
-%define O_BR      51    ; b = loop / block yang dikeluarin
-%define O_STOREV  52    ; a = nilai, c = variabel
-%define O_STORE   53    ; a = index, b = nilai, c = variabel, d = tambahan index. x86, aux 1 / 2: isinya ditambah / dikurangin b
-%define O_CHECK   54    ; a = index, c = jumlah elemen, d = baris
-%define O_DIVCHK  55    ; a = yang ga boleh nol, d = baris. c = pesannya: bagi nol, atau GD_*. a simd: tiap lajur dicek
+%define O_ARG     43    ; a = nilai, b = phi, c = arg berikutnya dari phi yang sama
+%define O_IF      44    ; a = kondisi, b = else
+%define O_ELSE    45    ; b = endif
+%define O_ENDIF   46
+%define O_LOOP    47    ; a = nilai counter terakhir, b = exit, c = phi counter, d = langkah
+%define O_ENDLOOP 48    ; b = loop
+%define O_EXIT    49    ; b = loop
+%define O_BLOCK   50    ; b = endblk
+%define O_ENDBLK  51    ; b = block
+%define O_BR      52    ; b = loop / block yang dikeluarin
+%define O_STOREV  53    ; a = nilai, c = variabel
+%define O_STORE   54    ; a = index, b = nilai, c = variabel, d = tambahan index. x86, aux 1 / 2: isinya ditambah / dikurangin b
+%define O_CHECK   55    ; a = index, c = jumlah elemen, d = baris
+%define O_DIVCHK  56    ; a = yang ga boleh nol, d = baris. c = pesannya: bagi nol, atau GD_*. a simd: tiap lajur dicek
 %define GD_STEP 1       ; langkah range
 %define GD_LONG 2       ; range kepanjangan
-%define O_PTEXT   56    ; c = posisi pool, d = panjang
-%define O_PINT    57    ; a = nilai, c,d = teks sambungan (d = 0 kalo ga ada)
-%define O_PBOOL   58
-%define O_PSTR    59    ; a = index, c = alamat dasar. aux 1: null ga dicetak
-%define O_STRSET  60    ; a,c = tujuan, d = posisi pool, w = panjang, aux 1 = null
-%define O_STRCPY  61    ; a,c = tujuan, b,d = asal. aux 1: asalnya ga dibaca lagi abis ini
-%define O_INSTR   62    ; a,c = tujuan, d = baris
-%define O_FILL    63    ; c = variabel, a = nilai (int/bool), aux 1 = teks: b,d = asal
-%define O_RET     64    ; ujung badan fungsi, a = hasilnya (0 = ga ada)
-%define O_DEEP    65    ; berenti: rekursinya kedaleman. d = baris
-%define O_FLUSH   66    ; yang udah dicetak ditampilin dulu. nilai simd ga boleh lewat sini
-%define O_STRADD  67    ; a,c = teks yang ditambahin, b,d = tambahannya (aux 1: konstan d,w), hi = baris
-%define O_STRREP  68    ; a = berapa kali, c = teks yang ditambahin, d = tambahannya (aux 1: konstan d,w), hi = baris
+%define O_PTEXT   57    ; c = posisi pool, d = panjang
+%define O_PINT    58    ; a = nilai, c,d = teks sambungan (d = 0 kalo ga ada)
+%define O_PBOOL   59
+%define O_PSTR    60    ; a = index, c = alamat dasar. aux 1: null ga dicetak
+%define O_STRSET  61    ; a,c = tujuan, d = posisi pool, w = panjang, aux 1 = null
+%define O_STRCPY  62    ; a,c = tujuan, b,d = asal. aux 1: asalnya ga dibaca lagi abis ini
+%define O_INSTR   63    ; a,c = tujuan, d = baris
+%define O_FILL    64    ; c = variabel, a = nilai (int/bool), aux 1 = teks: b,d = asal
+%define O_RET     65    ; ujung badan fungsi, a = hasilnya (0 = ga ada)
+%define O_DEEP    66    ; berenti: rekursinya kedaleman. d = baris
+%define O_FLUSH   67    ; yang udah dicetak ditampilin dulu. nilai simd ga boleh lewat sini
+%define O_STRADD  68    ; a,c = teks yang ditambahin, b,d = tambahannya (aux 1: konstan d,w), hi = baris
+%define O_STRREP  69    ; a = berapa kali, c = teks yang ditambahin, d = tambahannya (aux 1: konstan d,w), hi = baris
 %define O_END     127
 
 ; kondisi. xor 1 = kebalikannya

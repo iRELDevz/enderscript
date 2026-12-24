@@ -1330,6 +1330,8 @@ FUNC tr_slope
     cmp eax, VK_EXPR
     jne .no
     movzx r12d, byte [rbx + V_NEG]
+    cmp r12d, OP_MOD
+    ja .no
     mov ecx, [rbx + V_DATA]
     call tr_slope
     test eax, eax
@@ -1480,6 +1482,8 @@ FUNC tr_risky
     movzx eax, byte [rbx + V_NEG]
     cmp eax, OP_NEG
     je .one
+    cmp eax, OP_RAND
+    je .yes
     cmp eax, OP_DIV
     je .div
     cmp eax, OP_MOD

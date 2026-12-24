@@ -418,6 +418,90 @@ FUNC f_cond
 
 ; ---- nilai
 
+; register r12d = node pecahan esi dibuang komanya. cpu ngasih INT_MIN kalo ga muat: yang kegedean
+; jadi INT_MAX, nan jadi 0
+f_to_int:
+    push rsi
+    mov ecx, VEC0
+    mov edx, esi
+    call f_reg
+    mov esi, eax
+    mov ecx, eax
+    call rm_reg
+    mov edx, r12d
+    mov ecx, 0x2C | FX              ; cvttsd2si r, x
+    call f_ins1
+    mov ecx, r12d
+    call rm_reg
+    mov dword [e_ilen], 1
+    mov edx, 7
+    mov ecx, 0x83
+    call ins
+    mov eax, 1                      ; cmp r, 1
+    call o1
+    mov eax, 0x71                   ; jno
+    call .jump
+    push rax
+    mov ecx, esi
+    call rm_reg
+    mov edx, esi
+    mov ecx, FX_COMI                ; nan?
+    call f_ins1
+    mov ecx, esi
+    call rm_reg
+    mov edx, r12d
+    mov ecx, 0x50 | X0F | X66       ; movmskpd r, x
+    call f_ins1
+    mov eax, 0x7A                   ; jp
+    call .jump
+    push rax
+    mov ecx, r12d
+    call rm_reg
+    mov dword [e_ilen], 1
+    mov edx, 4
+    mov ecx, 0x83
+    call ins
+    mov eax, 1                      ; and r, 1
+    call o1
+    mov ecx, r12d
+    call rm_reg
+    mov edx, INT_MAX
+    xor ecx, ecx
+    call alu_mi                     ; add r, INT_MAX
+    mov eax, 0xEB
+    call .jump
+    pop rcx
+    push rax
+    call .land
+    mov ecx, r12d
+    call rm_reg
+    mov edx, r12d
+    mov ecx, 0x31                   ; xor r, r
+    call ins
+    pop rcx
+    call .land
+    pop rcx
+    call .land
+    mov dword [fl_node], 0
+    mov dword [fl_val], 0
+    pop rsi
+    ret
+; lompatan pendek eax -> rax = alamat jaraknya
+.jump:
+    call o1
+    xor eax, eax
+    call o1
+    mov rax, [o_ptr]
+    dec rax
+    ret
+; jarak di rcx diisi: nyampenya di sini
+.land:
+    mov rax, [o_ptr]
+    sub rax, rcx
+    dec eax
+    mov [rcx], al
+    ret
+
 ; node pecahan rbx dihitung ke tempatnya
 FUNC f_value
     mov r12d, [rbx + N_LOC]
@@ -799,11 +883,14 @@ f_zchk:
 ; info buat pembagi register, node pecahan rbx
 f_info:
     movzx eax, byte [rbx + N_OP]
+    cmp eax, O_STREQ
+    je .call
     cmp eax, O_INPUT
     jne .r
     mov dword [ci_late], R_FCALL
     cmp byte [rbx + N_AUX], 2
     je .r
+.call:
     mov dword [ci_late], R_CALL
     cmp dword [v_avx], 0
     je .r
