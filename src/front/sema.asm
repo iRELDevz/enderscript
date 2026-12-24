@@ -821,6 +821,28 @@ FUNC check_expr
     ENDF
 
 .div_zero:
+    ; x / (nilai.len - 3) di salinan fungsi: panjangnya beda-beda, siapa tau dijaga
+    call in_copy
+    jz .div_bad
+    cmp byte [r15 + V_KIND], VK_INT
+    jne .div_bad
+    mov eax, [r15 + V_TOK]
+    shl rax, 4
+    add rax, [g_tokens]
+    cmp word [rax + T_KIND], TK_INT
+    jne .div_late
+    mov eax, [rax + T_OFF]
+    add rax, [g_src]
+    cmp byte [rax], '0'
+    je .div_bad
+.div_late:
+    mov rcx, r15
+    call late_int
+    cmp byte [r13 + V_TYPE], TY_FLOAT
+    jne .int_result
+    mov al, VB_FAIL
+    jmp .float_put
+.div_bad:
     call msg_reset
     lea rcx, [s_div_zero]
     call msg_addz
@@ -962,12 +984,18 @@ FUNC check_range
 ; nama di token ecx: punya fungsi yang lagi diperiksa dulu, baru variabel program -> eax, -1 = ga ada
 FUNC var_lookup
     mov ebx, ecx
-    mov edx, [sm_fn]
+    call tok_scope
+    mov esi, edx
     call var_find
     cmp eax, -1
-    jne .r
-    cmp dword [sm_fn], 0
+    je .outer
+    cmp esi, [sm_fn]
     je .r
+    call fn_touch
+    jmp .r
+.outer:
+    test esi, esi
+    jz .r
     mov ecx, ebx
     xor edx, edx
     call var_find
@@ -1053,12 +1081,20 @@ FUNC var_insert
     cmp eax, -1
     jne err_name
     mov ecx, ebx
-    mov edx, [sm_fn]
+    call tok_scope
+    mov esi, edx
     call var_find
     mov ecx, ebx
     mov edx, r12d
     call var_anon
     mov r12d, eax
+    VARP rdx, eax
+    cmp [rdx + VR_FN], esi
+    je .mine
+    ; dikasih ke fungsi lain: dianggap array program
+    mov [rdx + VR_FN], esi
+    call fn_touch
+.mine:
     lea ecx, [eax + 1]
     mov rdx, [last_slot]
     mov [rdx], ecx
@@ -1289,6 +1325,7 @@ FUNC check_value
     mov r14, rax
     mov rcx, rax
     mov edx, r13d
+    mov r8d, [rbx + V_TOK]
     call check_index
     mov [rbx + V_DATA], r13d
     cmp byte [r14 + V_KIND], VK_INT
@@ -1592,6 +1629,7 @@ FUNC sema
     je err_not_array
     call .first_value
     mov edx, r14d
+    mov r8d, [r12 + S_TOK]
     call check_index
 .keep_it:
     mov ecx, [r12 + S_TOK]
@@ -1693,6 +1731,7 @@ FUNC sema
     call node_ptr
     mov rcx, rax
     mov edx, r14d
+    mov r8d, [r12 + S_TOK]
     call check_index
 .input_type:
     movzx eax, word [rbx + VR_TYPE]
@@ -1729,7 +1768,7 @@ FUNC sema
     jne .decl_in_block
 .decl_top:
     mov ecx, [r12 + S_TOK]
-    mov edx, [sm_fn]
+    call tok_scope
     call var_find
     mov r14d, eax
     cmp eax, -1
@@ -1813,7 +1852,7 @@ FUNC sema
     cmp word [r12 + S_MODE], TY_STR
     je .str_in_block
     mov ecx, [r12 + S_TOK]
-    mov edx, [sm_fn]
+    call tok_scope
     call var_find
     cmp eax, -1
     je .undeclared_in_block
@@ -1906,7 +1945,7 @@ FUNC sema
     call diag_error_tok
 .ad_size_ok:
     mov ecx, [r12 + S_TOK]
-    mov edx, [sm_fn]
+    call tok_scope
     call var_find
     mov r14d, eax
     cmp eax, -1
@@ -2069,6 +2108,7 @@ FUNC sema
     shl rcx, 4
     add rcx, [g_parts]
     mov edx, r14d
+    mov r8d, [r12 + S_TOK]
     call check_index
     cmp dword [r12 + S_NPARTS], 2
     jb .next
@@ -2148,7 +2188,7 @@ FUNC sema
     cmp word [r12 + S_KIND], SK_FOR
     jne .loop_push
     mov ecx, [r12 + S_TOK]
-    mov edx, [sm_fn]
+    call tok_scope
     call var_find
     cmp eax, -1
     je .loop_new_var
@@ -3337,9 +3377,41 @@ err_need_index:
     mov edx, ebx
     call diag_error_tok
 
+; lagi meriksa salinan fungsi? nz kalo iya
+in_copy:
+    mov eax, [sm_fn]
+    test eax, eax
+    jz .r
+    dec eax
+    FNP rax, eax
+    mov eax, [rax + FN_FLAG]
+    and eax, FF_COPY
+    test eax, eax
+.r:
+    ret
+
+; angka di node rcx disamarin jadi hitungan, biar salahnya baru ketauan pas jalan
+late_int:
+    mov edx, dword [g_nparts]
+    add qword [g_nparts], 2
+    PART rax, edx
+    mov dword [rax], VK_INT | TY_INT << 16
+    mov r8d, [rcx + V_TOK]
+    mov [rax + V_TOK], r8d
+    mov r8d, [rcx + V_DATA]
+    mov [rax + V_DATA], r8d
+    mov dword [rax + V_SIZE], VK_INT | TY_INT << 16
+    mov dword [rax + V_SIZE + V_DATA], 0
+    mov dword [rcx], VK_EXPR | OP_ADD << 8 | TY_INT << 16
+    mov [rcx + V_DATA], edx
+    inc edx
+    mov [rcx + V_DATA + 4], edx
+    ret
+
 FUNC check_index
     mov rbx, rcx
     mov r13d, edx
+    mov esi, r8d
     call check_value
     mov r12d, eax
     mov rcx, rbx
@@ -3354,9 +3426,29 @@ FUNC check_index
     mov r14, rax
     mov r15d, [rbx + V_DATA]
     cmp r15d, 1
-    jl .out
+    jl .low
     cmp r15d, [r14 + VR_ALEN]
-    jg .out
+    jle .ok
+.low:
+    ; di salinan fungsi belum tentu salah: siapa tau dijaga 'if nilai.len >= 5'
+    call in_copy
+    jz .out
+    cmp r15d, 1
+    jge .late
+    ; nilai[0] sama nilai[-1] ga bakal pernah bener
+    mov eax, [rbx + V_TOK]
+    shl rax, 4
+    add rax, [g_tokens]
+    movzx ecx, word [rax + T_KIND]
+    cmp ecx, TK_INT
+    je .out
+    cmp ecx, TK_MINUS
+    jne .late
+    cmp word [rax - T_SIZE + T_KIND], TK_LBRACK
+    je .out
+.late:
+    mov rcx, rbx
+    call late_int
 .ok:
     ENDF
 .bad:
@@ -3389,7 +3481,7 @@ FUNC check_index
     call msg_addu
     lea rcx, [s_idx3]
     call msg_addz
-    mov ecx, [r14 + VR_TOK]
+    mov ecx, esi
     call msg_tok
     lea rcx, [s_quote]
     call msg_addz

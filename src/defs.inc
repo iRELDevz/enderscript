@@ -215,8 +215,11 @@
 %define FF_LOOP     1024      ; ada loopnya, sekalian yang ditempel di dalamnya
 %define FF_CALLS    2048      ; kalo ditempel, di dalamnya masih ada panggilan beneran
 %define FF_SOFT     4096      ; fungsi penjaga dari rec.asm: selalu ditempel, biarpun ikut rekursi
+%define FF_ARR      8192      ; modalnya ada yang array. yang jalan salinannya, ini cuma buat dicocokin
+%define FF_COPY     16384     ; salinan buat array tertentu, dari spread.asm
 %define PR_TOK      0         ; sesudah diperiksa: tempat nitip modal teksnya (fungsi rekursif)
-%define PR_TYPE     4         ; 0 = belum ketauan
+%define PR_TYPE     4         ; 0 = belum ketauan. + PT_ARR = array
+%define PT_ARR      0x100
 %define PR_DEF      8         ; node nilai bawaan
 %define PR_VAR      12
 %define PR_SIZE     16

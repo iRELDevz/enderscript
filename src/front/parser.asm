@@ -78,6 +78,7 @@ s_kw_fname    db "' is a keyword and cannot be used as a function name", 0
 s_exp_lp_f    db "expected '(' after the function name", 0
 s_exp_param   db "expected a parameter name", 0
 s_exp_cm_p    db "expected ',' or ')' after the parameter", 0
+s_exp_arr_p   db "expected ']', an array parameter takes its size from the caller, like nilai.int[]", 0
 s_exp_cm_a    db "expected ',' or ')' after the value", 0
 s_exp_colon_f db "expected ':' after the function header", 0
 s_exp_blk_fn  db "expected an indented block after 'def'", 0
@@ -442,6 +443,18 @@ FUNC parse
     call .type_word
     mov [rdi + PR_TYPE], ecx
     CUR
+    cmp eax, TK_LBRACK
+    jne .par_untyped
+    inc r13
+    or dword [rdi + PR_TYPE], PT_ARR
+    CUR
+    cmp eax, TK_RBRACK
+    je .par_arr
+    SYNERR s_exp_arr_p
+.par_arr:
+    inc r13
+    CUR
+    jmp .par_end
 .par_untyped:
     cmp eax, TK_EQ
     jne .par_end
