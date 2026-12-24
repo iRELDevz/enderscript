@@ -1,0 +1,1 @@
+float_cond.es:2:4: type error: condition needs a bool or a comparison like 'x is 1', got float

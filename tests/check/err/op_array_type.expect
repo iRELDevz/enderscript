@@ -1,1 +1,1 @@
-op_array_type.es:2:6: type error: operator '+=' needs two int or two str operands, got str and int
+op_array_type.es:2:6: type error: operator '+=' needs two numbers or two str operands, got str and int

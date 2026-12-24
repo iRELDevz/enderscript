@@ -1,0 +1,1 @@
+float_plus_str.es:3:13: type error: operator '+' needs two numbers or two str operands, got str and float

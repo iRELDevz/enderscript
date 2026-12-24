@@ -1,2 +1,2 @@
-def f.float():
+def f.double():
   print>>1
