@@ -54,13 +54,13 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Small
 
-- The compiler is a single file: 186 KB for Windows x64, 263 KB for x86, and 245 KB for ARM64.
+- The compiler is a single file: 194 KB for Windows x64, 275 KB for x86, and 257 KB for ARM64.
 - The program `print>>"halo"` becomes a 4 KB exe.
 
 ### Easy to remember
 
 - The type is attached to the name: `umur.int = 17`.
-- Readable words: `is`, `isnot`, `and`, `or`, `elif`. `==` and `!=` also work.
+- Readable words: `is`, `isnot`, `and`, `or`, `not`, `elif`. `==` and `!=` also work.
 - Short form: `if a or b is 3:` means `a is 3 or b is 3`.
 - `print>>` and `show>>` for output, with values inserted through `{ }`.
 - `loops(n):` repeats n times without a variable, and staged loops run several blocks in order.
@@ -233,11 +233,27 @@ a *= 2
 ```
 
 - Operators `+ - * / %`, unary minus, and parentheses. `* / %` are evaluated before `+ -`.
-- All operands must be `int`. Results beyond the 32-bit range wrap around.
+- All operands must be `int`, except that `+` also joins two texts (see below). Results beyond the 32-bit range wrap around.
 - `a += 10` is short for `a = a + 10`. `-=` and `*=` work the same way. They also change array elements, such as `nilai[2] += 5`.
 - `/` and `%` truncate toward zero: `-10 / 3` is `-3` and `-10 % 3` is `-1`.
 - Division by zero found at compile time is an error. If it happens while the program runs, the program prints `runtime error: division by zero on line N` and exits with code 1.
 - Decimal numbers are not supported yet.
+
+### Joining text
+
+```
+nama.str = "budi"
+nama = "halo " + nama
+nama += "!"
+print>>nama
+```
+
+This prints `halo budi!`.
+
+- `+` between two `str` values joins them into one text. `nama += "!"` is short for `nama = nama + "!"`.
+- Both sides must be `str`. To print a number next to text, use `{ }`: `print>>"umur : "{umur}`.
+- `null` counts as empty text when joined.
+- The result can be up to 65535 bytes. If it gets longer while the program runs, the program prints `runtime error: text is longer than 65535 bytes on line N` and exits with code 1.
 
 ### if, elif, else
 
@@ -254,6 +270,12 @@ if x > 3 and y <= 10:
 
 if a or b is "Hellowin":
   print>>"salah satu"
+
+menang.bool = true
+if menang:
+  print>>"hore"
+if not menang:
+  print>>"coba lagi"
 ```
 
 | Operator | Meaning | Types |
@@ -263,7 +285,10 @@ if a or b is "Hellowin":
 | `<`, `>`, `<=`, `>=` | comparison | int |
 | `and` | both sides are true | conditions |
 | `or` | one or both sides are true | conditions |
+| `not` | reverses the condition after it | conditions |
 
+- A `bool` can stand on its own: `if menang:` is the same as `if menang is true:`. This also works for array elements and function results.
+- `not` binds tightest: `not a is 3 and b` means `(not (a is 3)) and b`.
 - `and` binds tighter than `or`. Evaluation stops as soon as the result is known.
 - One condition can hold up to 8000 comparisons.
 - Short form: `x or y is Z` means `x is Z or y is Z`, and `x and y is Z` means `x is Z and y is Z`.
@@ -278,6 +303,12 @@ if a or b is "Hellowin":
 for i in range(10):
   print>>i
 
+for i in range(3, 6):
+  print>>i
+
+for i in range(1, 9, 2):
+  print>>i
+
 loops(3):
   print>>"ulang"
 
@@ -289,9 +320,11 @@ while air < 100:
 ```
 
 - `for v in range(n):` runs the block with `v` = 1, 2, up to n. When the loop finishes, `v` holds n. At the top level, `v` is created as an `int` automatically.
+- `range(3, 6)` counts from the first number to the last: 3, 4, 5, 6.
+- `range(1, 9, 2)` counts in steps of 2: 1, 3, 5, 7, 9. A negative step counts down: `range(5, 1, -1)` gives 5, 4, 3, 2, 1. If the step does not land exactly on the last number, the loop stops before it. A step of 0 is an error.
 - `loops(n):` runs the block n times without a variable.
 - `while condition:` repeats the block for as long as the condition is true. The condition is written like the one in `if` and is checked before every round, so the block may never run. `while true:` repeats until `break`.
-- `n` in `range(n)` and `loops(n)` is evaluated once at the start. If n ≤ 0, the block does not run.
+- The values in `range(...)` and `loops(n)` are evaluated once at the start. If there is nothing to count, such as `range(0)` or `range(6, 3)`, the block does not run and `v` does not change.
 - Loops and `if` can be nested.
 
 ### Staged loops
@@ -429,7 +462,7 @@ x.int = tambah(1, 2) * 10
 - One statement per line. Empty lines are ignored.
 - Comments start with `//` and run to the end of the line.
 - The program runs from the first line to the last, without a `main` function.
-- Keywords: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable def return while`.
+- Keywords: `print show int str bool true false null if elif else is isnot and or not for in range loops break continue input declare variable def return while`.
 
 ### Error messages
 
@@ -505,13 +538,13 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### kecil
 
-- compilernya cuma satu file: 186 KB buat windows x64, 263 KB buat x86, 245 KB buat arm64.
+- compilernya cuma satu file: 194 KB buat windows x64, 275 KB buat x86, 257 KB buat arm64.
 - program `print>>"halo"` jadinya exe 4 KB.
 
 ### gampang diinget
 
 - tipe nempel di nama: `umur.int = 17`.
-- pake kata yang kebaca: `is`, `isnot`, `and`, `or`, `elif`. `==` sama `!=` juga bisa.
+- pake kata yang kebaca: `is`, `isnot`, `and`, `or`, `not`, `elif`. `==` sama `!=` juga bisa.
 - bentuk singkat: `if a or b is 3:` artinya `a is 3 or b is 3`.
 - `print>>` sama `show>>` buat output, nilai disisipin pake `{ }`.
 - `loops(n):` ngulang n kali tanpa variabel, loop bertahap jalanin beberapa blok berurutan.
@@ -684,11 +717,27 @@ a *= 2
 ```
 
 - Operator `+ - * / %`, minus unary, dan kurung. `* / %` dihitung lebih dulu daripada `+ -`.
-- Semua operand harus `int`. Hasil yang melewati batas 32-bit akan wrap.
+- Semua operand harus `int`, kecuali `+` yang juga bisa menyambung dua teks (lihat di bawah). Hasil yang melewati batas 32-bit akan wrap.
 - `a += 10` itu singkatan dari `a = a + 10`. `-=` dan `*=` juga sama. Elemen array juga bisa, misalnya `nilai[2] += 5`.
 - `/` dan `%` memotong ke arah nol: `-10 / 3` adalah `-3` dan `-10 % 3` adalah `-1`.
 - Pembagian dengan nol yang ketahuan saat compile adalah error. Kalau terjadi saat program jalan, program mencetak `runtime error: division by zero on line N` lalu keluar dengan exit code 1.
 - Bilangan pecahan belum didukung.
+
+### Menggabungkan teks
+
+```
+nama.str = "budi"
+nama = "halo " + nama
+nama += "!"
+print>>nama
+```
+
+Hasilnya `halo budi!`.
+
+- `+` di antara dua `str` menyambungnya menjadi satu teks. `nama += "!"` itu singkatan dari `nama = nama + "!"`.
+- Kedua sisinya harus `str`. Untuk mencetak angka di sebelah teks, pakai `{ }`: `print>>"umur : "{umur}`.
+- `null` dianggap teks kosong saat disambung.
+- Hasilnya maksimal 65535 byte. Kalau lebih panjang dari itu saat program jalan, program mencetak `runtime error: text is longer than 65535 bytes on line N` lalu keluar dengan exit code 1.
 
 ### if, elif, else
 
@@ -705,6 +754,12 @@ if x > 3 and y <= 10:
 
 if a or b is "Hellowin":
   print>>"salah satu"
+
+menang.bool = true
+if menang:
+  print>>"hore"
+if not menang:
+  print>>"coba lagi"
 ```
 
 | Operator | Arti | Tipe |
@@ -714,7 +769,10 @@ if a or b is "Hellowin":
 | `<`, `>`, `<=`, `>=` | perbandingan | int |
 | `and` | kedua sisi benar | kondisi |
 | `or` | salah satu atau kedua sisi benar | kondisi |
+| `not` | kebalikan dari kondisi sesudahnya | kondisi |
 
+- `bool` boleh berdiri sendiri: `if menang:` sama dengan `if menang is true:`. Elemen array dan hasil fungsi juga bisa.
+- `not` paling kuat: `not a is 3 and b` artinya `(not (a is 3)) and b`.
 - `and` lebih kuat dari `or`. Pengecekan berhenti begitu hasilnya sudah pasti.
 - Satu kondisi bisa berisi sampai 8000 perbandingan.
 - Bentuk singkat: `x or y is Z` artinya `x is Z or y is Z`, dan `x and y is Z` artinya `x is Z and y is Z`.
@@ -729,6 +787,12 @@ if a or b is "Hellowin":
 for i in range(10):
   print>>i
 
+for i in range(3, 6):
+  print>>i
+
+for i in range(1, 9, 2):
+  print>>i
+
 loops(3):
   print>>"ulang"
 
@@ -740,9 +804,11 @@ while air < 100:
 ```
 
 - `for v in range(n):` menjalankan blok dengan `v` = 1, 2, sampai n. Setelah loop selesai, `v` berisi n. Di tingkat atas, `v` otomatis dibuat sebagai `int`.
+- `range(3, 6)` menghitung dari angka pertama sampai angka terakhir: 3, 4, 5, 6.
+- `range(1, 9, 2)` menghitung dengan lompatan 2: 1, 3, 5, 7, 9. Lompatan negatif menghitung mundur: `range(5, 1, -1)` menghasilkan 5, 4, 3, 2, 1. Kalau lompatannya tidak pas di angka terakhir, loop berhenti sebelum melewatinya. Lompatan 0 adalah error.
 - `loops(n):` menjalankan blok n kali tanpa variabel.
 - `while kondisi:` mengulang blok selama kondisinya benar. Kondisinya ditulis seperti di `if` dan dicek sebelum setiap putaran, jadi bloknya bisa saja tidak pernah jalan. `while true:` mengulang sampai ketemu `break`.
-- `n` di `range(n)` dan `loops(n)` dihitung sekali di awal. Kalau n ≤ 0, blok tidak dijalankan.
+- Nilai di `range(...)` dan `loops(n)` dihitung sekali di awal. Kalau tidak ada yang dihitung, misalnya `range(0)` atau `range(6, 3)`, blok tidak dijalankan dan `v` tidak berubah.
 - Loop dan `if` boleh bersarang.
 
 ### Loop bertahap
@@ -880,7 +946,7 @@ x.int = tambah(1, 2) * 10
 - Satu statement per baris. Baris kosong diabaikan.
 - Komentar diawali `//` sampai akhir baris.
 - Program berjalan dari baris pertama sampai terakhir, tanpa fungsi `main`.
-- Keyword: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable def return while`.
+- Keyword: `print show int str bool true false null if elif else is isnot and or not for in range loops break continue input declare variable def return while`.
 
 ### Pesan error
 
@@ -956,13 +1022,13 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 186 KB、x86 版 263 KB、ARM64 版 245 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 194 KB、x86 版 275 KB、ARM64 版 257 KB。
 - `print>>"halo"` のプログラムは 4 KB の exe になります。
 
 ### 覚えやすい構文
 
 - 型は名前に付けて書きます: `umur.int = 17`。
-- 読みやすい単語: `is`、`isnot`、`and`、`or`、`elif`。`==` と `!=` も使えます。
+- 読みやすい単語: `is`、`isnot`、`and`、`or`、`not`、`elif`。`==` と `!=` も使えます。
 - 省略形: `if a or b is 3:` は `a is 3 or b is 3` を意味します。
 - 出力は `print>>` と `show>>` で、値は `{ }` で埋め込みます。
 - `loops(n):` は変数なしで n 回繰り返し、段階ループは複数のブロックを順番に実行します。
@@ -1135,11 +1201,27 @@ a *= 2
 ```
 
 - 演算子 `+ - * / %`、単項マイナス、括弧が使えます。`* / %` は `+ -` より先に計算されます。
-- すべてのオペランドは `int` でなければなりません。32 ビットの範囲を超えた結果はラップアラウンドします。
+- すべてのオペランドは `int` でなければなりません。ただし `+` は 2 つの文字列の連結にも使えます (次の節を参照)。32 ビットの範囲を超えた結果はラップアラウンドします。
 - `a += 10` は `a = a + 10` の短い書き方です。`-=` と `*=` も同じです。`nilai[2] += 5` のように配列の要素にも使えます。
 - `/` と `%` はゼロ方向に切り捨てます: `-10 / 3` は `-3`、`-10 % 3` は `-1` です。
 - コンパイル時に判明したゼロ除算はエラーです。実行中に発生した場合、プログラムは `runtime error: division by zero on line N` を表示して終了コード 1 で終了します。
 - 小数はまだサポートされていません。
+
+### 文字列の連結
+
+```
+nama.str = "budi"
+nama = "halo " + nama
+nama += "!"
+print>>nama
+```
+
+結果は `halo budi!` です。
+
+- 2 つの `str` の間の `+` は、それらを 1 つの文字列につなげます。`nama += "!"` は `nama = nama + "!"` の短い書き方です。
+- 両辺とも `str` でなければなりません。文字列の隣に数値を表示するには `{ }` を使います: `print>>"umur : "{umur}`。
+- 連結するとき、`null` は空の文字列として扱われます。
+- 結果は最大 65535 バイトです。実行中にそれより長くなると、プログラムは `runtime error: text is longer than 65535 bytes on line N` を表示して終了コード 1 で終了します。
 
 ### if、elif、else
 
@@ -1156,6 +1238,12 @@ if x > 3 and y <= 10:
 
 if a or b is "Hellowin":
   print>>"salah satu"
+
+menang.bool = true
+if menang:
+  print>>"hore"
+if not menang:
+  print>>"coba lagi"
 ```
 
 | 演算子 | 意味 | 型 |
@@ -1165,7 +1253,10 @@ if a or b is "Hellowin":
 | `<`、`>`、`<=`、`>=` | 比較 | int |
 | `and` | 両辺が真 | 条件 |
 | `or` | どちらか一方または両方が真 | 条件 |
+| `not` | 後ろの条件を反転 | 条件 |
 
+- `bool` は単独で条件にできます: `if menang:` は `if menang is true:` と同じです。配列の要素や関数の結果にも使えます。
+- `not` が最も優先されます: `not a is 3 and b` は `(not (a is 3)) and b` を意味します。
 - `and` は `or` より優先されます。結果が確定した時点で評価を止めます。
 - 1 つの条件に書ける比較は 8000 個までです。
 - 省略形: `x or y is Z` は `x is Z or y is Z`、`x and y is Z` は `x is Z and y is Z` を意味します。
@@ -1180,6 +1271,12 @@ if a or b is "Hellowin":
 for i in range(10):
   print>>i
 
+for i in range(3, 6):
+  print>>i
+
+for i in range(1, 9, 2):
+  print>>i
+
 loops(3):
   print>>"ulang"
 
@@ -1191,9 +1288,11 @@ while air < 100:
 ```
 
 - `for v in range(n):` は `v` = 1、2、…、n でブロックを実行します。ループが終わると `v` は n になります。トップレベルでは `v` は自動的に `int` として作成されます。
+- `range(3, 6)` は最初の数から最後の数まで数えます: 3、4、5、6。
+- `range(1, 9, 2)` は 2 ずつ数えます: 1、3、5、7、9。負の増分は逆順に数えます: `range(5, 1, -1)` は 5、4、3、2、1 です。増分が最後の数にちょうど届かない場合、ループはその手前で終わります。増分 0 はエラーです。
 - `loops(n):` は変数なしでブロックを n 回実行します。
 - `while 条件:` は条件が真である間、ブロックを繰り返します。条件の書き方は `if` と同じで、毎回の実行前に評価されるため、ブロックが 1 回も実行されないこともあります。`while true:` は `break` まで繰り返します。
-- `range(n)` と `loops(n)` の `n` は最初に 1 回だけ評価されます。n ≤ 0 の場合、ブロックは実行されません。
+- `range(...)` と `loops(n)` の値は最初に 1 回だけ評価されます。`range(0)` や `range(6, 3)` のように数えるものがない場合、ブロックは実行されず、`v` も変わりません。
 - ループと `if` は入れ子にできます。
 
 ### 段階ループ
@@ -1331,7 +1430,7 @@ x.int = tambah(1, 2) * 10
 - 1 行に 1 文です。空行は無視されます。
 - コメントは `//` から行末までです。
 - プログラムは `main` 関数なしで、最初の行から最後の行まで実行されます。
-- キーワード: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable def return while`。
+- キーワード: `print show int str bool true false null if elif else is isnot and or not for in range loops break continue input declare variable def return while`。
 
 ### エラーメッセージ
 
@@ -1407,13 +1506,13 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 186 KB，x86 版 263 KB，ARM64 版 245 KB。
+- 编译器只有一个文件: Windows x64 版 194 KB，x86 版 275 KB，ARM64 版 257 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 4 KB。
 
 ### 语法好记
 
 - 类型直接写在名称后面: `umur.int = 17`。
-- 易读的单词: `is`、`isnot`、`and`、`or`、`elif`。也可以用 `==` 和 `!=`。
+- 易读的单词: `is`、`isnot`、`and`、`or`、`not`、`elif`。也可以用 `==` 和 `!=`。
 - 简写形式: `if a or b is 3:` 表示 `a is 3 or b is 3`。
 - 用 `print>>` 和 `show>>` 输出，用 `{ }` 插入值。
 - `loops(n):` 不用变量即可重复 n 次，分段循环可以按顺序运行多个代码块。
@@ -1586,11 +1685,27 @@ a *= 2
 ```
 
 - 运算符 `+ - * / %`、一元负号和括号。`* / %` 先于 `+ -` 计算。
-- 所有操作数必须是 `int`。超出 32 位范围的结果会回绕。
+- 所有操作数必须是 `int`，但 `+` 也可以拼接两段文本 (见下文)。超出 32 位范围的结果会回绕。
 - `a += 10` 是 `a = a + 10` 的简写，`-=` 和 `*=` 同理。也可用于数组元素，例如 `nilai[2] += 5`。
 - `/` 和 `%` 向零截断: `-10 / 3` 为 `-3`，`-10 % 3` 为 `-1`。
 - 编译时发现的除以零是错误。如果在程序运行时发生，程序会输出 `runtime error: division by zero on line N` 并以退出码 1 结束。
 - 暂不支持小数。
+
+### 拼接文本
+
+```
+nama.str = "budi"
+nama = "halo " + nama
+nama += "!"
+print>>nama
+```
+
+结果是 `halo budi!`。
+
+- 两个 `str` 之间的 `+` 会把它们拼接成一段文本。`nama += "!"` 是 `nama = nama + "!"` 的简写。
+- 两边都必须是 `str`。要在文本旁输出数字，请使用 `{ }`: `print>>"umur : "{umur}`。
+- 拼接时，`null` 视为空文本。
+- 结果最长 65535 字节。如果在程序运行时超过这个长度，程序会输出 `runtime error: text is longer than 65535 bytes on line N` 并以退出码 1 结束。
 
 ### if、elif、else
 
@@ -1607,6 +1722,12 @@ if x > 3 and y <= 10:
 
 if a or b is "Hellowin":
   print>>"salah satu"
+
+menang.bool = true
+if menang:
+  print>>"hore"
+if not menang:
+  print>>"coba lagi"
 ```
 
 | 运算符 | 含义 | 类型 |
@@ -1616,7 +1737,10 @@ if a or b is "Hellowin":
 | `<`、`>`、`<=`、`>=` | 比较 | int |
 | `and` | 两边都为真 | 条件 |
 | `or` | 一边或两边为真 | 条件 |
+| `not` | 将后面的条件取反 | 条件 |
 
+- `bool` 可以单独作为条件: `if menang:` 等同于 `if menang is true:`。数组元素和函数结果也可以。
+- `not` 的优先级最高: `not a is 3 and b` 表示 `(not (a is 3)) and b`。
 - `and` 的优先级高于 `or`。结果一旦确定就停止求值。
 - 一个条件最多可以有 8000 个比较。
 - 简写形式: `x or y is Z` 表示 `x is Z or y is Z`，`x and y is Z` 表示 `x is Z and y is Z`。
@@ -1631,6 +1755,12 @@ if a or b is "Hellowin":
 for i in range(10):
   print>>i
 
+for i in range(3, 6):
+  print>>i
+
+for i in range(1, 9, 2):
+  print>>i
+
 loops(3):
   print>>"ulang"
 
@@ -1642,9 +1772,11 @@ while air < 100:
 ```
 
 - `for v in range(n):` 以 `v` = 1、2、…、n 运行代码块。循环结束后，`v` 的值为 n。在顶层，`v` 会自动创建为 `int`。
+- `range(3, 6)` 从第一个数数到最后一个数: 3、4、5、6。
+- `range(1, 9, 2)` 每次加 2: 1、3、5、7、9。负的步长表示倒数: `range(5, 1, -1)` 依次为 5、4、3、2、1。如果步长不能正好落在最后一个数上，循环会在超过它之前停止。步长为 0 是错误。
 - `loops(n):` 不使用变量，运行代码块 n 次。
 - `while 条件:` 在条件为真时重复运行代码块。条件的写法与 `if` 相同，每次运行前都会检查，因此代码块可能一次也不运行。`while true:` 会一直重复，直到 `break`。
-- `range(n)` 和 `loops(n)` 中的 `n` 只在开始时计算一次。如果 n ≤ 0，代码块不会运行。
+- `range(...)` 和 `loops(n)` 中的值只在开始时计算一次。如果没有可数的内容，例如 `range(0)` 或 `range(6, 3)`，代码块不会运行，`v` 也不会改变。
 - 循环和 `if` 可以嵌套。
 
 ### 分段循环
@@ -1782,7 +1914,7 @@ x.int = tambah(1, 2) * 10
 - 每行一条语句。空行会被忽略。
 - 注释以 `//` 开头，直到行尾。
 - 程序从第一行运行到最后一行，不需要 `main` 函数。
-- 关键字: `print show int str bool true false null if elif else is isnot and or for in range loops break continue input declare variable def return while`。
+- 关键字: `print show int str bool true false null if elif else is isnot and or not for in range loops break continue input declare variable def return while`。
 
 ### 错误信息
 
