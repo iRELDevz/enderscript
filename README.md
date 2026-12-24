@@ -55,7 +55,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Small
 
-- The compiler is a single file: 206 KB for Windows x64, 291 KB for x86, and 272 KB for ARM64.
+- The compiler is a single file: 210 KB for Windows x64, 296 KB for x86, and 277 KB for ARM64.
 - The program `print>>"halo"` becomes a 4 KB exe.
 
 ### Easy to remember
@@ -77,7 +77,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Not available yet
 
-Converting a value to another type, such as a `float` to an `int`.
+Turning a number into text, and taking a single letter out of a text.
 
 ## Target
 
@@ -232,11 +232,13 @@ print>>"hasil : "{a * b}
 a += 10
 a -= 1
 a *= 2
+a /= 2
+a %= 5
 ```
 
 - Operators `+ - * / %`, unary minus, and parentheses. `* / %` are evaluated before `+ -`.
 - Operands are `int` or `float`, and `+` also joins two texts (both are explained below). `int` results beyond the 32-bit range wrap around.
-- `a += 10` is short for `a = a + 10`. `-=` and `*=` work the same way. They also change array elements, such as `nilai[2] += 5`.
+- `a += 10` is short for `a = a + 10`. `-=`, `*=`, `/=`, and `%=` work the same way. They also change array elements, such as `nilai[2] += 5`.
 - With `int`, `/` and `%` truncate toward zero: `-10 / 3` is `-3` and `-10 % 3` is `-1`.
 - Division by zero found at compile time is an error. If it happens while the program runs, the program prints `runtime error: division by zero on line N` and exits with code 1.
 
@@ -258,7 +260,7 @@ This prints `7.5`, `2`, `2.5`, and `2.75`.
 
 - A number with a decimal point or an exponent is a `float`: `2.5`, `0.1`, `1.5e10`. The point needs a digit on both sides, so write `0.5` instead of `.5`.
 - `+ - * /` and comparisons work with `float`. When an `int` meets a `float`, the `int` becomes a `float` first. That is why `10 / 4` is `2` but `10 / 4.0` is `2.5`.
-- A `float` variable accepts an `int`, so `harga = 5` stores `5.0`. The other way around is an error, because the part after the point would be lost.
+- A `float` variable accepts an `int`, so `harga = 5` stores `5.0`. The other way around is an error, because the part after the point would be lost. Use `int(harga)` when that is what you want.
 - `%`, `range(...)`, `loops(n)`, and array indexes only accept `int`.
 - Values are stored in 64 bits as in most languages, so some of them are not exact: `0.1 + 0.2` prints `0.30000000000000004`. Compare with `<` or `>` rather than `==`.
 - Division by zero stops the program with the same error as for `int`.
@@ -278,7 +280,46 @@ This prints `halo budi!`.
 - `+` between two `str` values joins them into one text. `nama += "!"` is short for `nama = nama + "!"`.
 - Both sides must be `str`. To print a number next to text, use `{ }`: `print>>"umur : "{umur}`.
 - `null` counts as empty text when joined.
+- `nama.len` is the number of characters in the text, so `"budi"` gives 4 and `"é"` gives 1. Empty text and `null` give 0. It also works on array elements and function results: `kota[2].len`, `sapa("budi").len`.
 - The result can be up to 65535 bytes. If it gets longer while the program runs, the program prints `runtime error: text is longer than 65535 bytes on line N` and exits with code 1.
+
+### Converting types
+
+```
+declare.teks = str
+teks = "25"
+
+print>>int(2.7)
+print>>int(teks) + 1
+print>>float(5) / 2
+print>>float("1.5")
+```
+
+This prints `2`, `26`, `2.5`, and `1.5`.
+
+- `int(x)` turns a `float` or a text into an `int`. The part after the point is dropped, not rounded: `int(2.7)` is `2` and `int(-2.7)` is `-2`.
+- `float(x)` turns an `int` or a text into a `float`.
+- A text is read the same way as `input`: the number at the start counts, and a text without a number gives 0. So `int("12 kg")` is `12` and `int("abc")` is `0`.
+- A `float` that does not fit in an `int` becomes the closest `int`: `int(1e10)` is `2147483647`.
+- `bool` and `null` cannot be converted.
+
+### Random numbers
+
+```
+declare.rahasia = int
+declare.tebak = int
+rahasia = random(1, 10)
+
+while tebak isnot rahasia:
+  tebak = input>>"Tebak 1 sampai 10: "
+print>>"Benar!"
+```
+
+- `random(1, 10)` gives a random `int` from 1 to 10. Both ends are included, and every number is equally likely.
+- The numbers are different each time the program runs.
+- Both values must be `int`. They can be variables, and their order does not matter.
+- `random` is not a keyword, so a variable or a function of your own may still use that name.
+- Do not use it for passwords or other secrets, because its numbers can be predicted.
 
 ### if, elif, else
 
@@ -445,7 +486,7 @@ print>>nama[3]
 - A single value followed by `.all`, such as `true.all`, goes into every element. `aktif.bool[4] = true` only sets the first element.
 - `name[index] = value` changes one element, and `name[index] =` resets it to the default. `name[index] = input>>"..."` reads one element of type `int`, `float`, or `str`.
 - An element can be used anywhere a value of its type is allowed: in arithmetic, in conditions, inside `{ }` in `print>>`, and as the value of another variable.
-- `name.len` is the number of elements. It is known at compile time.
+- `name.len` on an array is the number of elements. It is known at compile time.
 - An index written as a number is checked by the compiler, for example `index 6 is outside 1..5 of array 'nilai'`. An index computed while the program runs is checked at run time. If it is out of range, the program prints `runtime error: array index out of range on line N` to stderr and exits with code 1.
 - Arrays are declared at the top level, not inside `if` or a loop. Declaring the same array again with the same type and size gives a warning and resets every element.
 - Inside a `for` loop, an index such as `i` that the compiler can prove is in range is used without the run-time check.
@@ -564,7 +605,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### kecil
 
-- compilernya cuma satu file: 206 KB buat windows x64, 291 KB buat x86, 272 KB buat arm64.
+- compilernya cuma satu file: 210 KB buat windows x64, 296 KB buat x86, 277 KB buat arm64.
 - program `print>>"halo"` jadinya exe 4 KB.
 
 ### gampang diinget
@@ -586,7 +627,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### yang belom ada
 
-ngubah isi ke tipe lain, misalnya `float` jadi `int`.
+ngubah angka jadi teks, sama ngambil satu huruf dari teks.
 
 ## target
 
@@ -741,11 +782,13 @@ print>>"hasil : "{a * b}
 a += 10
 a -= 1
 a *= 2
+a /= 2
+a %= 5
 ```
 
 - Operator `+ - * / %`, minus unary, dan kurung. `* / %` dihitung lebih dulu daripada `+ -`.
 - Operand boleh `int` atau `float`, dan `+` juga bisa menyambung dua teks (keduanya dijelaskan di bawah). Hasil `int` yang melewati batas 32-bit akan wrap.
-- `a += 10` itu singkatan dari `a = a + 10`. `-=` dan `*=` juga sama. Elemen array juga bisa, misalnya `nilai[2] += 5`.
+- `a += 10` itu singkatan dari `a = a + 10`. `-=`, `*=`, `/=`, dan `%=` juga sama. Elemen array juga bisa, misalnya `nilai[2] += 5`.
 - Pada `int`, `/` dan `%` memotong ke arah nol: `-10 / 3` adalah `-3` dan `-10 % 3` adalah `-1`.
 - Pembagian dengan nol yang ketahuan saat compile adalah error. Kalau terjadi saat program jalan, program mencetak `runtime error: division by zero on line N` lalu keluar dengan exit code 1.
 
@@ -767,7 +810,7 @@ Hasilnya `7.5`, `2`, `2.5`, dan `2.75`.
 
 - Angka yang memakai titik atau eksponen adalah `float`: `2.5`, `0.1`, `1.5e10`. Di kiri dan kanan titik harus ada angka, jadi tulis `0.5`, bukan `.5`.
 - `+ - * /` dan perbandingan bisa dipakai untuk `float`. Kalau `int` bertemu `float`, `int`-nya diubah dulu menjadi `float`. Karena itu `10 / 4` adalah `2`, tapi `10 / 4.0` adalah `2.5`.
-- Variabel `float` boleh diisi `int`, jadi `harga = 5` menyimpan `5.0`. Sebaliknya adalah error, karena angka di belakang titiknya akan hilang.
+- Variabel `float` boleh diisi `int`, jadi `harga = 5` menyimpan `5.0`. Sebaliknya adalah error, karena angka di belakang titiknya akan hilang. Kalau memang itu yang dimau, pakai `int(harga)`.
 - `%`, `range(...)`, `loops(n)`, dan index array hanya menerima `int`.
 - Nilainya disimpan dalam 64 bit seperti di kebanyakan bahasa, jadi ada yang tidak tepat: `0.1 + 0.2` mencetak `0.30000000000000004`. Bandingkan dengan `<` atau `>`, bukan `==`.
 - Pembagian dengan nol menghentikan program dengan error yang sama seperti `int`.
@@ -787,7 +830,46 @@ Hasilnya `halo budi!`.
 - `+` di antara dua `str` menyambungnya menjadi satu teks. `nama += "!"` itu singkatan dari `nama = nama + "!"`.
 - Kedua sisinya harus `str`. Untuk mencetak angka di sebelah teks, pakai `{ }`: `print>>"umur : "{umur}`.
 - `null` dianggap teks kosong saat disambung.
+- `nama.len` adalah jumlah huruf di teksnya, jadi `"budi"` menghasilkan 4 dan `"é"` menghasilkan 1. Teks kosong dan `null` menghasilkan 0. Elemen array dan hasil fungsi juga bisa: `kota[2].len`, `sapa("budi").len`.
 - Hasilnya maksimal 65535 byte. Kalau lebih panjang dari itu saat program jalan, program mencetak `runtime error: text is longer than 65535 bytes on line N` lalu keluar dengan exit code 1.
+
+### Mengubah tipe
+
+```
+declare.teks = str
+teks = "25"
+
+print>>int(2.7)
+print>>int(teks) + 1
+print>>float(5) / 2
+print>>float("1.5")
+```
+
+Hasilnya `2`, `26`, `2.5`, dan `1.5`.
+
+- `int(x)` mengubah `float` atau teks menjadi `int`. Angka di belakang titik dibuang, bukan dibulatkan: `int(2.7)` adalah `2` dan `int(-2.7)` adalah `-2`.
+- `float(x)` mengubah `int` atau teks menjadi `float`.
+- Teks dibaca dengan cara yang sama seperti `input`: yang dihitung adalah angka di awalnya, dan teks tanpa angka menghasilkan 0. Jadi `int("12 kg")` adalah `12` dan `int("abc")` adalah `0`.
+- `float` yang tidak muat di `int` menjadi `int` yang paling dekat: `int(1e10)` adalah `2147483647`.
+- `bool` dan `null` tidak bisa diubah.
+
+### Angka acak
+
+```
+declare.rahasia = int
+declare.tebak = int
+rahasia = random(1, 10)
+
+while tebak isnot rahasia:
+  tebak = input>>"Tebak 1 sampai 10: "
+print>>"Benar!"
+```
+
+- `random(1, 10)` menghasilkan `int` acak dari 1 sampai 10. Kedua ujungnya ikut, dan peluang semua angka sama.
+- Angkanya berbeda setiap kali program dijalankan.
+- Kedua nilainya harus `int`. Isinya boleh variabel, dan urutannya bebas.
+- `random` bukan keyword, jadi variabel atau fungsi buatanmu tetap boleh memakai nama itu.
+- Jangan dipakai untuk password atau rahasia lain, karena angkanya bisa ditebak.
 
 ### if, elif, else
 
@@ -954,7 +1036,7 @@ print>>nama[3]
 - Satu nilai yang diikuti `.all`, misalnya `true.all`, mengisi semua elemen. `aktif.bool[4] = true` hanya mengisi elemen pertama.
 - `nama[index] = nilai` mengubah satu elemen, dan `nama[index] =` mengembalikannya ke default. `nama[index] = input>>"..."` membaca satu elemen bertipe `int`, `float`, atau `str`.
 - Elemen boleh dipakai di mana pun nilai bertipe sama boleh dipakai: di aritmetika, di kondisi, di dalam `{ }` pada `print>>`, dan sebagai isi variabel lain.
-- `nama.len` adalah jumlah elemen. Nilainya sudah diketahui saat compile.
+- `nama.len` pada array adalah jumlah elemen. Nilainya sudah diketahui saat compile.
 - Index yang ditulis sebagai angka dicek oleh compiler, misalnya `index 6 is outside 1..5 of array 'nilai'`. Index yang dihitung saat program jalan dicek saat program jalan. Kalau di luar batas, program mencetak `runtime error: array index out of range on line N` ke stderr lalu keluar dengan exit code 1.
 - Array dideklarasikan di tingkat atas, tidak di dalam `if` atau loop. Deklarasi ulang array yang sama dengan tipe dan ukuran sama memberi warning dan mengosongkan semua elemen.
 - Di dalam loop `for`, index seperti `i` yang bisa dibuktikan compiler masih dalam batas dipakai tanpa pengecekan saat program jalan.
@@ -1073,7 +1155,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 206 KB、x86 版 291 KB、ARM64 版 272 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 210 KB、x86 版 296 KB、ARM64 版 277 KB。
 - `print>>"halo"` のプログラムは 4 KB の exe になります。
 
 ### 覚えやすい構文
@@ -1095,7 +1177,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### まだないもの
 
-`float` から `int` のような、ほかの型への変換。
+数値から文字列への変換と、文字列から 1 文字を取り出すこと。
 
 ## ターゲット
 
@@ -1250,11 +1332,13 @@ print>>"hasil : "{a * b}
 a += 10
 a -= 1
 a *= 2
+a /= 2
+a %= 5
 ```
 
 - 演算子 `+ - * / %`、単項マイナス、括弧が使えます。`* / %` は `+ -` より先に計算されます。
 - オペランドは `int` か `float` です。`+` は 2 つの文字列の連結にも使えます (どちらも下で説明します)。32 ビットの範囲を超えた `int` の結果はラップアラウンドします。
-- `a += 10` は `a = a + 10` の短い書き方です。`-=` と `*=` も同じです。`nilai[2] += 5` のように配列の要素にも使えます。
+- `a += 10` は `a = a + 10` の短い書き方です。`-=`、`*=`、`/=`、`%=` も同じです。`nilai[2] += 5` のように配列の要素にも使えます。
 - `int` では `/` と `%` はゼロ方向に切り捨てます: `-10 / 3` は `-3`、`-10 % 3` は `-1` です。
 - コンパイル時に判明したゼロ除算はエラーです。実行中に発生した場合、プログラムは `runtime error: division by zero on line N` を表示して終了コード 1 で終了します。
 
@@ -1276,7 +1360,7 @@ print>>harga
 
 - 小数点または指数の付いた数は `float` です: `2.5`、`0.1`、`1.5e10`。小数点の両側に数字が必要なので、`.5` ではなく `0.5` と書きます。
 - `+ - * /` と比較は `float` でも使えます。`int` と `float` を組み合わせると、`int` が先に `float` になります。そのため `10 / 4` は `2` ですが、`10 / 4.0` は `2.5` です。
-- `float` 変数には `int` を代入できるので、`harga = 5` は `5.0` になります。逆は小数点以下が失われるためエラーです。
+- `float` 変数には `int` を代入できるので、`harga = 5` は `5.0` になります。逆は小数点以下が失われるためエラーです。それで構わない場合は `int(harga)` を使います。
 - `%`、`range(...)`、`loops(n)`、配列のインデックスに使えるのは `int` だけです。
 - 値はほとんどの言語と同じく 64 ビットで保存されるため、正確に表せないものもあります: `0.1 + 0.2` は `0.30000000000000004` と表示されます。`==` ではなく `<` や `>` で比較してください。
 - ゼロ除算は `int` と同じエラーでプログラムを終了します。
@@ -1296,7 +1380,46 @@ print>>nama
 - 2 つの `str` の間の `+` は、それらを 1 つの文字列につなげます。`nama += "!"` は `nama = nama + "!"` の短い書き方です。
 - 両辺とも `str` でなければなりません。文字列の隣に数値を表示するには `{ }` を使います: `print>>"umur : "{umur}`。
 - 連結するとき、`null` は空の文字列として扱われます。
+- `nama.len` は文字数です。`"budi"` は 4、`"é"` は 1 になります。空の文字列と `null` は 0 です。配列の要素や関数の結果にも使えます: `kota[2].len`、`sapa("budi").len`。
 - 結果は最大 65535 バイトです。実行中にそれより長くなると、プログラムは `runtime error: text is longer than 65535 bytes on line N` を表示して終了コード 1 で終了します。
+
+### 型の変換
+
+```
+declare.teks = str
+teks = "25"
+
+print>>int(2.7)
+print>>int(teks) + 1
+print>>float(5) / 2
+print>>float("1.5")
+```
+
+`2`、`26`、`2.5`、`1.5` と表示されます。
+
+- `int(x)` は `float` または文字列を `int` に変換します。小数点以下は四捨五入ではなく切り捨てられます: `int(2.7)` は `2`、`int(-2.7)` は `-2` です。
+- `float(x)` は `int` または文字列を `float` に変換します。
+- 文字列は `input` と同じ方法で読み取ります。先頭の数値が使われ、数値がなければ 0 になります。`int("12 kg")` は `12`、`int("abc")` は `0` です。
+- `int` に収まらない `float` は、最も近い `int` になります: `int(1e10)` は `2147483647` です。
+- `bool` と `null` は変換できません。
+
+### 乱数
+
+```
+declare.rahasia = int
+declare.tebak = int
+rahasia = random(1, 10)
+
+while tebak isnot rahasia:
+  tebak = input>>"Tebak 1 sampai 10: "
+print>>"Benar!"
+```
+
+- `random(1, 10)` は 1 から 10 までのランダムな `int` を返します。両端を含み、どの数も同じ確率で出ます。
+- 数値はプログラムを実行するたびに変わります。
+- 2 つの値はどちらも `int` でなければなりません。変数も使え、順序は問いません。
+- `random` はキーワードではないため、自分の変数や関数にこの名前を使うこともできます。
+- 数値は予測できるため、パスワードなどの秘密には使わないでください。
 
 ### if、elif、else
 
@@ -1463,7 +1586,7 @@ print>>nama[3]
 - 1 つの値の後に `.all` を付けると (例: `true.all`)、すべての要素にその値が入ります。`aktif.bool[4] = true` は最初の要素だけを設定します。
 - `名前[index] = 値` は 1 つの要素を変更し、`名前[index] =` はデフォルトに戻します。`名前[index] = input>>"..."` は `int`、`float`、`str` のいずれかの要素を 1 つ読み込みます。
 - 要素は同じ型の値が使える場所ならどこでも使えます。算術、条件、`print>>` の `{ }` の中、別の変数の値などです。
-- `名前.len` は要素数です。コンパイル時に決まります。
+- 配列の `名前.len` は要素数です。コンパイル時に決まります。
 - 数値で書いた index はコンパイラが検査します。例: `index 6 is outside 1..5 of array 'nilai'`。実行中に計算される index は実行時に検査され、範囲外なら `runtime error: array index out of range on line N` を stderr に出して終了コード 1 で終了します。
 - 配列はトップレベルで宣言します。`if` やループの中では宣言できません。同じ型と同じサイズで同じ配列を再宣言すると warning が出て、すべての要素がリセットされます。
 - `for` ループの中で `i` のように範囲内だとコンパイラが証明できる index は、実行時の検査なしで使われます。
@@ -1582,7 +1705,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 206 KB，x86 版 291 KB，ARM64 版 272 KB。
+- 编译器只有一个文件: Windows x64 版 210 KB，x86 版 296 KB，ARM64 版 277 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 4 KB。
 
 ### 语法好记
@@ -1604,7 +1727,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 尚未支持
 
-把值转换成另一种类型，例如把 `float` 转成 `int`。
+把数字转换成文本，以及从文本中取出单个字符。
 
 ## 目标平台
 
@@ -1759,11 +1882,13 @@ print>>"hasil : "{a * b}
 a += 10
 a -= 1
 a *= 2
+a /= 2
+a %= 5
 ```
 
 - 运算符 `+ - * / %`、一元负号和括号。`* / %` 先于 `+ -` 计算。
 - 操作数是 `int` 或 `float`，`+` 也可以拼接两段文本 (两者见下文)。超出 32 位范围的 `int` 结果会回绕。
-- `a += 10` 是 `a = a + 10` 的简写，`-=` 和 `*=` 同理。也可用于数组元素，例如 `nilai[2] += 5`。
+- `a += 10` 是 `a = a + 10` 的简写，`-=`、`*=`、`/=` 和 `%=` 同理。也可用于数组元素，例如 `nilai[2] += 5`。
 - 对于 `int`，`/` 和 `%` 向零截断: `-10 / 3` 为 `-3`，`-10 % 3` 为 `-1`。
 - 编译时发现的除以零是错误。如果在程序运行时发生，程序会输出 `runtime error: division by zero on line N` 并以退出码 1 结束。
 
@@ -1785,7 +1910,7 @@ print>>harga
 
 - 带小数点或指数的数字是 `float`: `2.5`、`0.1`、`1.5e10`。小数点两边都要有数字，所以要写 `0.5`，不能写 `.5`。
 - `+ - * /` 和比较都可以用于 `float`。`int` 遇到 `float` 时，`int` 会先变成 `float`。所以 `10 / 4` 是 `2`，而 `10 / 4.0` 是 `2.5`。
-- `float` 变量可以接收 `int`，所以 `harga = 5` 保存为 `5.0`。反过来是错误，因为小数部分会丢失。
+- `float` 变量可以接收 `int`，所以 `harga = 5` 保存为 `5.0`。反过来是错误，因为小数部分会丢失。如果这正是你想要的，请用 `int(harga)`。
 - `%`、`range(...)`、`loops(n)` 和数组下标只接受 `int`。
 - 与大多数语言一样，值用 64 位保存，所以有些值并不精确: `0.1 + 0.2` 输出 `0.30000000000000004`。比较时请用 `<` 或 `>`，不要用 `==`。
 - 除以零会让程序停止，错误信息与 `int` 相同。
@@ -1805,7 +1930,46 @@ print>>nama
 - 两个 `str` 之间的 `+` 会把它们拼接成一段文本。`nama += "!"` 是 `nama = nama + "!"` 的简写。
 - 两边都必须是 `str`。要在文本旁输出数字，请使用 `{ }`: `print>>"umur : "{umur}`。
 - 拼接时，`null` 视为空文本。
+- `nama.len` 是文本的字符数，所以 `"budi"` 是 4，`"é"` 是 1。空文本和 `null` 是 0。也可用于数组元素和函数结果: `kota[2].len`、`sapa("budi").len`。
 - 结果最长 65535 字节。如果在程序运行时超过这个长度，程序会输出 `runtime error: text is longer than 65535 bytes on line N` 并以退出码 1 结束。
+
+### 转换类型
+
+```
+declare.teks = str
+teks = "25"
+
+print>>int(2.7)
+print>>int(teks) + 1
+print>>float(5) / 2
+print>>float("1.5")
+```
+
+依次输出 `2`、`26`、`2.5` 和 `1.5`。
+
+- `int(x)` 把 `float` 或文本转换成 `int`。小数部分直接舍去，不会四舍五入: `int(2.7)` 是 `2`，`int(-2.7)` 是 `-2`。
+- `float(x)` 把 `int` 或文本转换成 `float`。
+- 文本的读取方式与 `input` 相同: 使用开头的数字，没有数字则为 0。所以 `int("12 kg")` 是 `12`，`int("abc")` 是 `0`。
+- 超出 `int` 范围的 `float` 会变成最接近的 `int`: `int(1e10)` 是 `2147483647`。
+- `bool` 和 `null` 不能转换。
+
+### 随机数
+
+```
+declare.rahasia = int
+declare.tebak = int
+rahasia = random(1, 10)
+
+while tebak isnot rahasia:
+  tebak = input>>"Tebak 1 sampai 10: "
+print>>"Benar!"
+```
+
+- `random(1, 10)` 返回 1 到 10 之间的随机 `int`。两端都包含在内，每个数字的概率相同。
+- 每次运行程序，得到的数字都不同。
+- 两个值都必须是 `int`，可以是变量，顺序不限。
+- `random` 不是关键字，所以你自己的变量或函数仍然可以使用这个名称。
+- 不要用它生成密码或其他机密内容，因为它的数字可以被预测。
 
 ### if、elif、else
 
@@ -1972,7 +2136,7 @@ print>>nama[3]
 - 单个值后面加 `.all` (例如 `true.all`) 会填入所有元素。`aktif.bool[4] = true` 只设置第一个元素。
 - `名称[index] = 值` 修改一个元素，`名称[index] =` 把它恢复为默认值。`名称[index] = input>>"..."` 读取一个 `int`、`float` 或 `str` 元素。
 - 元素可以用在任何允许同类型值的地方: 算术、条件、`print>>` 的 `{ }` 中，以及作为另一个变量的值。
-- `名称.len` 是元素个数，在编译时就已确定。
+- 数组的 `名称.len` 是元素个数，在编译时就已确定。
 - 写成数字的 index 由编译器检查，例如 `index 6 is outside 1..5 of array 'nilai'`。运行时计算的 index 在运行时检查，越界时程序向 stderr 输出 `runtime error: array index out of range on line N` 并以退出码 1 结束。
 - 数组在顶层声明，不能在 `if` 或循环内声明。用相同类型和大小再次声明同一个数组会给出 warning，并重置所有元素。
 - 在 `for` 循环中，编译器能证明在范围内的 index (例如 `i`) 不做运行时检查。
