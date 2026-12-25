@@ -278,6 +278,22 @@ if (Test-Selected 'nodes_many') {
     )
 }
 
+# program kecil harus tetep kecil: bagian runtime yang ga kepake ga boleh ikut
+if (Test-Selected 'size_small') {
+    $dir = Join-Path $PSScriptRoot 'out'
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+    [IO.File]::WriteAllText((Join-Path $dir 'size_small.es'), "print>>""halo""`n")
+    $r = Invoke-Native $compiler @('size_small.es') $dir
+    $actual = (Normalize-Text $r.Stdout).Trim()
+    $file = Get-ChildItem -Path (Join-Path $dir '.ender') -Force | Where-Object { $_.BaseName -eq 'size_small' }
+    $max = 4096
+    if ((Invoke-Native $compiler @('--version') $dir).Stdout.Contains('ARM64')) { $max = 5632 }
+    Write-Result 'run\size_small' ($r.ExitCode -eq 0 -and $actual -eq 'halo' -and $file.Length -le $max) @(
+        ('expected: exit 0, stdout: halo, at most ' + $max + ' bytes'),
+        ('actual: exit ' + $r.ExitCode + ', stdout: ' + (Show-Text $actual) + ', ' + $file.Length + ' bytes')
+    )
+}
+
 # nama file di luar codepage windows. ditulis pake kode huruf soalnya powershell 5.1 salah baca kalo langsung
 if (Test-Selected 'file_name') {
     $dir = Join-Path $PSScriptRoot 'out'
