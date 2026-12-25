@@ -2242,6 +2242,10 @@ FUNC loop_core, 192
 .close:
     cmp dword [L(16)], 0
     je .ret
+    cmp dword [L(140)], 0
+    je .shut
+    call .iv_before
+.shut:
     call b_else
     call b_endif
     cmp dword [L(140)], 0
@@ -2376,6 +2380,26 @@ FUNC loop_core, 192
     jmp .ih_l
 .ih_r:
     ret
+
+; nilai awalnya dibaca sesudah penjaga loopnya dibuka, jadi bisa ketempelan "putarannya minimal satu". yang mau
+; dipakai di luar penjaganya ya nilai sebelum itu
+.iv_before:
+    mov rdx, [cf_top]
+    mov edx, [rdx + CF_SAVE]
+    add rdx, [ir]
+    mov eax, [rbx + CF_PHI]
+    add rax, [ir]
+    mov ecx, [rbx + CF_N]
+    lea r8d, [ecx + ecx * 2]
+    lea r8, [rax + r8 * 4]
+.ib_l:
+    dec ecx
+    js .ih_r
+    mov eax, [rdx + rcx * 4]
+    test eax, eax
+    jz .ib_l
+    mov [r8 + rcx * 4], eax
+    jmp .ib_l
 
 ; loopnya berenti pas counternya r12d: isi variabelnya juga dari situ
 .iv_stop:
