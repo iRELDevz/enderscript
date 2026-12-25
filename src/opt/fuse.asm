@@ -28,6 +28,8 @@
 %define FS_LEFT   8000          ; statement yang dibangun kering buat seprogram, biar kompilasinya ga jadi lama
 %define FS_DEEP   8
 %define FS_RATES  128
+%define FS_RATE   24
+%define FS_OPEN   6             ; siklus buat buka tutup satu loop
 %define FS_QUEUE  140           ; uop yang bisa nunggu barengan di mesinnya
 
 ; akibat statement
@@ -139,8 +141,12 @@ fs_tries resd 1
 fs_left  resd 1
 fs_sav   resq 4                 ; jangkauan variabel yang disimpen
 fs_nr    resd 1
-fs_rt_a  resd FS_RATES * 3      ; badan loop, langkah, biaya per putaran
-fs_rt_b  resd FS_RATES * 3
+fs_rt_a  resd FS_RATES * 6      ; badan loop, langkah, biaya per putaran, array yang dibaca, diisi, simd?
+fs_rt_b  resd FS_RATES * 6
+fs_cr    resd 1                 ; bit per array yang beneran dibaca / diisi di kode jadinya
+fs_cw    resd 1
+fs_csi   resd 1                 ; 1 = ada yang simd, 2 = lajurnya sempit (8 / 16 bit)
+fs_m     resd 9                 ; dibaca, diisi, simd: loop pertama, kedua, gabungannya
 fs_cu    resd 1                 ; uop, baca, tulis
 fs_cl    resd 1
 fs_cs    resd 1
@@ -2712,7 +2718,7 @@ FUNC fs_loopy
 .none:
     ENDF
 fs_lat:
-    db O_FADD, 4, O_FSUB, 4, O_FMUL, 4, O_FDIV, 14, O_SQRT, 16, O_MUL, 3, O_DIV, 12, O_MOD, 12
+    db O_FADD, 3, O_FSUB, 3, O_FMUL, 4, O_FDIV, 14, O_SQRT, 16, O_MUL, 3, O_DIV, 12, O_MOD, 12
     db O_F2I, 5, O_I2F, 5, O_LOAD, 5, O_VSUM, 3, O_VLAST, 3, O_VQUO, 16, O_GCD, 30, O_MULH, 5, O_FCMP, 3
     db O_SEL, 2, 0
     align 4, db 0
@@ -2746,6 +2752,9 @@ FUNC fs_rates, 16
     mov [fs_cv], eax
     mov [fs_cx], eax
     mov [fs_ca], eax
+    mov [fs_cr], eax
+    mov [fs_cw], eax
+    mov [fs_csi], eax
     jmp .l
 .close:
     mov ecx, [L(0)]
@@ -2757,7 +2766,7 @@ FUNC fs_rates, 16
     cmp eax, FS_RATES
     jae .l
     inc dword [fs_nr]
-    imul eax, eax, 12
+    imul eax, eax, FS_RATE
     lea rdi, [fs_rt_a]
     add rdi, rax
     ND rdx, [rbx + N_RG]
@@ -2802,7 +2811,15 @@ FUNC fs_rates, 16
     call .most
     imul ecx, [fs_cl], 32
     call .most
-    imul ecx, [fs_cs], 64
+    ; satu array doang yang diisi: dua simpanan ke baris yang sama bisa barengan
+    imul ecx, [fs_cs], 32
+    mov edx, [fs_cw]
+    lea r8d, [rdx - 1]
+    and r8d, edx
+    test r8d, r8d
+    jz .one
+    add ecx, ecx
+.one:
     call .most
     imul ecx, [fs_cv], 21
     call .most
@@ -2816,6 +2833,12 @@ FUNC fs_rates, 16
     div ecx
     inc eax
     mov [rdi + 8], eax
+    mov eax, [fs_cr]
+    mov [rdi + 12], eax
+    mov eax, [fs_cw]
+    mov [rdi + 16], eax
+    mov eax, [fs_csi]
+    mov [rdi + 20], eax
     jmp .l
 .r:
     ENDF
@@ -2827,6 +2850,18 @@ FUNC fs_rates, 16
     ret
 ; node rbx (op eax)
 .count:
+    movzx ecx, byte [rbx + N_FL]
+    and ecx, FL_VEC | FL_BYTE
+    cmp ecx, FL_VEC
+    jne .c_one
+    or dword [fs_csi], 1
+    movzx ecx, byte [rbx + N_FL]
+    and ecx, FL_L16 | FL_L8
+    jz_ ecx, .c_one
+    cmp ecx, FL_L16 | FL_L8         ; double
+    je .c_one
+    or dword [fs_csi], 2
+.c_one:
     cmp eax, O_LOAD
     je .c_load
     test byte [rbx + N_FL], FL_FUSE
@@ -2870,6 +2905,8 @@ FUNC fs_rates, 16
     inc dword [fs_ca]
     ret
 .c_load:
+    call .c_bit
+    or [fs_cr], eax
     inc dword [fs_cl]
     test byte [rbx + N_FL], FL_FUSE
     jnz .c_wide
@@ -2882,12 +2919,19 @@ FUNC fs_rates, 16
     inc dword [fs_cu]
     ret
 .c_store:
+    call .c_bit
+    or [fs_cw], eax
     inc dword [fs_cs]
     inc dword [fs_cu]
     call .c_lane
     jz .c_r
     add dword [fs_cv], 2
     add dword [fs_cu], 2
+    ret
+.c_bit:
+    mov ecx, [rbx + N_C]
+    mov eax, 1
+    shl eax, cl
     ret
 ; simd rbx lebar lajurnya beda sama isi arraynya? nz kalo iya
 .c_lane:
@@ -2949,6 +2993,12 @@ fs_rate:
     jae .small
 .big:
     mov r8d, r11d
+    mov eax, [rbx + 12]
+    mov [fs_cr], eax
+    mov eax, [rbx + 16]
+    mov [fs_cw], eax
+    mov eax, [rbx + 20]
+    mov [fs_csi], eax
     mov eax, esi
 .small:
     cmp r11d, r9d
@@ -2956,7 +3006,7 @@ fs_rate:
     mov r9d, r11d
     mov edx, esi
 .n:
-    add rbx, 12
+    add rbx, FS_RATE
     jmp .l
 .r:
     mov ecx, r8d
@@ -2992,67 +3042,94 @@ FUNC fs_cost
     imul eax, ecx
     add ebx, eax
 .long:
-    mov eax, 16 << 14
+    mov eax, FS_OPEN << 14
     xor edx, edx
     div edi
     add eax, ebx
 .r:
     ENDF
 
-; sentuhan ecx sampai edx itu satu badan loop: byte per putaran array yang langsung diisi tanpa dibaca dulu,
-; ga termasuk yang pertama -> eax
-fs_blind:
+; yang barusan dicatet fs_rate disimpen: ecx = 0 loop pertama, 1 kedua, 2 gabungannya. eax tetep
+fs_mark:
+    imul ecx, ecx, 12
+    lea rdx, [fs_m]
+    add rdx, rcx
+    mov ecx, [fs_cr]
+    mov [rdx], ecx
+    mov ecx, [fs_cw]
+    mov [rdx + 4], ecx
+    mov ecx, [fs_csi]
+    mov [rdx + 8], ecx
+    ret
+
+; sentuhan ke-ecx: arraynya baru ketemu? eax = byte per elemennya, 0 = udah. edx = bitnya
+fs_uniq:
     push rbx
     push rsi
-    push rdi
-    xor eax, eax
-    mov esi, ecx
-    mov edi, -1                     ; belum ada yang pertama
+    lea rbx, [fs_ta]
+    imul eax, ecx, 12
+    mov esi, [rbx + rax]
 .l:
-    cmp esi, edx
-    jae .r
-    imul ebx, esi, 12
-    lea r8, [fs_ta]
-    add rbx, r8
-    inc esi
-    test dword [rbx + 8], FA_SET
-    jz .l
-    ; sebelumnya udah disentuh?
-    mov r9d, ecx
-.seen:
-    imul r10d, r9d, 12
-    add r10, r8
-    inc r9d
-    cmp r9d, esi
-    jae .new
-    mov r10d, [r10]
-    cmp r10d, [rbx]
-    jne .seen
-    jmp .l
+    dec ecx
+    js .new
+    imul eax, ecx, 12
+    cmp [rbx + rax], esi
+    jne .l
+    xor eax, eax
+    jmp .r
 .new:
-    inc edi
-    jz .l
-    push rax
-    push rcx
-    push rdx
-    push rdx
-    mov ecx, [rbx]
+    mov ecx, esi
     call el_size
-    mov r9d, eax
-    pop rdx
-    pop rdx
-    pop rcx
-    pop rax
-    add eax, r9d
-    jmp .l
+    mov ecx, esi
+    mov edx, 1
+    shl edx, cl
 .r:
-    pop rdi
     pop rsi
     pop rbx
     ret
 
+; loop ke-ecx (kayak fs_mark): byte per putaran array yang langsung diisi tanpa dibaca, padahal ada array lain
+; yang diisi juga -> eax
+FUNC fs_blind
+    imul ecx, ecx, 12
+    lea rbx, [fs_m]
+    add rbx, rcx
+    xor esi, esi
+    xor edi, edi
+    xor r12d, r12d                  ; yang pertama
+    xor r13d, r13d                  ; ada yang dibaca terus diisi
+.l:
+    cmp esi, [fs_nt]
+    jae .done
+    mov ecx, esi
+    inc esi
+    call fs_uniq
+    test eax, eax
+    jz .l
+    mov ecx, [rbx + 4]
+    test ecx, edx
+    jz .l
+    mov ecx, [rbx]
+    test ecx, edx
+    jnz .both
+    add edi, eax
+    test r12d, r12d
+    jnz .l
+    mov r12d, eax
+    jmp .l
+.both:
+    mov r13d, 1
+    jmp .l
+.done:
+    mov eax, edi
+    test r13d, r13d
+    jnz .r
+    sub eax, r12d
+.r:
+    ENDF
+
 ; yang diirit dari cache gara-gara arraynya cuma dilewatin sekali -> eax, satuannya sama kayak biaya. bisa minus.
-; r8d = banyak putarannya, 0 = ga ketauan
+; r8d = banyak putarannya, 0 = ga ketauan. yang diliat kode jadinya: baca yang udah kebuang ga dihitung
 FUNC fs_mem, 16
     mov [L(0)], r8d
     xor r12d, r12d                  ; semuanya segede apa
@@ -3061,41 +3138,38 @@ FUNC fs_mem, 16
 .l:
     cmp esi, [fs_nt]
     jae .sum
-    imul eax, esi, 12
-    lea rbx, [fs_ta]
-    add rbx, rax
-    ; udah kehitung?
-    lea rdx, [fs_ta]
-    xor ecx, ecx
-    xor edi, edi                    ; 1 = di loop pertama, 2 = diisi di situ, 4 8 = loop kedua
-    xor r14d, r14d
-.same:
-    mov eax, [rbx]
-    cmp eax, [rdx]
-    jne .same_n
-    cmp ecx, esi
-    jae .mark
-    inc r14d
-.mark:
-    mov eax, [rdx + 8]
-    and eax, FA_SET
-    lea eax, [eax * 2 + 1]
-    cmp ecx, [fs_nt1]
-    jb .first
-    shl eax, 2
-.first:
-    or edi, eax
-.same_n:
-    add rdx, 12
-    inc ecx
-    cmp ecx, [fs_nt]
-    jb .same
+    mov ecx, esi
+    call fs_uniq
+    mov ebx, esi
     inc esi
-    test r14d, r14d
-    jnz .l
-    mov ecx, [rbx]
-    call el_size
+    test eax, eax
+    jz .l
     mov r14d, eax
+    ; disentuh di loop mana aja?
+    mov ecx, [fs_m]
+    mov r8d, [fs_m + 4]
+    or ecx, r8d
+    and ecx, edx
+    mov r9d, [fs_m + 12]
+    mov r10d, [fs_m + 16]
+    or r9d, r10d
+    and r9d, edx
+    mov eax, ecx
+    or eax, r9d
+    test eax, eax
+    jz .l
+    and ecx, r9d
+    test ecx, ecx
+    jz .size
+    add r13d, r14d
+    and r8d, r10d
+    test r8d, edx
+    jz .size
+    add r13d, r14d
+.size:
+    imul ebx, ebx, 12
+    lea rcx, [fs_ta]
+    add rbx, rcx
     VARP rcx, [rbx]
     mov edx, [rcx + VR_ALEN]
     mov eax, [L(0)]
@@ -3107,44 +3181,28 @@ FUNC fs_mem, 16
 .len:
     imul edx, r14d
     add r12d, edx
-    mov eax, edi
-    and eax, 5
-    cmp eax, 5
-    jne .l
-    add r13d, r14d
-    and edi, 10
-    cmp edi, 10
-    jne .l
-    add r13d, r14d
     jmp .l
 .sum:
     xor eax, eax
     cmp r12d, 0xA000
     jbe .r
-    imul eax, r13d, 683
+    imul eax, r13d, 2048
     cmp r12d, 0x140000
-    ja .far
+    ja .r
     ; di cache kedua: simpanan ke baris yang belum ada di cache pertama harus antri urut. dua array yang
     ; diisi selang-seling jadi saling nungguin
-    mov esi, eax
     xor ecx, ecx
-    mov edx, [fs_nt]
     call fs_blind
     mov edi, eax
-    xor ecx, ecx
-    mov edx, [fs_nt1]
+    mov ecx, 1
     call fs_blind
-    sub edi, eax
-    mov ecx, [fs_nt1]
-    mov edx, [fs_nt]
+    add edi, eax
+    mov ecx, 2
     call fs_blind
     sub edi, eax
     shl edi, 11
-    mov eax, esi
-    sub eax, edi
-    jmp .r
-.far:
-    imul eax, r13d, 2048
+    imul eax, r13d, 683
+    add eax, edi
 .r:
     ENDF
 
@@ -3298,11 +3356,15 @@ FUNC fs_pick, 48
     mov [L(4)], eax
     test eax, eax
     jz .p
+    xor ecx, ecx
+    call fs_mark
     mov ecx, [r14 + FL_SIZE + FL_S]
     mov r8d, r13d
     call fs_cost
     test eax, eax
     jz .p
+    mov ecx, 1
+    call fs_mark
     add [L(4)], eax
     cmp dword [fs_left], 0
     jle .done
@@ -3319,14 +3381,11 @@ FUNC fs_pick, 48
     cmp dword [fs_fail], 0
     jne .undo
     call fs_seal
-    mov r8d, r13d
-    call fs_mem
-    mov [L(16)], eax
     mov eax, [fs_nr]
     mov [L(20)], eax
     lea rcx, [fs_rt_b]
     lea rdx, [fs_rt_a]
-    mov r8d, FS_RATES * 12
+    mov r8d, FS_RATES * FS_RATE
     call mem_copy
     mov ecx, [fs_nf]
     mov edx, [fs_nu]
@@ -3336,6 +3395,22 @@ FUNC fs_pick, 48
     call fs_cost
     test eax, eax
     jz .worse
+    mov [L(16)], eax
+    mov ecx, 2
+    call fs_mark
+    ; loop simd ga boleh jadi satu-satu atau jadi lebih lebar lajurnya gara-gara digabung
+    mov ecx, [fs_m + 8]
+    or ecx, [fs_m + 20]
+    mov edx, [fs_m + 32]
+    not edx
+    and ecx, edx
+    test ecx, ecx
+    jnz .worse
+    mov r8d, r13d
+    call fs_mem
+    mov edx, eax
+    mov eax, [L(16)]
+    mov [L(16)], edx
     ; harus kerasa bedanya
     mov ecx, [L(4)]
     mov edx, ecx
@@ -3356,7 +3431,7 @@ FUNC fs_pick, 48
     mov [fs_nr], eax
     lea rcx, [fs_rt_a]
     lea rdx, [fs_rt_b]
-    mov r8d, FS_RATES * 12
+    mov r8d, FS_RATES * FS_RATE
     call mem_copy
 .undo:
     mov dword [fs_fail], 0
@@ -4921,14 +4996,12 @@ FUNC fj_pick, 48
     shr eax, 5
     sub r12d, eax
     ; arraynya dilewatin sekali, bukan dua kali
-    mov ecx, [fs_nt]
-    mov [fs_nt1], ecx
-    imul r8d, ecx, 12
-    add [fs_nt], ecx
-    lea rdx, [fs_ta]
-    mov rcx, rdx
-    add rcx, r8
-    call mem_copy
+    xor ecx, ecx
+    call fs_mark
+    mov ecx, 1
+    call fs_mark
+    mov ecx, 2
+    call fs_mark
     mov r8d, [fj_n]
     call fs_mem
     mov r13d, eax
@@ -4938,7 +5011,7 @@ FUNC fj_pick, 48
     mov [L(20)], eax
     lea rcx, [fs_rt_b]
     lea rdx, [fs_rt_a]
-    mov r8d, FS_RATES * 12
+    mov r8d, FS_RATES * FS_RATE
     call mem_copy
     mov esi, 2
 .u:
@@ -4961,6 +5034,12 @@ FUNC fj_pick, 48
     call fs_cost
     test eax, eax
     jz .u_n
+    mov ecx, [fs_m + 8]
+    mov edx, [fs_csi]
+    not edx
+    and ecx, edx
+    test ecx, ecx
+    jnz .u_n
     add eax, r13d
     xor edx, edx
     div esi
@@ -5045,7 +5124,7 @@ FUNC fj_pick, 48
     push rsi
     lea rcx, [fs_rt_a]
     lea rdx, [fs_rt_b]
-    mov r8d, FS_RATES * 12
+    mov r8d, FS_RATES * FS_RATE
     call mem_copy
     pop rsi
     pop rsi
