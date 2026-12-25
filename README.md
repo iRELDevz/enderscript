@@ -19,6 +19,7 @@ The compiler applies optimizations aimed at loops and arithmetic. All of them co
 
 - Loops run up to 32 iterations at a time with SIMD, including outer loops such as in matrix multiplication. On x64 and x86 the program carries both an AVX2 and an SSE2 version and picks one when it starts. ARM64 uses NEON.
 - Loops over decimal arrays use SIMD too, and the result stays exactly the same down to the last digit.
+- Heavy loops whose iterations don't depend on each other are split across all CPU cores. The result stays the same, and extra cores join in only when the loop runs long enough to gain from it.
 - Loops made only of adds and multiplies become a formula, and an inner loop that always gives the same result runs once. An outer loop that only adds to the same array elements every round becomes a single pass over the array.
 - Loops are unrolled to match the pattern of `i % m`, so most of the `if`s in the body disappear.
 - Value ranges are tracked through loops and conditions. Array index checks, sign handling, and branches that can never happen are dropped. When the index moves steadily, the check happens once before the loop.
@@ -55,7 +56,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Small
 
-- The compiler is a single file: 287 KB for Windows x64, 401 KB for x86, and 349 KB for ARM64.
+- The compiler is a single file: 304 KB for Windows x64, 422 KB for x86, and 370 KB for ARM64.
 - The program `print>>"halo"` becomes a 4 KB exe.
 
 ### Easy to remember
@@ -624,6 +625,7 @@ compilernya punya optimasi yang ngincer loop sama hitung-hitungan. semuanya dari
 
 - loop jalan sampe 32 putaran sekaligus pake SIMD, loop luar kayak di perkalian matriks juga bisa. di x64 sama x86 programnya bawa versi AVX2 sama SSE2, dipilih sendiri pas mulai jalan. arm64 pake NEON.
 - loop yang ngolah array pecahan juga pake SIMD, hasilnya tetep sama persis sampe angka terakhir.
+- loop berat yang putarannya ga saling nunggu dibagi ke semua inti CPU. hasilnya tetep sama, dan inti lain baru ikut kerja kalo loopnya cukup lama buat ada untungnya.
 - loop yang isinya cuma tambah sama kali jadi rumus, loop dalam yang hasilnya selalu sama cukup jalan sekali. loop luar yang tiap putaran cuma nambahin ke elemen array yang itu-itu juga cukup ngelewatin array-nya sekali.
 - loop dibuka ngikutin pola `i % m`, jadi kebanyakan `if` di badannya ilang.
 - jangkauan nilai dilacak lewat loop sama kondisi. cek index array, urusan tanda, sama cabang yang ga mungkin kejadian dibuang. kalo index-nya jalan teratur, ceknya cukup sekali sebelum loop.
@@ -660,7 +662,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### kecil
 
-- compilernya cuma satu file: 287 KB buat windows x64, 401 KB buat x86, 349 KB buat arm64.
+- compilernya cuma satu file: 304 KB buat windows x64, 422 KB buat x86, 370 KB buat arm64.
 - program `print>>"halo"` jadinya exe 4 KB.
 
 ### gampang diinget
@@ -1229,6 +1231,7 @@ EnderScript はインタプリタ、VM、ガベージコレクタ、大きなラ
 
 - SIMD でループを最大 32 反復までまとめて実行します。行列の積のような外側のループにも対応します。x64 と x86 のプログラムは AVX2 版と SSE2 版の両方を持ち、起動時に選びます。ARM64 では NEON を使います。
 - 小数の配列を処理するループにも SIMD を使い、結果は最後の桁まで完全に同じです。
+- 反復どうしが依存しない重いループは、すべての CPU コアに分けて実行します。結果は変わらず、ほかのコアを使うのは、効果が出るほどループが長いときだけです。
 - 加算と乗算だけのループは式に置き換えます。毎回同じ結果になる内側のループは 1 回だけ実行します。毎回同じ配列要素に加算するだけの外側のループは、配列を 1 回通るだけになります。
 - `i % m` のパターンに合わせてループを展開し、本体の `if` のほとんどを取り除きます。
 - 値の範囲をループと条件を通して追跡し、配列インデックスのチェック、符号の処理、起こり得ない分岐を省きます。インデックスが規則的に進む場合、チェックはループの前の 1 回だけです。
@@ -1265,7 +1268,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 287 KB、x86 版 401 KB、ARM64 版 349 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 304 KB、x86 版 422 KB、ARM64 版 370 KB。
 - `print>>"halo"` のプログラムは 4 KB の exe になります。
 
 ### 覚えやすい構文
@@ -1834,6 +1837,7 @@ EnderScript 直接编译为机器码，没有解释器、虚拟机、垃圾回�
 
 - 用 SIMD 一次最多执行 32 次迭代，矩阵乘法那样的外层循环也可以。x64 和 x86 的程序同时带有 AVX2 和 SSE2 两个版本，启动时自动选择。ARM64 使用 NEON。
 - 处理小数数组的循环也使用 SIMD，结果到最后一位都完全相同。
+- 各次迭代互不依赖的繁重循环会分配到所有 CPU 核心上执行。结果保持不变，只有循环足够长、确实能加快时才会启用其他核心。
 - 只有加法和乘法的循环会变成公式，结果始终相同的内层循环只执行一次。每轮只对相同数组元素做加法的外层循环，只需遍历数组一次。
 - 按 `i % m` 的规律展开循环，循环体中的大部分 `if` 会消失。
 - 沿着循环和条件跟踪数值范围，去掉数组下标检查、符号处理和不可能发生的分支。下标有规律地变化时，只在循环前检查一次。
@@ -1870,7 +1874,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 287 KB，x86 版 401 KB，ARM64 版 349 KB。
+- 编译器只有一个文件: Windows x64 版 304 KB，x86 版 422 KB，ARM64 版 370 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 4 KB。
 
 ### 语法好记
