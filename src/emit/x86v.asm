@@ -210,6 +210,9 @@ v_mov:
     pop rdx
     mov ecx, 0x28 | X0F
 .put:
+%ifdef PAR
+    call v_loose
+%endif
     cmp dword [v_avx], 0
     je ins
     ; pindahan antar node: 32 byte aja selalu
@@ -532,6 +535,9 @@ FUNC v_value, 16
     pop rdx
     mov dword [v_len], 0
     mov ecx, 0x28 | X0F
+%ifdef PAR
+    call v_loose
+%endif
     call vins1
     mov dword [v_len], 1
     ret
@@ -1161,6 +1167,9 @@ FUNC v_value, 16
     call rm_reg
     mov edx, VEC0
     mov ecx, 0x29 | X0F
+%ifdef PAR
+    call v_loose
+%endif
     call vins1
     jmp .r
 .sp_add:

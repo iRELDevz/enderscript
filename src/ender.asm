@@ -16,6 +16,9 @@ default rel
 %include "cpu/x64.inc"
 %endif
 
+; loop luar yang berat dibagi ke beberapa inti (opt/par.asm). hapus baris ini = fiturnya ilang semua
+%define PAR
+
 %define IATP iat_
 %define VSB vsb
 %include "defs.inc"
@@ -52,6 +55,9 @@ CODE
 %include "front/func.asm"
 %include "front/sema.asm"
 %include "rt/program.asm"
+%ifdef PAR
+%include "rt/par.asm"
+%endif
 %include "opt/ir.asm"
 %include "opt/range.asm"
 %include "opt/ifconv.asm"
@@ -73,6 +79,9 @@ CODE
 %include "opt/fuse.asm"
 %include "opt/live.asm"
 %include "opt/part.asm"
+%ifdef PAR
+%include "opt/par.asm"
+%endif
 %include "opt/loop.asm"
 %include "opt/array.asm"
 %include "opt/ra.asm"

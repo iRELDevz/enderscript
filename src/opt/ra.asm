@@ -2267,6 +2267,20 @@ FUNC ra_run, 32
     mov [rbx + N_W], ecx
     jmp .grp
 .grp_done:
+%ifdef PAR
+    ; kotak simdnya di frame: tiap inti punya sendiri-sendiri
+    cmp dword [u_par], 0
+    je .shared
+    mov eax, [ra_frame]
+    add eax, 15
+    and eax, -16
+    mov [par_box], eax
+    mov ecx, [ra_vslot]
+    shl ecx, 5
+    add eax, ecx
+    mov [ra_frame], eax
+.shared:
+%endif
     mov eax, [ra_frame]
     cmp eax, [frame_max]
     jbe .ret

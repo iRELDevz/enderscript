@@ -504,6 +504,9 @@ FUNC codegen, 16
     call tx_scan
 .no_text:
     call arr_scan
+%ifdef PAR
+    call par_scan
+%endif
     call layout
     ; image: cetakan + teks + kode
     mov eax, dword [g_nstmt]
@@ -633,6 +636,9 @@ FUNC codegen, 16
     call c_stop
     call fn_units
     call fn_link
+%ifdef PAR
+    call par_finish
+%endif
     ; pembuka diisi ulang, sekarang ukuran stacknya udah ketauan
     push qword [o_ptr]
     push qword [o_ptr]
@@ -680,6 +686,9 @@ FUNC run_range, 16
 .full:
     mov ecx, [L(0)]
     mov edx, ebx
+%ifdef PAR
+    call par_begin
+%endif
     call fs_go
     mov ebx, eax
     jmp .unit
@@ -795,6 +804,9 @@ FUNC do_unit
     mov dword [vec_any], 0
     mov dword [rf_top], 0
     mov dword [bl_path], 0
+%ifdef PAR
+    call par_try
+%endif
     call ir_reset
     mov rax, [cf_stack]
     mov [cf_top], rax
@@ -845,6 +857,14 @@ FUNC do_unit
     mov dword [pl_try], 0
     jmp .old_plan
 .final:
+%endif
+%ifdef PAR
+    call par_go
+    test eax, eax
+    jz .final_go
+    mov dword [pl_try], 0
+    jmp .old_plan
+.final_go:
 %endif
     push rsi
     push rdi
@@ -966,6 +986,10 @@ FUNC do_unit
     pop rsi
     cmp dword [sweep], 0
     je .emit
+%ifdef PAR
+    cmp dword [sweep], 2
+    je .r
+%endif
     call arr_note
     jmp .r
 .emit:

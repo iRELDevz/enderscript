@@ -929,6 +929,14 @@ FUNC b_call, 80
     add eax, [L(0)]
     inc eax
     mov [bl_path], eax
+%ifdef PAR
+    mov eax, [par_ctx]
+    mov [L(52)], eax
+    imul eax, eax, 0x01000193
+    add eax, [L(0)]
+    inc eax
+    mov [par_ctx], eax
+%endif
     ; variabelnya mulai dari nol lagi
     call fn_fresh
     xor esi, esi
@@ -1022,6 +1030,10 @@ FUNC b_call, 80
     mov [bl_stmt], eax
     mov eax, [L(24)]
     mov [bl_path], eax
+%ifdef PAR
+    mov eax, [L(52)]
+    mov [par_ctx], eax
+%endif
     mov eax, [L(28)]
     mov [b_fn], eax
     mov eax, ebx

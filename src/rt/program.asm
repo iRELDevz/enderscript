@@ -95,8 +95,10 @@ tp_stack:
 %endif
     dd 0, 16
     dd 0, 0
+tp_imports:
     dd PRVA(p_imp_dir), p_imp_end - p_imp_dir
     times 10 dd 0, 0
+tp_iat:
     dd PRVA(p_iat), p_iat_end - p_iat
     times 3 dd 0, 0
 tp_opt_end:

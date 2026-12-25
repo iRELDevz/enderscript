@@ -3541,6 +3541,11 @@ FUNC fs_go, 16
 .copy:
     mov ecx, [fs_cf]
     call fs_enter
+%ifdef PAR
+    mov ecx, [fs_cf]
+    mov edx, [fs_ct]
+    call par_copy
+%endif
     mov ecx, [fs_cf]
     mov edx, [fs_ct]
     call run_range

@@ -389,6 +389,15 @@ rm_reg:                 ; ecx = register, atau kotak simd di memori
 .mem:
     sub ecx, LOC_VMEM
     shl ecx, 5
+%ifdef PAR
+    cmp dword [u_par], 0
+    je .static
+    mov edx, [par_box]
+    add edx, ecx
+    mov ecx, 4
+    jmp rm_base
+.static:
+%endif
     add ecx, [vs_va]
 rm_abs:                 ; ecx = alamat
     mov dword [m_kind], 1
@@ -1366,6 +1375,8 @@ cpu_info:
     je .part
     cmp byte [rbx + N_AUX], IN_PART_J
     je .part_j
+    cmp byte [rbx + N_AUX], IN_PAR
+    je .rand
     cmp byte [rbx + N_AUX], 2
     jne .call
     mov dword [ci_late], R_FCALL
@@ -2473,6 +2484,13 @@ FUNC c_value, 16
     jmp .store
 
 .input:
+%ifdef PAR
+    cmp byte [rbx + N_AUX], IN_PAR
+    jne .no_par
+    call par_emit
+    jmp .from_eax
+.no_par:
+%endif
     cmp byte [rbx + N_AUX], 2
     je .fn
     cmp byte [rbx + N_AUX], 3

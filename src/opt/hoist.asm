@@ -314,6 +314,7 @@ ho_move:
     cmp eax, [rg_cur]
     jne .par
     mov [rcx + RG_PAR], edx
+    inc dword [rcx + N_W]           ; (buat par_go)
     mov eax, edx
 .par:
     ND rdx, eax
