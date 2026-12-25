@@ -413,6 +413,141 @@ FUNC pq_guard
 .r:
     ENDF
 
+; statement ecx = tmp = a[x], a[x] = a[y], a[y] = tmp? z kalo iya, tmp-nya ke pq_tmp
+pq_swap:
+    push rbx
+    push rsi
+    push rdi
+    STMT rbx, ecx
+    movzx eax, word [rbx + S_KIND]
+    dec eax
+    cmp eax, SK_ASSIGN - 1          ; DECL atau ASSIGN
+    ja .no
+    cmp dword [rbx + S_NPARTS], 1
+    jne .r
+    mov eax, [rbx + S_VAR]
+    mov [pq_tmp], eax
+    mov ecx, [rbx + S_PARTS]
+    call pq_root
+    mov edi, ecx
+    xor esi, esi
+    xor edx, edx
+    call pq_elem
+    je .side
+    inc esi
+    mov ecx, edi
+    mov edx, esi
+    call pq_elem
+    jne .r
+.side:
+    ; esi = sisi yang diambil duluan
+    add rbx, S_SIZE
+    call .aset
+    jne .r
+    mov edx, esi
+    xor edx, 1
+    call pq_elem
+    jne .r
+    xor esi, 1
+    add rbx, S_SIZE
+    call .aset
+    jne .r
+    PART rcx, ecx
+    cmp byte [rcx + V_KIND], VK_VAR
+    jne .r
+    mov eax, [rcx + V_DATA]
+    cmp eax, [pq_tmp]
+    jmp .r
+.no:
+    test rsp, rsp
+.r:
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+; statement rbx = isi elemen sisi esi? z kalo iya, ecx = isinya
+.aset:
+    cmp word [rbx + S_KIND], SK_ASET
+    jne .as_r
+    cmp dword [rbx + S_NPARTS], 2
+    jne .as_r
+    mov eax, [rbx + S_VAR]
+    cmp eax, [pq_arr]
+    jne .as_r
+    mov ecx, [rbx + S_PARTS]
+    call pq_root
+    PART rcx, ecx
+    cmp byte [rcx + V_KIND], VK_VAR
+    jne .as_r
+    lea rax, [pq_var]
+    mov eax, [rax + rsi * 4]
+    cmp [rcx + V_DATA], eax
+    jne .as_r
+    mov ecx, [rbx + S_PARTS]
+    inc ecx
+    call pq_root
+    cmp eax, eax
+.as_r:
+    ret
+
+; akar nomor ecx -> ecx = node ekspresinya
+pq_root:
+    mov rax, [g_roots]
+    mov ecx, [rax + rcx * 4]
+    ret
+
+; tipenya cocok (int semua, atau elemennya pecahan), sama pembandingnya tetap? z kalo iya
+pq_types:
+    push rbx
+    mov ecx, [pq_arr]
+    VARP rax, ecx
+    movzx ebx, word [rax + VR_TYPE]
+    mov ecx, [pq_tmp]
+    VARP rax, ecx
+    cmp [rax + VR_TYPE], bx
+    jne .r
+    mov ecx, [pq_piv]
+    call pq_free
+    jne .r
+    cmp ebx, TY_FLOAT
+    je .r
+    cmp ebx, TY_INT
+    jne .r
+    PART rax, [pq_piv]
+    cmp byte [rax + V_TYPE], TY_INT
+.r:
+    pop rbx
+    ret
+
+; pembandingnya -> eax = node
+pq_pivot:
+    mov ecx, [pq_arr]
+    VARP rax, ecx
+    mov ecx, [pq_piv]
+    cmp word [rax + VR_TYPE], TY_FLOAT
+    je b_flt
+    jmp b_expr
+
+; semua catatan dikosongin
+pq_reset:
+    mov eax, -1
+    mov [pq_arr], eax
+    mov [pq_piv], eax
+    mov [pq_tmp], eax
+    mov [pq_var], eax
+    mov [pq_var + 4], eax
+    mov [pq_op], eax
+    mov [pq_op + 4], eax
+    xor eax, eax
+    mov [pq_n], eax
+    mov [pq_grd], eax
+    mov [pq_grd + 4], eax
+    mov [pq_pre], eax
+    mov [pq_pre + 4], eax
+    mov [pq_post], eax
+    mov [pq_post + 4], eax
+    ret
+
 ; loop di statement ecx = partisi? langkah-langkah awalnya dikerjain di sini
 FUNC pq_try, 48
     cmp dword [sweep], 0
@@ -432,22 +567,7 @@ FUNC pq_try, 48
     cmp [rbx + S_PIECES], r13d
     jne .r
     mov [L(0)], rbx                 ; if kondisi loopnya
-    mov eax, -1
-    mov [pq_arr], eax
-    mov [pq_piv], eax
-    mov [pq_tmp], eax
-    mov [pq_var], eax
-    mov [pq_var + 4], eax
-    mov [pq_op], eax
-    mov [pq_op + 4], eax
-    xor eax, eax
-    mov [pq_n], eax
-    mov [pq_grd], eax
-    mov [pq_grd + 4], eax
-    mov [pq_pre], eax
-    mov [pq_pre + 4], eax
-    mov [pq_post], eax
-    mov [pq_post + 4], eax
+    call pq_reset
     add esi, 2
     ; dua pencarian, boleh dimajuin dulu
 .scans:
@@ -527,50 +647,8 @@ FUNC pq_try, 48
     lea eax, [r12d + 3]
     cmp eax, r14d
     ja .r
-    STMT rbx, r12d
-    movzx eax, word [rbx + S_KIND]
-    cmp eax, SK_ASSIGN
-    ja .r
-    cmp dword [rbx + S_NPARTS], 1
-    jne .r
-    mov eax, [rbx + S_VAR]
-    mov [pq_tmp], eax
-    mov ecx, [rbx + S_PARTS]
-    call .root
-    mov edi, ecx
-    xor esi, esi
-    xor edx, edx
-    call pq_elem
-    je .side
-    inc esi
-    mov ecx, edi
-    mov edx, esi
-    call pq_elem
-    jne .r
-.side:
-    ; esi = sisi yang diambil duluan
-    add rbx, S_SIZE
-    call .aset
-    jne .r
-    mov ecx, [rbx + S_PARTS]
-    inc ecx
-    call .root
-    mov edx, esi
-    xor edx, 1
-    call pq_elem
-    jne .r
-    xor esi, 1
-    add rbx, S_SIZE
-    call .aset
-    jne .r
-    mov ecx, [rbx + S_PARTS]
-    inc ecx
-    call .root
-    PART rcx, ecx
-    cmp byte [rcx + V_KIND], VK_VAR
-    jne .r
-    mov eax, [rcx + V_DATA]
-    cmp eax, [pq_tmp]
+    mov ecx, r12d
+    call pq_swap
     jne .r
     ; terus maju
     add r12d, 3
@@ -596,28 +674,13 @@ FUNC pq_try, 48
     jne .r
     and eax, [pq_pre]
     jnz .r
-    ; tipenya: int semua, atau elemennya pecahan
     mov ecx, [pq_arr]
     VARP rsi, ecx
     cmp dword [rsi + VR_OFF], 64    ; yang kebaca bisa satu elemen sebelum elemen pertama
     jb .r
+    call pq_types
+    jne .r
     movzx ebx, word [rsi + VR_TYPE]
-    mov ecx, [pq_tmp]
-    VARP rax, ecx
-    cmp [rax + VR_TYPE], bx
-    jne .r
-    mov ecx, [pq_piv]
-    call pq_free
-    jne .r
-    PART rax, [pq_piv]
-    movzx eax, byte [rax + V_TYPE]
-    cmp ebx, TY_FLOAT
-    je .typed
-    cmp ebx, TY_INT
-    jne .r
-    cmp eax, TY_INT
-    jne .r
-.typed:
     mov [L(24)], ebx
     xor ecx, ecx
     call pq_guard
@@ -636,7 +699,7 @@ FUNC pq_try, 48
     cmp eax, CMP_LE
     je .outer
     mov ecx, [rbx + S_PARTS]
-    call .root
+    call pq_root
     PART rcx, ecx
     cmp byte [rcx + V_KIND], VK_BOOL
     jne .r
@@ -664,14 +727,9 @@ FUNC pq_try, 48
     mov r15d, ecx
     jmp .build
 
-; akar nomor ecx -> ecx = node ekspresinya
-.root:
-    mov rax, [g_roots]
-    mov ecx, [rax + rcx * 4]
-    ret
 ; akar nomor ecx = i dibandingin sama j? eax = CMP_*, 0 kalo bukan
 .pair:
-    call .root
+    call pq_root
     mov edx, [pq_var]
     call pq_cmp
     test eax, eax
@@ -694,26 +752,6 @@ FUNC pq_try, 48
     cmp [rax + S_PIECES], r13d
 .el_r:
     ret
-; statement rbx = isi elemen sisi esi? z kalo iya
-.aset:
-    cmp word [rbx + S_KIND], SK_ASET
-    jne .as_r
-    cmp dword [rbx + S_NPARTS], 2
-    jne .as_r
-    mov eax, [rbx + S_VAR]
-    cmp eax, [pq_arr]
-    jne .as_r
-    mov ecx, [rbx + S_PARTS]
-    call .root
-    PART rcx, ecx
-    cmp byte [rcx + V_KIND], VK_VAR
-    jne .as_r
-    lea rax, [pq_var]
-    mov eax, [rax + rsi * 4]
-    cmp [rcx + V_DATA], eax
-.as_r:
-    ret
-
 ; ujungnya gimana -> ecx = PQ_*. nz kalo ga bisa
 .ends:
     ; isi yang bikin lanjut, dilihat dari pembandingnya: 1 di bawah, 2 pas, 4 di atas
@@ -836,14 +874,7 @@ FUNC pq_try, 48
 .sure:
     xor r12d, r12d
 .free:
-    mov ecx, [pq_piv]
-    cmp dword [L(24)], TY_FLOAT
-    jne .int
-    call b_flt
-    jmp .node
-.int:
-    call b_expr
-.node:
+    call pq_pivot
     mov [L(0)], eax
     mov dword [pq_used], 1
     mov ecx, O_INPUT
@@ -955,6 +986,318 @@ FUNC pq_try, 48
 .g_one:
     mov r12d, r14d
 .g_r:
+    ret
+; loop di statement ecx = partisi satu arah (dasarnya quicksort ala lomuto)? yang lolos dituker ke depan satu-satu:
+;   for j in range(awal, akhir):
+;     if a[j] < p: i += 1, tukar a[i] sama a[j]
+; atau i-nya maju abis nukar, atau while j <= akhir. lolosnya ga ketebak juga, jadi dikerjain satu node: hasilnya
+; tempat berikutnya, atau -1 kalo ga dikerjain (kependekan, ada yang bakal keluar array). dibikin
+;   if hasil >= 0: i sama j diisi, else: loop aslinya
+; eax = 1: loop aslinya dibangun pemanggil, terus dia yang b_endif. 0 = bukan
+FUNC pq_one, 32
+    cmp dword [sweep], 0
+    jne .no
+    mov esi, ecx
+    STMT rbx, ecx
+    mov r13d, [rbx + S_PIECES]
+    lea eax, [esi + 6]              ; paling dikit: loop, if, tukar, maju
+    cmp eax, r13d
+    ja .no
+    cmp dword [rbx + S_MODETOK], 0
+    jne .no
+    call pq_reset
+    xor r14d, r14d                  ; node ekspresi j pertama (for), 0 = dari satu
+    mov [L(16)], esi
+    inc esi
+    cmp dword [rbx + S_KIND], SK_WHILE
+    je .while
+    cmp word [rbx + S_KIND], SK_FOR
+    jne .no
+    mov edi, [rbx + S_VAR]
+    mov [L(8)], r13d
+    mov ecx, [rbx + S_PARTS]
+    call pq_root
+    mov r12d, ecx                   ; dari sini elemen terakhirnya:
+    mov dword [L(4)], 0             ; 0 = ini jumlah putarannya, CMP_LE = ini posisinya, CMP_LT = satu sebelumnya
+    ; for j in range(b, c): j = b + (counter - 1)
+    add rbx, S_SIZE
+    cmp word [rbx + S_KIND], SK_ASSIGN
+    jne .for_j
+    cmp dword [rbx + S_NPARTS], 1
+    jne .no
+    mov ecx, [rbx + S_PARTS]
+    call pq_root
+    mov edx, OP_ADD
+    call .expr
+    jne .no
+    mov r14d, [rax + V_DATA]
+    mov ecx, [rax + V_DATA + 4]
+    mov edx, OP_SUB
+    call .expr
+    jne .no
+    cmp byte [rcx + V_KIND], VK_VAR
+    jne .no
+    cmp [rcx + V_DATA], edi
+    jne .no
+    PART rcx, [rax + V_DATA + 4]
+    cmp byte [rcx + V_KIND], VK_INT
+    jne .no
+    cmp dword [rcx + V_DATA], 1
+    jne .no
+    mov edi, [rbx + S_VAR]
+    inc esi
+    ; jumlahnya (c + 1) - b: langsung c aja
+    mov ecx, r12d
+    mov edx, OP_RANGE
+    call .expr
+    jne .for_j
+    mov edx, r14d
+    mov ecx, [rax + V_DATA]
+    push rax
+    push rax
+    call pq_same
+    pop rax
+    pop rax
+    jne .no
+    mov ecx, [rax + V_DATA + 4]
+    mov edx, OP_PAIR
+    call .expr
+    jne .no
+    mov r12d, [rax + V_DATA]
+    PART rcx, [rax + V_DATA + 4]
+    cmp dword [rcx + V_DATA], 1
+    jne .no
+    cmp byte [rcx + V_KIND], VK_INT
+    jne .no
+    mov dword [L(4)], CMP_LE
+.for_j:
+    mov [pq_var + 4], edi
+    jmp .if
+.while:
+    ; while j < akhir / j <= akhir, ujungnya j += 1
+    lea ecx, [r13d - 1]
+    mov [L(8)], ecx
+    call pq_inc
+    test eax, eax
+    jnz .no
+    mov [pq_var + 4], edx
+    add rbx, S_SIZE
+    cmp dword [rbx + S_KIND], SK_IF | 1 << 16
+    jne .no
+    cmp [rbx + S_PIECES], r13d
+    jne .no
+    mov ecx, [rbx + S_PARTS]
+    call pq_root
+    mov edx, [pq_var + 4]
+    call pq_cmp
+    mov r12d, edx
+    mov [L(4)], eax
+    cmp eax, CMP_LT
+    je .bound
+    cmp eax, CMP_LE
+    jne .no
+.bound:
+    inc esi
+.if:
+    ; if a[j] <banding> pembanding, ga ada apa-apa lagi sesudahnya
+    STMT rbx, esi
+    cmp dword [rbx + S_KIND], SK_IF
+    jne .no
+    mov eax, [L(8)]
+    cmp [rbx + S_PIECES], eax
+    jne .no
+    lea ecx, [esi + 5]
+    cmp ecx, eax
+    jne .no
+    mov ecx, [rbx + S_PARTS]
+    call pq_root
+    PART rbx, ecx
+    cmp byte [rbx + V_KIND], VK_CMP
+    jne .no
+    movzx edi, byte [rbx + V_NEG]
+    sub edi, CMP_LT
+    cmp edi, CMP_GE - CMP_LT
+    ja .no
+    mov ecx, [rbx + V_DATA]
+    mov edx, 1
+    call pq_elem
+    mov eax, [rbx + V_DATA + 4]
+    je .piv
+    xor edi, 1
+    mov ecx, [rbx + V_DATA + 4]
+    mov edx, 1
+    call pq_elem
+    jne .no
+    mov eax, [rbx + V_DATA]
+.piv:
+    mov [pq_piv], eax
+    mov [L(12)], edi
+    ; i-nya maju duluan atau belakangan
+    inc esi
+    mov ecx, esi
+    call pq_inc
+    mov edi, 1
+    test eax, eax
+    jz .pre
+    lea ecx, [esi + 3]
+    call pq_inc
+    xor edi, edi
+    test eax, eax
+    jnz .no
+.pre:
+    mov [pq_pre], edi
+    cmp edx, [pq_var + 4]
+    je .no
+    mov [pq_var], edx
+    lea ecx, [rsi + rdi]
+    call pq_swap
+    jne .no
+    call pq_types
+    jne .no
+    mov ecx, r12d
+    call pq_free
+    jne .no
+    PART rcx, r12d
+    cmp byte [rcx + V_TYPE], TY_INT
+    jne .no
+    test r14d, r14d
+    jz .first
+    mov ecx, r14d
+    call pq_free
+    jne .no
+.first:
+    ; isi tmp-nya ga boleh ada yang butuh
+    mov ecx, [pq_tmp]
+    mov edx, [L(16)]
+    xor r8d, r8d
+    call lv_live
+    jnz .no
+    ; tempat pertamanya harus pas di j pertama
+    mov ecx, 1
+    call mk_const
+    mov r15d, eax
+    mov ecx, [pq_var]
+    call var_read
+    mov esi, eax
+    cmp dword [pq_pre], 0
+    je .at
+    MK O_ADD, esi, r15d, 0
+    mov esi, eax
+.at:
+    mov edi, r15d
+    STMT rax, [L(16)]
+    cmp dword [rax + S_KIND], SK_WHILE
+    jne .from
+    mov ecx, [pq_var + 4]
+    call var_read
+    mov edi, eax
+    jmp .last
+.from:
+    test r14d, r14d
+    jz .last
+    mov ecx, r14d
+    call b_expr
+    mov edi, eax
+.last:
+    mov ecx, r12d
+    call b_expr
+    mov ebx, eax
+    cmp dword [L(4)], CMP_LE
+    je .test
+    cmp dword [L(4)], CMP_LT
+    je .less
+    MK O_ADD, edi, ebx, 0
+    mov ebx, eax
+.less:
+    MK O_SUB, ebx, r15d, 0
+    mov ebx, eax
+.test:
+    mov r14d, ebx                   ; r14d = yang terakhir, ebx = nol kalo tempatnya ga pas
+    MK O_CMP, esi, edi, 0, C_EQ
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_CONST
+    jne .maybe
+    cmp dword [rcx + N_LO], 0
+    je .no
+    jmp .node
+.maybe:
+    mov esi, eax
+    xor ecx, ecx
+    call mk_const
+    MK O_SEL, esi, r14d, eax
+    mov ebx, eax
+.node:
+    call pq_pivot
+    mov esi, eax
+    mov dword [pq_used], 1
+    mov ecx, O_INPUT
+    call nd_new
+    mov r12d, edx
+    mov ecx, [L(12)]
+    shl ecx, PN_L
+    or ecx, IN_PACK
+    mov [rax + N_AUX], cx
+    mov [rax + N_A], edi
+    mov [rax + N_B], ebx
+    mov [rax + N_C], esi
+    mov ecx, [pq_arr]
+    mov [rax + N_D], ecx
+    VARP rdx, ecx
+    mov edx, [rdx + VR_ALEN]
+    inc edx
+    mov [rax + N_HI], edx
+    mov dword [rax + N_LO], -1
+    call mem_bump
+    ; dikerjain?
+    xor ecx, ecx
+    call mk_const
+    MK O_CMP, r12d, eax, 0, C_GE
+    mov edi, eax
+    STMT rax, [L(16)]
+    mov r8d, -1
+    cmp word [rax + S_KIND], SK_FOR
+    jne .slots
+    mov r8d, [rax + S_VAR]
+.slots:
+    mov ecx, [L(16)]
+    inc ecx
+    mov edx, r13d
+    call scan_mod
+    mov r8d, eax
+    mov ecx, edi
+    call b_if
+    cmp dword [pq_pre], 0
+    je .put
+    MK O_SUB, r12d, r15d, 0
+    mov r12d, eax
+.put:
+    mov ecx, [pq_var]
+    mov edx, r12d
+    call var_write
+    STMT rax, [L(16)]
+    cmp dword [rax + S_KIND], SK_WHILE
+    jne .j
+    MK O_ADD, r14d, r15d, 0
+    mov r14d, eax
+.j:
+    mov ecx, [pq_var + 4]
+    mov edx, r14d
+    call var_write
+    call b_else
+    mov eax, 1
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+; node ecx = hitungan edx? z kalo iya, rax = nodenya, rcx = sisi kirinya
+.expr:
+    PART rax, ecx
+    cmp byte [rax + V_KIND], VK_EXPR
+    jne .x_r
+    PART rcx, [rax + V_DATA]
+    cmp byte [rax + V_NEG], dl
+.x_r:
     ret
 RODATA
 pq_set  db 1, 4, 3, 6
