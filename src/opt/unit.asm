@@ -202,11 +202,12 @@ FUNC layout
     mov [r13 + FN_REG], edi
     test dword [r13 + FN_FLAG], FF_REC
     jz .fn_tmp
-    ; array angka dulu, terus teks (sama array teks) nyambung sampai teks sementaranya
-    mov ebx, [r13 + FN_VLO]
+    ; array angka dulu, terus teks (sama array teks) nyambung sampai teks sementaranya. punya salinan yang
+    ; ditempel di sini juga
+    call .kin0
 .fv:
-    cmp ebx, [r13 + FN_VHI]
-    jae .fv_strs
+    call .kin
+    jz .fv_strs
     VARP rsi, ebx
     inc ebx
     cmp dword [rsi + VR_ALEN], 0
@@ -224,10 +225,10 @@ FUNC layout
     jmp .fv
 .fv_strs:
     mov [r13 + FN_STRS], edi
-    mov ebx, [r13 + FN_VLO]
+    call .kin0
 .fs:
-    cmp ebx, [r13 + FN_VHI]
-    jae .fn_tmp
+    call .kin
+    jz .fn_tmp
     VARP rsi, ebx
     inc ebx
     cmp word [rsi + VR_TYPE], TY_STR
@@ -257,6 +258,29 @@ FUNC layout
 .r:
     mov [data_len], edi
     ENDF
+; variabel ebx punya fungsi r13 (nomornya r12d - 1) atau salinannya. z kalo udah abis
+.kin0:
+    xor r14d, r14d
+    mov r15d, [r13 + FN_VHI]
+    mov ebx, [r13 + FN_VLO]
+    ret
+.kin:
+    cmp ebx, r15d
+    jb .kin_r
+    cmp r14d, dword [g_nfn]
+    jae .kin_no
+    FNP rdx, r14d
+    inc r14d
+    cmp [rdx + FN_KIN], r12d
+    jne .kin
+    mov ebx, [rdx + FN_VLO]
+    mov r15d, [rdx + FN_VHI]
+    jmp .kin
+.kin_no:
+    cmp eax, eax
+.kin_r:
+    ret
+
 ; variabel rsi punya fungsi rekursif yang kepake? nz kalo iya. eax ecx tetep
 .rec:
     mov edx, [rsi + VR_FN]
@@ -269,6 +293,12 @@ FUNC layout
     cmp eax, [rdx + FN_OUT]
     pop rax
     je .rec_r
+    cmp dword [rdx + FN_KIN], 0
+    je .rec_own
+    mov edx, [rdx + FN_KIN]
+    dec edx
+    FNP rdx, edx
+.rec_own:
     mov edx, [rdx + FN_FLAG]
     and edx, FF_REC | FF_USED
     cmp edx, FF_REC | FF_USED

@@ -205,6 +205,7 @@
 %define FN_BASE     100       ; rekursi tanpa call: tempat nyatet dasar stacknya
 %define FN_SPARE    104       ; variabel cadangan buat fold.asm, 0 = ga ada
 %define FN_STRS     108       ; di FN_REG, teksnya mulai dari sini sampai habis
+%define FN_KIN      112       ; salinan dari rec.asm yang ditempelnya cuma di dalam fungsi ini + 1, 0 = bukan
 %define FN_SIZE     128
 %define FF_VAL      1         ; ada return yang bawa nilai
 %define FF_BARE     2         ; ada return kosong
