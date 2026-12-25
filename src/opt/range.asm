@@ -1151,7 +1151,7 @@ FUNC refine_rng
     je .same
     ; variabel yang isinya x + k ikut ketauan juga, asal ga muter
     cmp byte [rcx + N_OP], O_ADD
-    jne .v
+    jne .quot
     ND rax, [rcx + N_B]
     cmp byte [rax + N_OP], O_CONST
     jne .v
@@ -1173,6 +1173,40 @@ FUNC refine_rng
     mov ecx, r14d
     mov edx, r15d
     call rf_push
+    jmp .v
+.quot:
+    ; x / d juga: kalo x di bawah 100, x / 10 di bawah 10
+    push rsi
+    push rsi
+    mov rsi, rcx
+    call quot_at
+    pop rsi
+    pop rsi
+    jz .v
+    mov r9d, eax
+    mov eax, edx
+    call strip
+    cmp eax, esi
+    jne .v
+    mov ecx, r9d
+    mov eax, r12d
+    cdq
+    idiv ecx
+    test edx, edx
+    jns .q_lo
+    dec eax                         ; geseran buletinnya ke bawah
+.q_lo:
+    mov r9d, eax
+    mov eax, r13d
+    cdq
+    idiv ecx
+    mov r8d, eax
+    mov edx, r9d
+    ND rax, r15d
+    cmp edx, [rax + N_LO]
+    jg .same
+    cmp r8d, [rax + N_HI]
+    jl .same
     jmp .v
 .sum:
     ; x * x yang ga muter: x-nya ga lebih dari akarnya
