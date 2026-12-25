@@ -82,6 +82,8 @@
                         ; j-nya diambil node IN_PART_J (a = node partisinya) yang selalu persis di belakangnya
 %define IN_PART   5
 %define IN_PART_J 6
+                        ; aux IN_PACK: partisi satu arah array d, elemen a..b. hasilnya tempat berikutnya, -1 = ga dikerjain
+%define IN_PACK   7
 %define PN_L      11
 %define PN_R      13
 %define O_STREQ   36    ; a,c = kiri, b,d = kanan (aux 1: kanan teks konstan d,w ; aux 2: kanan null)

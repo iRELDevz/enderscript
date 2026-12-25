@@ -18,6 +18,10 @@
 %define PV_FWD  9       ; abis ditukar i maju / j mundur satu elemen
 %define PV_BACK 10
 %define PV_BAIL 11      ; yang harus balik ke tukar terakhir kalo ga ada yang nahan pencariannya
+; ujung-ujungnya (part_ends) ditulis sekali buat elemen dua byte:
+%define PV_MUL  12      ; pengali index
+%define PV_UP   13      ; + satu elemen
+%define PV_DN   14      ; - satu elemen
 
 ; data yang udah urut lompatannya ketebak semua, loop aslinya lebih murah. abis PQ_CALM partisi yang ga ngubah
 ; apa-apa (yang dituker isinya sama juga ga ngubah), PQ_NAP partisi berikutnya diserahin ke loop asli, terus
@@ -215,6 +219,11 @@
     LEA pR, [rax + pR * (1 << %1)]
 %endif
 %endmacro
+%macro PQ_SC 2                       ; isian yang cuma ada di part_ends
+%ifdef PQ_SHARE
+    PQ_AT %1, %2
+%endif
+%endmacro
 %macro PQ_ENDS 1                    ; ujung %1. rcx = alamat elemen sebelum i, flagnya masih dari pl lawan pr
 %%s:
 %if %1 == PQ_FULL
@@ -225,12 +234,16 @@
 %endif
 %if %1 <= PQ_STOP
     LEA edx, [rcx + prq * PQE]
+    PQ_SC 1, PV_MUL
     LEA ecx, [rcx + plq * PQE]
+    PQ_SC 1, PV_MUL
 %else
  %if %1 == PQ_MEET || %1 == PQ_GLUE
     LEA eax, [rcx + plq * PQE]
+    PQ_SC 1, PV_MUL
  %elif %1 == PQ_MEER || %1 == PQ_GLUR
     LEA eax, [rcx + prq * PQE]
+    PQ_SC 1, PV_MUL
  %endif
  %ifdef CPU_X86
     MOV ebp, pA
@@ -243,10 +256,16 @@
  %endif
  %if %1 <= PQ_MEER
     LEA edx, [rcx + %%b * PQE - PQE]
+    PQ_SC 2, PV_MUL
+    PQ_SC 1, PV_DN
     LEA ecx, [rcx + %%a * PQE + PQE]
+    PQ_SC 2, PV_MUL
+    PQ_SC 1, PV_UP
  %else
     LEA edx, [rcx + %%b * PQE]
+    PQ_SC 1, PV_MUL
     LEA ecx, [rcx + %%a * PQE]
+    PQ_SC 1, PV_MUL
  %endif
     TEST %%a, %%a
     CMOVZ ecx, pI
@@ -271,6 +290,45 @@
     TIMES PQ_TAIL - ($ - %%s) NOP
 %endmacro
 
+; pembandingnya di xmm5 disebar ke semua lajur
+%macro PQ_FIT 1
+%if PQE < 4
+    MOVD eax, xmm5
+    ; pembandingnya ga muat di elemennya: jarang, dibiarin
+ %if PQE == 1
+    ADD eax, STRICT DWORD 0x80
+    PQ_AT 4, PV_UN
+    CMP eax, 0xFF
+ %else
+    ADD eax, 0x8000
+    CMP eax, 0xFFFF
+ %endif
+    JA %1
+%endif
+%endmacro
+%macro PQ_WIDE 0
+%if PQE == 8
+    UNPCKLPD xmm5, xmm5
+%else
+ %if PQE == 1
+    MOV eax, STRICT DWORD 0
+    PQ_AT 4, PV_UN
+    PQ_AT 3, PV_UN
+    PQ_AT 2, PV_UN
+    PQ_AT 1, PV_UN
+    MOVD xmm4, eax
+    PSHUFD xmm4, xmm4, 0
+    PUNPCKLBW xmm5, xmm5
+ %endif
+ %if PQE < 4
+    PSHUFLW xmm5, xmm5, 0
+ %endif
+    PSHUFD xmm5, xmm5, 0
+ %if PQE == 1
+    PXOR xmm5, xmm4
+ %endif
+%endif
+%endmacro
 %macro PQ_CODE 1
 %push ptk
 %assign PQE %1
@@ -293,19 +351,7 @@ part_%1:
     JG %$same
     CMP ecx, edx
     JG %$same
-%if PQE < 4
-    MOVD eax, xmm5
-    ; pembandingnya ga muat di elemennya: jarang, dibiarin
- %if PQE == 1
-    ADD eax, STRICT DWORD 0x80
-    PQ_AT 4, PV_UN
-    CMP eax, 0xFF
- %else
-    ADD eax, 0x8000
-    CMP eax, 0xFFFF
- %endif
-    JA %$same
-%endif
+    PQ_FIT %$same
     PUSH rbx
     PUSH rsi
     PUSH rdi
@@ -316,27 +362,7 @@ part_%1:
     PUSH r10
     PUSH r11
 %endif
-%if PQE == 8
-    UNPCKLPD xmm5, xmm5
-%else
- %if PQE == 1
-    MOV eax, STRICT DWORD 0
-    PQ_AT 4, PV_UN
-    PQ_AT 3, PV_UN
-    PQ_AT 2, PV_UN
-    PQ_AT 1, PV_UN
-    MOVD xmm4, eax
-    PSHUFD xmm4, xmm4, 0
-    PUNPCKLBW xmm5, xmm5
- %endif
- %if PQE < 4
-    PSHUFLW xmm5, xmm5, 0
- %endif
-    PSHUFD xmm5, xmm5, 0
- %if PQE == 1
-    PXOR xmm5, xmm4
- %endif
-%endif
+    PQ_WIDE
     LEA ecx, [NOSPLIT DWORD rcx * PQE + 0]
     PQ_AT 4, PV_BASE
     LEA edx, [NOSPLIT DWORD rdx * PQE + 0]
@@ -677,8 +703,166 @@ part_e%1:
 %pop
 %endmacro
 
+; partisi satu arah (aux IN_PACK): elemen ecx..edx yang lolos dituker ke depan satu-satu, mulai dari tempat ecx.
+; eax = tempat berikutnya, -1 = ga dikerjain. yang belum dicek ga pernah kesentuh pertukaran, jadi topengnya
+; boleh dibikin sekaligus
+%macro PQ_FRONT 0
+%if PQE == 8
+ %ifdef CPU_X64
+    MOV rbx, [rcx]
+    MOV rbp, [rsi + rdi * 8]
+    MOV [rcx], rbp
+    MOV [rsi + rdi * 8], rbx
+ %else
+    MOVSD xmm0, [ecx]
+    MOVSD xmm1, [esi + edi * 8]
+    MOVSD [ecx], xmm1
+    MOVSD [esi + edi * 8], xmm0
+ %endif
+%elif PQE == 4
+    MOV ebx, [rcx]
+    MOV ebp, [rsi + rdi * 4]
+    MOV [rcx], ebp
+    MOV [rsi + rdi * 4], ebx
+%elif PQE == 2
+    MOVZX ebx, WORD [rcx]
+    MOVZX ebp, WORD [rsi + rdi * 2]
+    MOV [rcx], bp
+    MOV [rsi + rdi * 2], bx
+%elifdef CPU_X64
+    MOVZX ebx, BYTE [rcx]
+    MOVZX ebp, BYTE [rsi + rdi]
+    MOV [rcx], bpl
+    MOV [rsi + rdi], bl
+%else
+    MOVZX ebx, BYTE [ecx]
+    MOVD xmm0, ebx
+    MOVZX ebx, BYTE [esi + edi]
+    MOV [ecx], bl
+    MOVD ebx, xmm0
+    MOV [esi + edi], bl
+%endif
+%endmacro
+%macro PQ_PACK 1
+%push plk
+%assign PQE %1
+%assign PQG PQE / 2 - PQE / 8
+%assign PQN 0
+pack_%1:
+%define PQS pack_%1
+    CMP ecx, 1
+    JL %$no
+    CMP edx, STRICT DWORD 0
+    PQ_AT 4, PV_N
+    JG %$no
+    LEA eax, [rcx + PQ_FEW]         ; ga bakal muter: ecx udah pasti ga lewat edx
+    CMP ecx, edx
+    JG %$no
+    CMP edx, eax
+    JL %$no
+    PQ_FIT %$no
+    PUSH rbx
+    PUSH rsi
+    PUSH rdi
+    PUSH pn
+    PQ_WIDE
+    LEA ecx, [NOSPLIT DWORD rcx * PQE + 0]
+    PQ_AT 4, PV_BASE
+    LEA edx, [NOSPLIT DWORD rdx * PQE + 0]
+    PQ_AT 4, PV_BASE
+    MOV esi, ecx
+%$block:
+    PQ_MASK eax, rsi, L
+    MOV ebp, edx
+    SUB ebp, esi
+%if PQG
+    SHR ebp, PQG                    ; sisanya, kurang satu
+%endif
+%ifdef CPU_X64
+    CMP ebp, 16
+    JB %$got
+    SHL rax, 48
+    MOV edi, 16 * PQE
+%$more:
+    PQ_MASK ebx, rsi + rdi, L
+    SHL rbx, 48
+    SHR rax, 16
+    OR rax, rbx
+    ADD edi, 16 * PQE
+    CMP edi, 64 * PQE
+    JB %$more
+%$got:
+%else
+    PQ_MASK ebx, esi + 16 * PQE, L
+    SHL ebx, 16
+    OR eax, ebx
+%endif
+%if PQE != 8
+    XOR rax, STRICT BYTE 0
+    PQ_AT 1, PV_LV
+%endif
+    NOT rax                         ; topengnya yang bikin berenti, di sini butuhnya yang lolos
+    CMP ebp, PW - 1
+    JAE %$whole
+    XOR ebx, ebx
+    BTS rbx, pn
+    LEA rbx, [rbx * 2 - 1]
+    AND rax, rbx
+%$whole:
+    ; selama belum ada yang gagal, semuanya dituker sama dirinya sendiri
+    CMP ecx, esi
+    JNE %$go
+    MOV rbx, rax
+    NOT rbx
+    TEST rbx, rbx
+    JZ %$all
+    TZCNT rdi, rbx
+    LEA ecx, [rcx + rdi * PQE]
+    LEA rbx, [rax + 1]
+    AND rax, rbx
+%$go:
+    TEST rax, rax
+    JZ %$next
+%$swap:
+    TZCNT rdi, rax
+    PQ_FRONT
+    LEA ecx, [rcx + PQE]
+    LEA rbx, [rax - 1]
+    AND rax, rbx
+    JNZ %$swap
+%$next:
+    ADD esi, PW * PQE
+    CMP esi, edx
+    JBE %$block
+    MOV eax, ecx
+    SUB eax, STRICT DWORD 0
+    PQ_AT 4, PV_BASE
+%if PQG
+    SHR eax, PQG
+%endif
+    POP pn
+    POP rdi
+    POP rsi
+    POP rbx
+    JMP %$end
+%$all:
+    ADD ecx, PW * PQE
+    JMP %$next
+%$no:
+    MOV eax, -1
+%$end:
+packe_%1:
+%assign PQK 0
+%rep PQN
+    dw PQA_%[PQK]
+%assign PQK PQK + 1
+%endrep
+    dw 0xFFFF
+%pop
+%endmacro
+
 BSS
-pq_val  resd 12
+pq_val  resd 15
 CODE
 
 RODATA
@@ -689,14 +873,40 @@ part_tab:                           ; per log2 byte per elemen: kode, tabel isia
     dw part_%[PQK] - part_1, part_e%[PQK] - part_1, part_t%[PQK] - part_%[PQK]
 %assign PQG PQG + 1
 %endrep
-part_ends:                          ; ujung yang lain, urut jenis terus ukuran elemen
+%assign PQG 0                       ; yang satu arah
+%rep 4
+%assign PQK 1 << PQG
+    dw pack_%[PQK] - part_1, packe_%[PQK] - part_1, 0
+%assign PQG PQG + 1
+%endrep
+part_ends:                          ; ujung yang lain: kode, terus tabel isiannya
+%assign PQE 2
+%define PQ_SHARE
 %assign PQK PQ_STOP
 %rep 7
- %assign PQG 0
- %rep 4
-  %assign PQE 1 << PQG
+ %assign PQN 0
+ %define PQS (part_ends + (PQK - 1) * PQ_TAIL)
     PQ_ENDS PQK
-  %assign PQG PQG + 1
+ %xdefine PQL_%[PQK] PQN
+ %assign PQJ 0
+ %rep PQN
+  %xdefine PQT_%[PQK]_%[PQJ] PQA_%[PQJ]
+  %assign PQJ PQJ + 1
+ %endrep
+%assign PQK PQK + 1
+%endrep
+%undef PQ_SHARE
+part_mul:
+%assign PQK PQ_STOP
+%rep 7
+ %assign PQJ 0
+ %rep 6
+  %if PQJ < PQL_%[PQK]
+    dw PQT_%[PQK]_%[PQJ]
+  %else
+    dw 0xFFFF
+  %endif
+  %assign PQJ PQJ + 1
  %endrep
 %assign PQK PQK + 1
 %endrep
@@ -705,10 +915,14 @@ part_ends:                          ; ujung yang lain, urut jenis terus ukuran e
     PQ_CODE 2
     PQ_CODE 4
     PQ_CODE 8
+    PQ_PACK 1
+    PQ_PACK 2
+    PQ_PACK 4
+    PQ_PACK 8
 CODE_AFTER_RODATA
 
 ; node partisi rbx: i masuk ecx, j masuk edx, pembandingnya xmm5
-FUNC c_part
+FUNC c_part, 16
     cmp dword [v_avx], 0
     je .piv
     call v_done
@@ -762,6 +976,10 @@ FUNC c_part
     mov r12d, eax
     call bit_size
     mov r13d, eax                   ; log2 byte per elemen
+    cmp byte [rbx + N_AUX], IN_PACK
+    jne .both
+    add eax, 4
+.both:
     lea eax, [eax + eax * 2]
     lea rsi, [part_tab]
     lea rsi, [rsi + rax * 2]
@@ -778,19 +996,10 @@ FUNC c_part
     add rax, r14
     mov [o_ptr], rax
     call mem_copy
+    movzx eax, word [rsi + 4]
+    mov [L(0)], eax                 ; tempat ujungnya
     movzx r15d, byte [rbx + N_AUX + 1]
     and r15d, 7
-    jz .fill
-    lea eax, [r15d * 4 - 4]
-    add eax, r13d
-    imul eax, eax, PQ_TAIL
-    lea rdx, [part_ends]
-    add rdx, rax
-    movzx ecx, word [rsi + 4]
-    add rcx, r14
-    mov r8d, PQ_TAIL
-    call mem_copy
-.fill:
     lea rsi, [pq_val]
     mov ecx, [rbx + N_D]
     call var_va
@@ -840,11 +1049,45 @@ FUNC c_part
     xor eax, eax
 .bail:
     mov [rsi + PV_BAIL * 4], eax
-.at:
+    call .fix
+    ; ujung yang lain: ditulis buat elemen dua byte, jadi pengalinya ikut diisi
+    test r15d, r15d
+    jz .r
+    dec r15d
+    lea rdx, [part_ends]
+    imul eax, r15d, PQ_TAIL
+    add rdx, rax
+    mov eax, [L(0)]
+    add r14, rax
+    mov rcx, r14
+    mov r8d, PQ_TAIL
+    call mem_copy
+    mov eax, r13d
+    xor eax, 1
+    shl eax, 6
+    mov [rsi + PV_MUL * 4], eax
+    mov eax, r12d
+    xor eax, 2
+    mov [rsi + PV_UP * 4], eax
+    mov eax, r12d
+    neg eax
+    xor eax, -2
+    mov [rsi + PV_DN * 4], eax
+    lea rdi, [part_mul]
+    imul eax, r15d, 12
+    add rdi, rax
+    call .fix
+.r:
+    xor eax, eax
+    mov [fl_node], eax
+    mov [fl_val], eax
+    ENDF
+; isian tabel rdi ditaruh di kode mulai r14
+.fix:
     movzx eax, word [rdi]
     add rdi, 2
     cmp eax, 0xFFFF
-    je .r
+    je .f_r
     mov ecx, eax
     shr ecx, 11
     and eax, 0x7FF
@@ -853,15 +1096,12 @@ FUNC c_part
     cmp ecx, PV_CALM
     ja .byte
     add [rax], edx
-    jmp .at
+    jmp .fix
 .byte:
     xor [rax], dl
-    jmp .at
-.r:
-    xor eax, eax
-    mov [fl_node], eax
-    mov [fl_val], eax
-    ENDF
+    jmp .fix
+.f_r:
+    ret
 ; perbandingan eax (PO_*) sisi edx jadi isian. yang ada di simd cuma > (int), sama 'bukan <' / 'bukan <=' (float)
 .cmp:
     lea rcx, [part_cmp]

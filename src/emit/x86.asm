@@ -1362,6 +1362,8 @@ cpu_info:
     je .rand
     cmp byte [rbx + N_AUX], IN_PART
     je .part
+    cmp byte [rbx + N_AUX], IN_PACK
+    je .part
     cmp byte [rbx + N_AUX], IN_PART_J
     je .part_j
     cmp byte [rbx + N_AUX], 2
@@ -2476,6 +2478,8 @@ FUNC c_value, 16
     cmp byte [rbx + N_AUX], 3
     je .rand
     cmp byte [rbx + N_AUX], IN_PART
+    je .in_part
+    cmp byte [rbx + N_AUX], IN_PACK
     je .in_part
     cmp byte [rbx + N_AUX], IN_PART_J
     je .in_part_j

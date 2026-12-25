@@ -3180,6 +3180,9 @@ FUNC b_range, 32
 %ifndef CPU_ARM64
     mov ecx, ebx
     call pq_try
+    mov ecx, ebx
+    call pq_one
+    mov [L(8)], eax                 ; 1 = loopnya di dalam else
 %endif
     xor ecx, ecx
     call .root
@@ -3203,6 +3206,12 @@ FUNC b_range, 32
     mov [pj_flat], eax
     call b_loop
     mov dword [pj_flat], 0
+%ifndef CPU_ARM64
+    cmp dword [L(8)], 0
+    je .looped
+    call b_endif
+.looped:
+%endif
     mov eax, [L(0)]
     and eax, [sweep]
     jz .next
