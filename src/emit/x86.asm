@@ -1360,9 +1360,24 @@ cpu_info:
     jne .call
     cmp byte [rbx + N_AUX], 3
     je .rand
+    cmp byte [rbx + N_AUX], IN_PART
+    je .part
+    cmp byte [rbx + N_AUX], IN_PART_J
+    je .part_j
     cmp byte [rbx + N_AUX], 2
     jne .call
     mov dword [ci_late], R_FCALL
+    ret
+.part:
+    mov dword [ci_first], R_A | 1 << (VEC0 + 5)
+    mov dword [ci_late], R_ACD | 0x3E0000
+    cmp dword [v_avx], 0
+    je .r
+    mov dword [ci_late], R_ACD | 0xFFFE0000
+    ret
+.part_j:
+    mov dword [ci_out], 2
+    mov dword [ci_first], R_D
     ret
 .rand:
     mov dword [ci_late], R_ACD
@@ -2460,6 +2475,10 @@ FUNC c_value, 16
     je .fn
     cmp byte [rbx + N_AUX], 3
     je .rand
+    cmp byte [rbx + N_AUX], IN_PART
+    je .in_part
+    cmp byte [rbx + N_AUX], IN_PART_J
+    je .in_part_j
     mov ecx, 2
     mov edx, [rbx + N_D]
     call mov_ri
@@ -2503,6 +2522,15 @@ FUNC c_value, 16
 .light:
     call c_light
     jmp .from_eax
+
+.in_part:
+    call c_part
+    jmp .from_eax
+.in_part_j:
+    mov ecx, r12d
+    mov edx, 2
+    call mov_rr
+    jmp .store
 
 .fn:
     call fn_args

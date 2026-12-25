@@ -71,6 +71,7 @@ CODE
 %include "opt/potong.asm"
 %include "opt/jepit.asm"
 %include "opt/live.asm"
+%include "opt/part.asm"
 %include "opt/loop.asm"
 %include "opt/array.asm"
 %include "opt/ra.asm"
@@ -87,6 +88,7 @@ CODE
 %include "emit/x86.asm"
 %include "emit/x86v.asm"
 %include "emit/x86f.asm"
+%include "emit/x86p.asm"
 %endif
 %include "opt/unit.asm"
 %include "front/main.asm"

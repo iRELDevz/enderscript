@@ -3177,6 +3177,10 @@ FUNC b_range, 32
     jmp .next
 
 .loop:
+%ifndef CPU_ARM64
+    mov ecx, ebx
+    call pq_try
+%endif
     xor ecx, ecx
     call .root
     mov ecx, eax
