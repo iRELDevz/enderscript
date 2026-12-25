@@ -27,6 +27,7 @@
 %define FS_TRIES  32            ; paling banyak segini kali ditimbang per daerah
 %define FS_DEEP   8
 %define FS_RATES  128
+%define FS_QUEUE  140           ; uop yang bisa nunggu barengan di mesinnya
 
 ; akibat statement
 %define FE_OUT    1
@@ -59,11 +60,32 @@
 %define FR_FN     16            ; 1 + fungsinya, 0 = program utama
 %define FR_SIZE   20
 
+; beberapa putaran loop luar sekali lewat
+%define FJ_MOST   4             ; putaran per lintasan paling banyak
+%define FJ_W      4             ; array yang diisi loop dalemnya
+%define FJ_S      3             ; variabel badan k yang dibaca loop dalemnya
+%define FJ_R      4             ; elemen yang dihitung duluan per statement
+%define FJ_BODY   96            ; statement badan k
+; variabel titipannya. yang lima pertama int, sisanya ada versi int sama floatnya
+%define FJ_TE     0
+%define FJ_KK     1
+%define FJ_Q      2
+%define FJ_B      3
+%define FJ_REM    4
+%define FJ_TW     5
+%define FJ_TR     (FJ_TW + FJ_W)
+%define FJ_TS     (FJ_TR + FJ_R)
+%define FJ_INTS   (FJ_TS + FJ_S * (FJ_MOST - 1))
+%define FJ_VARS   (FJ_INTS * 2 - FJ_TW)
+
 BSS
 fs_n     resd 1                 ; banyak daerah
 fs_dry   resd 1                 ; 1 = unitnya dibangun cuma buat ditimbang
 fs_at    resd 1                 ; awal salinan yang lagi dibangun, 0 = program aslinya
 fs_busy  resd 1
+fs_hope  resd 1                 ; 1 = lagi nyari daerah: isi variabelnya belum ketauan, dianggep bakal cocok
+fs_v0    resd 1                 ; variabel tambahannya: nomor sesudah ini sampai fs_v1
+fs_v1    resd 1
 fs_main  resd 1                 ; banyak statement aslinya
 fs_all_n resd 1                 ; sekalian semua salinan
 fs_top   resd 1
@@ -77,7 +99,8 @@ fs_tab   resd FS_MOST * FR_SIZE / 4
 fs_map   resq 1                 ; per statement lama: nomor barunya
 fs_tag   resq 1                 ; per variabel: angkatan * 4 + (1 dibaca, 2 diisi)
 fs_gen   resd 1
-fs_wm    resd 1                 ; fs_walk ngapain: 1 nandain, 2 ngadu, 3 nyatet elemen, 4 ngadu variabel biasa
+fs_wm    resd 1                 ; fs_walk ngapain: 1 nandain, 2 ngadu, 3 nyatet elemen, 4 ngadu variabel biasa,
+                                ; 5 statement di sekitar loop dalem
 fs_eff   resd 1
 fs_hit   resd 1
 fs_skip  resd 1                 ; variabel mulai nomor ini ga diadu
@@ -116,9 +139,12 @@ fs_sav   resq 4                 ; jangkauan variabel yang disimpen
 fs_nr    resd 1
 fs_rt_a  resd FS_RATES * 3      ; badan loop, langkah, biaya per putaran
 fs_rt_b  resd FS_RATES * 3
-fs_cu    resd 1
+fs_cu    resd 1                 ; uop, baca, tulis
 fs_cl    resd 1
 fs_cs    resd 1
+fs_cv    resd 1                 ; port hitungan simd
+fs_cx    resd 1
+fs_ca   resd 1
 CODE
 
 ; ---- tempat baru. penuh = fs_fail, yang manggil dikasih tempat sampah
@@ -190,12 +216,22 @@ fs_vnode:
     mov byte [rdx + V_BAD], 0
     mov ecx, [fs_tok]
     mov [rdx + V_TOK], ecx
+    push rax
+    push rax
+    mov ecx, [rdx + V_DATA]
+    call fs_seen
+    pop rax
+    pop rax
     ret
 
 ; ---- salin
 
 ; variabel ecx -> eax = nama barunya
 fs_var:
+    mov eax, [fj_c]
+    or eax, [fj_rp]
+    test eax, eax
+    jnz fj_name
     mov eax, ecx
     cmp ecx, [fs_vlo]
     jb .r
@@ -274,6 +310,30 @@ FUNC fs_node
     jmp .r
 .elem:
     mov ecx, [rsi + V_DATA]
+    mov eax, [fj_m]
+    or eax, [fj_rp]
+    test eax, eax
+    jz .elem_go
+    call fj_wr
+    cmp eax, 0
+    jl .elem_go
+    cmp dword [fj_rp], 0
+    jne .held
+    mov edx, [rsi + V_DATA + 4]
+    call fj_elem
+    mov edi, eax
+    jmp .r
+.held:
+    mov edx, ecx
+    lea ecx, [rax + FJ_TW]
+    call fj_var
+    mov [rbx + V_DATA], eax
+    mov dword [rbx + V_DATA + 4], 0
+    mov byte [rbx + V_KIND], VK_VAR
+    mov ecx, eax
+    call fs_seen
+    jmp .r
+.elem_go:
     call fs_var
     mov [rbx + V_DATA], eax
     jmp .right
@@ -848,6 +908,8 @@ fs_acc:
     mov r8d, [fs_wm]
     cmp r8d, 3
     je .r
+    cmp r8d, 5
+    je .around
     cmp r8d, 1
     jne .test
     or r9d, edx
@@ -879,6 +941,47 @@ fs_acc:
     jae .hit
     inc dword [fs_nx]
     lea rdx, [fs_xs]
+    mov [rdx + rax * 4], ecx
+    ret
+    ; r9d = loop dalemnya ngapain
+.around:
+    test r9d, r9d
+    jz .r
+    VARP rax, ecx
+    cmp dword [rax + VR_ALEN], 0
+    je .a_var
+    cmp edx, 2
+    je .hit
+    ret
+.a_var:
+    ; yang diisi loop dalemnya ga boleh dibaca. diisi boleh: ketimpa lagi
+    test r9d, 2
+    jz .a_in
+    cmp edx, 2
+    jne .hit
+    ret
+.a_in:
+    cmp edx, 2
+    jne .r
+    cmp word [rax + VR_TYPE], TY_INT
+    je .a_keep
+    cmp word [rax + VR_TYPE], TY_FLOAT
+    jne .hit
+.a_keep:
+    mov r8d, [fj_ns]
+    lea rdx, [fj_s]
+.a_l:
+    test r8d, r8d
+    jz .a_new
+    dec r8d
+    cmp [rdx + r8 * 4], ecx
+    jne .a_l
+    ret
+.a_new:
+    mov eax, [fj_ns]
+    cmp eax, FJ_S
+    jae .hit
+    inc dword [fj_ns]
     mov [rdx + rax * 4], ecx
     ret
 
@@ -978,7 +1081,7 @@ FUNC fs_rng
     lea rax, [fs_env]
 .v_l:
     test ecx, ecx
-    jz .no
+    jz .known
     dec ecx
     mov edx, ecx
     shl edx, 4
@@ -988,6 +1091,28 @@ FUNC fs_rng
     jne .v_l
     mov r8d, [rdx + 8]
     mov edx, [rdx + 4]
+    jmp .yes
+    ; ga diisi di seluruh daerahnya: jangkauannya masih yang pas daerahnya mulai
+.known:
+    mov eax, [fs_hope]
+    or eax, [fs_fn]
+    test eax, eax
+    jnz .no
+    cmp byte [rbx + V_TYPE], TY_INT
+    jne .no
+    mov ecx, [rbx + V_DATA]
+    mov edx, [fs_cf]
+    mov r8d, [fs_ct]
+    call fs_set_in
+    test eax, eax
+    jnz .no
+    mov ecx, [rbx + V_DATA]
+    mov rax, [v_lo]
+    mov edx, [rax + rcx * 4]
+    mov rax, [v_hi]
+    mov r8d, [rax + rcx * 4]
+    cmp edx, r8d
+    jg .no
 .yes:
     mov eax, 1
     jmp .r
@@ -1230,6 +1355,32 @@ FUNC fs_welem
     je .note
     mov esi, ecx
     mov edi, edx
+    cmp dword [fs_wm], 5
+    jne .plain
+    cmp r8d, 1
+    jne .plain
+    call fj_wr
+    cmp eax, 0
+    jl .plain
+    ; bakal dihitung duluan: harus ketauan pasti dilewatin loop dalemnya
+    cmp dword [fs_hope], 0
+    jne .r
+    mov ecx, edi
+    call fs_rng
+    test eax, eax
+    jz .bad
+    cmp edx, 1
+    jl .bad
+    cmp r8d, [fj_n]
+    jg .bad
+    mov ecx, edi
+    call fj_deep
+    test eax, eax
+    jz .r
+.bad:
+    mov dword [fs_hit], 1
+    jmp .r
+.plain:
     mov edx, r8d
     call fs_acc
     PART rax, edi
@@ -1246,6 +1397,20 @@ FUNC fs_welem
     call fs_note
 .r:
     ENDF
+
+; banyak putaran (node ecx) kalo pasti segitu -> eax, 0 = ga ketauan
+fs_fixed:
+    call fs_rng
+    test eax, eax
+    jz .r
+    xor eax, eax
+    cmp edx, r8d
+    jne .r
+    cmp edx, 0
+    jle .r
+    mov eax, edx
+.r:
+    ret
 
 ; variabel ecx diisi di statement edx sampai r8d? eax = 1 kalo iya (atau ga ketauan)
 fs_set_in:
@@ -1350,16 +1515,19 @@ fs_push:
 .r:
     ret
 
-; variabel punya for statement ecx jangkauannya dicatet, kalo jumlah putarannya angka
+; variabel punya for statement ecx jangkauannya dicatet
 FUNC fs_iter
     mov esi, ecx
     STMT rbx, ecx
     mov eax, [rbx + S_PARTS]
     mov rdx, [g_roots]
-    PART rax, [rdx + rax * 4]
-    cmp byte [rax + V_KIND], VK_INT
-    jne .r
-    mov edi, [rax + V_DATA]
+    mov ecx, [rdx + rax * 4]
+    call fs_rng
+    mov edi, INT_MAX
+    test eax, eax
+    jz .many
+    mov edi, r8d
+.many:
     cmp edi, 1
     jl .r
     mov ecx, [rbx + S_VAR]
@@ -2083,11 +2251,6 @@ FUNC fs_fuse, 32
     mov eax, [rdx + S_TOK]
     mov [fs_tok], eax
     mov ecx, [rbx + FL_IV]
-    mov rax, [vr_read]
-    test rax, rax
-    jz .seen
-    mov dword [rax + rcx * 4], 1
-.seen:
     call fs_vnode
     mov ecx, eax
     call fs_root
@@ -2301,7 +2464,12 @@ FUNC fs_any
     cmp eax, -1
     je .no
     inc ebx
+    mov r13d, eax
     mov ecx, eax
+    call fj_ok
+    test eax, eax
+    jnz .r
+    mov ecx, r13d
     call fs_block
     mov esi, eax
     cmp eax, -1
@@ -2330,7 +2498,7 @@ FUNC fs_any
 
 ; ---- biaya
 
-; panjang rantai yang nyampe ke node eax (N_MAP), 0 = ga nyambung
+; nilai eax (N_MAP) siap sesudah berapa siklus: 0 = ga gantung sama yang lagi diliat
 fs_reach:
     test eax, eax
     jz .r
@@ -2347,27 +2515,14 @@ fs_reach:
     xor eax, eax
     ret
 
-; badan loop ecx (sampai ENDLOOP edx): hitungan yang nyambung dari putaran ke putaran paling panjang -> eax
-FUNC fs_loopy, 16
+; badan loop ecx (sampai ENDLOOP edx) dari phi r8d: siklus paling lama sampai balik ke phi itu lagi -> eax.
+; r8d = 0: dari mana aja, siklus paling lama dari awal badan sampai nilai terakhirnya
+FUNC fs_path, 16
     mov [L(0)], ecx
     mov [L(4)], edx
+    mov r15d, r8d
     xor r14d, r14d
-    mov r15d, 24                    ; paling banyak segini phi
-    mov esi, ecx
-.phi:
-    ND rax, esi
-    mov esi, [rax + N_NEXT]
-    cmp esi, [L(4)]
-    je .r
-    ND rbx, esi
-    cmp byte [rbx + N_OP], O_PHI
-    jne .phi
-    mov eax, [L(0)]
-    cmp [rbx + N_B], eax
-    jne .phi
-    dec r15d
-    js .r
-    mov edi, eax
+    mov edi, ecx
 .zero:
     ND rax, edi
     mov edi, [rax + N_NEXT]
@@ -2375,13 +2530,17 @@ FUNC fs_loopy, 16
     mov dword [rcx + N_MAP], 0
     cmp edi, [L(4)]
     jne .zero
-    mov dword [rbx + N_MAP], 1
+    test r15d, r15d
+    jz .go
+    ND rax, r15d
+    mov dword [rax + N_MAP], 1
+.go:
     mov edi, [L(0)]
 .n:
     ND rax, edi
     mov edi, [rax + N_NEXT]
     cmp edi, [L(4)]
-    je .phi
+    je .r
     ND rbx, edi
     movzx r12d, byte [rbx + N_OP]
     cmp r12d, O_PHI
@@ -2399,6 +2558,10 @@ FUNC fs_loopy, 16
     cmp r12d, O_VREV
     ja .n
 .calc:
+    cmp r12d, O_VACC
+    je .sum
+    cmp r12d, O_VDOT
+    je .sum
     mov eax, [rbx + N_A]
     call fs_reach
     mov r13d, eax
@@ -2411,35 +2574,70 @@ FUNC fs_loopy, 16
     mov r13d, eax
 .b:
     cmp r12d, O_SEL
-    je .c
-    cmp r12d, O_VDOT
     jne .got
-.c:
     mov eax, [rbx + N_C]
     call fs_reach
     cmp eax, r13d
     jbe .got
     mov r13d, eax
 .got:
+    test r15d, r15d
+    jz .late
     test r13d, r13d
     jz .n
+.late:
     call .lat
     add r13d, eax
+.ready:
     mov [rbx + N_MAP], r13d
+    test r15d, r15d
+    jnz .n
+    cmp r13d, r14d
+    jbe .n
+    mov r14d, r13d
     jmp .n
+    ; penampung a cuma ditambahin di ujungnya
+.sum:
+    mov eax, [rbx + N_B]
+    call fs_reach
+    mov r13d, eax
+    cmp r12d, O_VDOT
+    jne .sum_b
+    mov eax, [rbx + N_C]
+    call fs_reach
+    cmp eax, r13d
+    jbe .sum_b
+    mov r13d, eax
+.sum_b:
+    test r13d, r13d
+    jz .sum_a
+    add r13d, 5
+.sum_a:
+    mov eax, [rbx + N_A]
+    call fs_reach
+    test eax, eax
+    jz .sum_r
+    inc eax
+    cmp eax, r13d
+    jbe .sum_r
+    mov r13d, eax
+.sum_r:
+    test r13d, r13d
+    jz .n
+    jmp .ready
 .arg:
     mov eax, [rbx + N_A]
     call fs_reach
     test eax, eax
     jz .n
-    ND rcx, [rbx + N_B]
-    cmp esi, [rbx + N_B]
+    cmp r15d, [rbx + N_B]
     jne .join
     cmp eax, r14d
     jbe .n
     mov r14d, eax
     jmp .n
 .join:
+    ND rcx, [rbx + N_B]
     cmp eax, [rcx + N_MAP]
     jbe .n
     mov [rcx + N_MAP], eax
@@ -2448,6 +2646,19 @@ FUNC fs_loopy, 16
     mov eax, r14d
     ENDF
 .lat:
+    ; kali angka bulat simd: 5 (32 bit 10), biasa 3
+    cmp r12d, O_MUL
+    jne .lt
+    movzx ecx, byte [rbx + N_FL]
+    test ecx, FL_VEC
+    jz .lt
+    mov eax, 5
+    test ecx, FL_L16
+    jnz .lt_r0
+    add eax, eax
+.lt_r0:
+    ret
+.lt:
     lea rcx, [fs_lat]
 .lt_l:
     movzx eax, byte [rcx]
@@ -2463,9 +2674,45 @@ FUNC fs_loopy, 16
 .lt_one:
     inc eax
     ret
+
+; hitungan yang nyambung dari putaran ke putaran di badan loop ecx (sampai ENDLOOP edx), yang paling panjang -> eax
+FUNC fs_loopy
+    mov esi, ecx
+    mov edi, edx
+    mov ebx, ecx
+    xor r12d, r12d
+    mov r13d, 24                    ; paling banyak segini phi
+.phi:
+    ND rax, esi
+    mov esi, [rax + N_NEXT]
+    cmp esi, edi
+    je .r
+    ND rcx, esi
+    cmp byte [rcx + N_OP], O_PHI
+    jne .phi
+    cmp [rcx + N_B], ebx
+    jne .phi
+    dec r13d
+    js .r
+    mov ecx, ebx
+    mov edx, edi
+    mov r8d, esi
+    call fs_path
+    cmp eax, r12d
+    jbe .phi
+    mov r12d, eax
+    jmp .phi
+.r:
+    mov eax, r12d
+    test eax, eax
+    jz .none
+    dec eax                         ; mulainya dari 1
+.none:
+    ENDF
 fs_lat:
     db O_FADD, 4, O_FSUB, 4, O_FMUL, 4, O_FDIV, 14, O_SQRT, 16, O_MUL, 3, O_DIV, 12, O_MOD, 12
-    db O_F2I, 5, O_I2F, 5, O_VDOT, 5, O_LOAD, 5, O_VSUM, 3, O_VLAST, 3, O_VQUO, 16, O_GCD, 30, O_MULH, 5, 0
+    db O_F2I, 5, O_I2F, 5, O_LOAD, 5, O_VSUM, 3, O_VLAST, 3, O_VQUO, 16, O_GCD, 30, O_MULH, 5, O_FCMP, 3
+    db O_SEL, 2, 0
     align 4, db 0
 
 ; unit yang barusan dibangun kering: biaya tiap loop paling dalemnya dicatet di fs_rt_a.
@@ -2494,11 +2741,15 @@ FUNC fs_rates, 16
     mov [fs_cu], eax
     mov [fs_cl], eax
     mov [fs_cs], eax
+    mov [fs_cv], eax
+    mov [fs_cx], eax
+    mov [fs_ca], eax
     jmp .l
 .close:
     mov ecx, [L(0)]
     test ecx, ecx
     jz .l
+    mov [L(8)], ecx
     mov dword [L(0)], 0
     mov eax, [fs_nr]
     cmp eax, FS_RATES
@@ -2517,27 +2768,46 @@ FUNC fs_rates, 16
     mov eax, 1
 .step:
     mov [rdi + 4], eax
+    ; yang di luar loopnya udah siap dari tadi
+    mov ecx, H_FIRST
+.clean:
+    ND rax, ecx
+    mov dword [rax + N_MAP], 0
+    mov ecx, [rax + N_NEXT]
+    cmp ecx, H_LAST
+    jne .clean
+    mov ecx, [L(8)]
     mov edx, esi
     call fs_loopy
     shl eax, 6
-    mov ecx, [fs_cu]
-    shl ecx, 4
-    cmp eax, ecx
-    jae .loads
-    mov eax, ecx
-.loads:
-    mov ecx, [fs_cl]
-    shl ecx, 5
-    cmp eax, ecx
-    jae .stores
-    mov eax, ecx
-.stores:
-    mov ecx, [fs_cs]
-    shl ecx, 6
-    cmp eax, ecx
-    jae .top
-    mov eax, ecx
-.top:
+    mov [L(4)], eax
+    ; putaran yang beda dikerjain barengan, tapi antrean hitungannya cuma muat segini: rantai yang
+    ; panjang bikin mesinnya nungguin
+    mov ecx, [L(8)]
+    mov edx, esi
+    xor r8d, r8d
+    call fs_path
+    imul eax, [fs_cu]
+    shl eax, 6
+    xor edx, edx
+    mov ecx, FS_QUEUE
+    div ecx
+    mov ecx, eax
+    mov eax, [L(4)]
+    call .most
+    ; yang paling macet yang nentuin: lebar mesinnya, baca, tulis, atau port hitungan simd
+    imul ecx, [fs_cu], 13
+    call .most
+    imul ecx, [fs_cl], 32
+    call .most
+    imul ecx, [fs_cs], 64
+    call .most
+    imul ecx, [fs_cv], 21
+    call .most
+    imul ecx, [fs_cx], 32
+    call .most
+    imul ecx, [fs_ca], 32
+    call .most
     shl eax, 8
     xor edx, edx
     mov ecx, [rdi + 4]
@@ -2547,6 +2817,12 @@ FUNC fs_rates, 16
     jmp .l
 .r:
     ENDF
+.most:
+    cmp eax, ecx
+    jae .m_r
+    mov eax, ecx
+.m_r:
+    ret
 ; node rbx (op eax)
 .count:
     cmp eax, O_LOAD
@@ -2555,31 +2831,41 @@ FUNC fs_rates, 16
     jnz .c_r
     cmp eax, O_STORE
     je .c_store
+    mov edx, eax
     lea rcx, [fs_uops]
 .c_l:
-    movzx edx, byte [rcx]
-    test edx, edx
-    jz .c_one
-    cmp edx, eax
+    movzx eax, byte [rcx]
+    test eax, eax
+    jz .c_got
+    cmp eax, edx
     je .c_got
-    add rcx, 2
+    add rcx, 4
     jmp .c_l
 .c_got:
-    movzx edx, byte [rcx + 1]
-    cmp eax, O_MUL
-    jne .c_add
+    movzx eax, byte [rcx + 1]
+    add [fs_cu], eax
+    test byte [rbx + N_FL], FL_VEC
+    jz .c_r
+    movzx eax, byte [rcx + 2]
+    add [fs_cv], eax
+    movzx eax, byte [rcx + 3]
+    add [fs_cx], eax
+    cmp edx, O_FADD
+    je .c_fadd
+    cmp edx, O_FSUB
+    je .c_fadd
+    cmp edx, O_MUL
+    jne .c_r
     ; kali 32 bit simd dua kali kerja
-    movzx ecx, byte [rbx + N_FL]
-    and ecx, FL_VEC | FL_L16
-    cmp ecx, FL_VEC
-    jne .c_add
-    inc edx
-    jmp .c_add
-.c_one:
-    mov edx, 1
-.c_add:
-    add [fs_cu], edx
+    test byte [rbx + N_FL], FL_L16
+    jnz .c_r
+    inc dword [fs_cu]
+    inc dword [fs_cv]
+    inc dword [fs_cx]
 .c_r:
+    ret
+.c_fadd:
+    inc dword [fs_ca]
     ret
 .c_load:
     inc dword [fs_cl]
@@ -2589,8 +2875,8 @@ FUNC fs_rates, 16
 .c_wide:
     call .c_lane
     jz .c_r
-    ; dilebarin dulu: port-nya cuma satu
-    inc dword [fs_cl]
+    ; dilebarin dulu
+    inc dword [fs_cv]
     inc dword [fs_cu]
     ret
 .c_store:
@@ -2598,7 +2884,7 @@ FUNC fs_rates, 16
     inc dword [fs_cu]
     call .c_lane
     jz .c_r
-    inc dword [fs_cs]
+    add dword [fs_cv], 2
     add dword [fs_cu], 2
     ret
 ; simd rbx lebar lajurnya beda sama isi arraynya? nz kalo iya
@@ -2624,10 +2910,15 @@ FUNC fs_rates, 16
     pop rdx
     cmp eax, edx
     ret
+; op, uop, terus kalo simd / float: yang butuh port hitungan simd (ada tiga), yang cuma bisa di dua di antaranya
 fs_uops:
-    db O_PHI, 0, O_ARG, 0, O_BR, 0, O_ELSE, 0, O_ENDIF, 0, O_EXIT, 0, O_CONST, 0, O_PI, 0, O_FCONST, 0
-    db O_BLOCK, 0, O_ENDBLK, 0, O_LOADV, 0, O_MUL, 1, O_DIV, 24, O_MOD, 24, O_SQRT, 12, O_FDIV, 20, O_VQUO, 30
-    db O_GCD, 200, O_SEL, 2, O_VACC, 2, O_VLAST, 2, O_VSUM, 4, O_INPUT, 100, O_STREQ, 40, 0
+    db O_PHI, 0, 0, 0, O_ARG, 0, 0, 0, O_BR, 0, 0, 0, O_ELSE, 0, 0, 0, O_ENDIF, 0, 0, 0, O_EXIT, 0, 0, 0
+    db O_CONST, 0, 0, 0, O_PI, 0, 0, 0, O_FCONST, 0, 0, 0, O_BLOCK, 0, 0, 0, O_ENDBLK, 0, 0, 0, O_LOADV, 0, 0, 0
+    db O_MUL, 1, 1, 1, O_MULH, 5, 5, 2, O_SHL, 1, 1, 1, O_SHR, 1, 1, 1, O_SAR, 1, 1, 1, O_CMP, 1, 1, 1, O_FCMP, 1, 1, 1
+    db O_FMUL, 1, 1, 1, O_FDIV, 20, 20, 0, O_SQRT, 12, 12, 0, O_DIV, 24, 24, 0, O_MOD, 24, 24, 0, O_VQUO, 30, 30, 0
+    db O_SEL, 2, 2, 0, O_VMM, 1, 1, 1, O_VACC, 3, 3, 2, O_VDOT, 2, 2, 1, O_VLAST, 2, 2, 0, O_VSUM, 4, 4, 0
+    db O_I2F, 2, 2, 1, O_F2I, 2, 2, 1, O_GCD, 200, 0, 0, O_INPUT, 100, 0, 0, O_STREQ, 40, 0, 0
+    db 0, 1, 1, 0
     align 4, db 0
 
 ; loop punya statement ecx -> eax = biaya per putarannya, edx = yang salinannya paling dikit. 0 = ga ada
@@ -2706,7 +2997,59 @@ FUNC fs_cost
 .r:
     ENDF
 
-; yang diirit dari cache gara-gara arraynya cuma dilewatin sekali -> eax, satuannya sama kayak biaya.
+; sentuhan ecx sampai edx itu satu badan loop: byte per putaran array yang langsung diisi tanpa dibaca dulu,
+; ga termasuk yang pertama -> eax
+fs_blind:
+    push rbx
+    push rsi
+    push rdi
+    xor eax, eax
+    mov esi, ecx
+    mov edi, -1                     ; belum ada yang pertama
+.l:
+    cmp esi, edx
+    jae .r
+    imul ebx, esi, 12
+    lea r8, [fs_ta]
+    add rbx, r8
+    inc esi
+    test dword [rbx + 8], FA_SET
+    jz .l
+    ; sebelumnya udah disentuh?
+    mov r9d, ecx
+.seen:
+    imul r10d, r9d, 12
+    add r10, r8
+    inc r9d
+    cmp r9d, esi
+    jae .new
+    mov r10d, [r10]
+    cmp r10d, [rbx]
+    jne .seen
+    jmp .l
+.new:
+    inc edi
+    jz .l
+    push rax
+    push rcx
+    push rdx
+    push rdx
+    mov ecx, [rbx]
+    call el_size
+    mov r9d, eax
+    pop rdx
+    pop rdx
+    pop rcx
+    pop rax
+    add eax, r9d
+    jmp .l
+.r:
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+
+; yang diirit dari cache gara-gara arraynya cuma dilewatin sekali -> eax, satuannya sama kayak biaya. bisa minus.
 ; r8d = banyak putarannya, 0 = ga ketauan
 FUNC fs_mem, 16
     mov [L(0)], r8d
@@ -2778,7 +3121,27 @@ FUNC fs_mem, 16
     jbe .r
     imul eax, r13d, 683
     cmp r12d, 0x140000
-    jbe .r
+    ja .far
+    ; di cache kedua: simpanan ke baris yang belum ada di cache pertama harus antri urut. dua array yang
+    ; diisi selang-seling jadi saling nungguin
+    mov esi, eax
+    xor ecx, ecx
+    mov edx, [fs_nt]
+    call fs_blind
+    mov edi, eax
+    xor ecx, ecx
+    mov edx, [fs_nt1]
+    call fs_blind
+    sub edi, eax
+    mov ecx, [fs_nt1]
+    mov edx, [fs_nt]
+    call fs_blind
+    sub edi, eax
+    shl edi, 11
+    mov eax, esi
+    sub eax, edi
+    jmp .r
+.far:
     imul eax, r13d, 2048
 .r:
     ENDF
@@ -2917,14 +3280,11 @@ FUNC fs_pick, 48
     jz .p
     ; sekarang berapa?
     lea r14, [fs_ll]
-    PART rax, [r14 + FL_CNT]
-    xor r13d, r13d
-    cmp byte [rax + V_KIND], VK_INT
-    jne .many
-    mov r13d, [rax + V_DATA]
-    cmp r13d, 1
-    jl .p
-.many:
+    mov eax, [fs_bn]
+    mov [fs_nenv], eax
+    mov ecx, [r14 + FL_CNT]
+    call fs_fixed
+    mov r13d, eax
     mov ecx, [r14 + FL_S]
     mov r8d, r13d
     call fs_cost
@@ -2943,6 +3303,7 @@ FUNC fs_pick, 48
     mov [L(8)], eax
     mov eax, dword [g_nroots]
     mov [L(12)], eax
+    mov dword [fs_nsn], 0
     mov ecx, edi
     mov edx, esi
     call fs_fuse
@@ -2973,7 +3334,7 @@ FUNC fs_pick, 48
     sub ecx, edx
     add ecx, [L(16)]
     cmp eax, ecx
-    jae .worse
+    jge .worse
     mov eax, [fs_nf]
     mov [fs_cf], eax
     mov eax, [fs_nu]
@@ -2990,6 +3351,7 @@ FUNC fs_pick, 48
     call mem_copy
 .undo:
     mov dword [fs_fail], 0
+    call fs_unsee
     mov eax, [L(8)]
     mov dword [g_nparts], eax
     mov eax, [L(12)]
@@ -2999,7 +3361,8 @@ FUNC fs_pick, 48
     inc ebx
     jmp .q
 .done:
-    mov eax, [L(0)]
+    call fj_pick
+    or eax, [L(0)]
     ENDF
 
 ; daerah rbx dipilih. eax = 1: yang dipake salinan fs_cf..fs_ct
@@ -3278,6 +3641,23 @@ FUNC fs_try, 32
     mov eax, [fs_ct]
     mov [rbx + FR_CT], eax
     mov [rbx + FR_FN], r12d
+    ; ada loop di dalem loop: mungkin butuh titipan
+    mov esi, [fs_cf]
+    xor edi, edi
+.nest:
+    cmp esi, [fs_ct]
+    jae .r
+    STMT rdx, esi
+    cmp word [rdx + S_KIND], SK_FOR
+    jne .nest_n
+    cmp esi, edi
+    jb .nested
+    mov edi, [rdx + S_PIECES]
+.nest_n:
+    inc esi
+    jmp .nest
+.nested:
+    mov dword [fj_want], 1
     jmp .r
 .undo:
     mov eax, [L(0)]
@@ -3321,6 +3701,9 @@ FUNC fs_scan, 16
     cmp word [r8 + VR_TYPE], TY_STR
     je .arr
     call .room
+    mov dword [fs_hope], 1
+    mov eax, dword [g_nvars]
+    mov [fs_v0], eax
     ; program utama
     xor esi, esi
 .l:
@@ -3394,13 +3777,43 @@ FUNC fs_scan, 16
     call fs_try
     jmp .fn
 .done:
+    mov dword [fs_hope], 0
     cmp dword [fs_n], 0
     je .r
+    cmp dword [fj_want], 0
+    je .stop
+    mov esi, dword [g_nvars]
+    lea edi, [esi + FJ_VARS]
+    cmp edi, [fs_vlim]
+    ja .stop
+    mov dword [g_nvars], edi
+    mov [fj_pool], esi
+.pool:
+    dec edi
+    cmp edi, esi
+    jl .stop
+    VARP rdx, edi
+    ZERO8 rdx
+    ZERO8 rdx + 8
+    ZERO8 rdx + 16
+    ZERO8 rdx + 24
+    mov eax, edi
+    sub eax, esi
+    mov ecx, TY_INT
+    cmp eax, FJ_INTS
+    jb .pool_t
+    mov ecx, TY_FLOAT
+.pool_t:
+    mov [rdx + VR_TYPE], cx
+    jmp .pool
+.stop:
     ; program aslinya berenti di sini, belakangnya salinan semua
     STMT rdx, [fs_main]
     mov word [rdx + S_KIND], SK_DEF
     mov eax, [fs_all_n]
     mov [rdx + S_PIECES], eax
+    mov eax, dword [g_nvars]
+    mov [fs_v1], eax
 .r:
     ENDF
 .room:
@@ -3484,3 +3897,1142 @@ FUNC fs_ready
     jnz .l
 .r:
     ENDF
+
+; ---- beberapa putaran loop luar sekali lewat
+;   for k in range(m):                              for kk in range(m / 4):
+;     for i in range(n): x[i] = f(x[i], y[i])   ->    for i in range(n): x[i] = f(f(f(f(..))))
+;     s = s + x[k % n + 1]                            sisanya (m % 4) kayak biasa
+; elemen yang satu ga pernah liat elemen lain, jadi empat putaran k boleh dikerjain elemen demi elemen: arraynya
+; diambil dari cache sekali doang, yang di tengah-tengah ga pernah keluar dari register.
+; statement lain di badan k jalannya tetep urut, semuanya sebelum loop dalemnya. kalo dia butuh x[e] yang harusnya
+; udah kena j putaran, elemen itu doang dihitung duluan j kali ke variabel titipan (loop dalemnya ga bisa error, jadi
+; ga ada yang keliatan). variabel yang dibaca loop dalem tapi diisi di badan k disimpen per putaran.
+
+BSS
+fj_pool  resd 1                 ; variabel titipan pertama, 0 = ga ada
+fj_want  resd 1
+fj_k     resd 1                 ; loop luarnya, ujungnya
+fj_ke    resd 1
+fj_e     resd 1                 ; loop dalemnya
+fj_ee    resd 1
+fj_nk    resd 1                 ; banyak putarannya, -1 = isi variabel
+fj_n     resd 1                 ; punya loop dalemnya
+fj_u     resd 1
+fj_nw    resd 1
+fj_w     resd FJ_W
+fj_ns    resd 1
+fj_s     resd FJ_S
+fj_c     resd 1                 ; lagi nyalin putaran ke berapa, 0 = variabelnya yang asli
+fj_m     resd 1                 ; elemen yang dibaca harusnya udah kena segini putaran
+fj_rp    resd 1                 ; 1 = lagi ngitung duluan
+fj_nr    resd 1
+fj_work  resd 1                 ; statement yang ditambahin
+fj_pos   resd FJ_BODY + 2
+fs_nsn   resd 1                 ; variabel yang baru ditandain dibaca
+fs_sn    resd 64
+CODE
+
+; variabel ecx sekarang dibaca
+fs_seen:
+    mov r8, [vr_read]
+    test r8, r8
+    jz .r
+    cmp dword [r8 + rcx * 4], 0
+    jne .r
+    mov dword [r8 + rcx * 4], 1
+    mov r9d, [fs_nsn]
+    cmp r9d, 64
+    jae .r
+    inc dword [fs_nsn]
+    lea r8, [fs_sn]
+    mov [r8 + r9 * 4], ecx
+.r:
+    ret
+
+; ga jadi
+fs_unsee:
+    mov r8, [vr_read]
+    lea rdx, [fs_sn]
+.l:
+    mov ecx, [fs_nsn]
+    test ecx, ecx
+    jz .r
+    dec ecx
+    mov [fs_nsn], ecx
+    mov ecx, [rdx + rcx * 4]
+    mov dword [r8 + rcx * 4], 0
+    jmp .l
+.r:
+    ret
+
+; titipan nomor ecx yang jenisnya sama kayak variabel edx -> eax
+fj_var:
+    mov eax, [fj_pool]
+    add eax, ecx
+    VARP rcx, edx
+    cmp word [rcx + VR_TYPE], TY_FLOAT
+    jne .r
+    add eax, FJ_INTS - FJ_TW
+.r:
+    ret
+
+; array ecx diisi loop dalemnya? eax = yang ke berapa, -1 kalo engga
+fj_wr:
+    mov eax, [fj_nw]
+    lea rdx, [fj_w]
+.l:
+    dec eax
+    js .r
+    cmp [rdx + rax * 4], ecx
+    jne .l
+.r:
+    ret
+
+; variabel ecx pas nyalin -> eax
+fj_name:
+    push rcx
+    push rcx
+    cmp dword [fj_rp], 0
+    je .snap
+    cmp ecx, [fs_ll + FL_IV]
+    jne .snap
+    mov eax, [fj_pool]              ; FJ_TE
+    jmp .r
+.snap:
+    mov eax, [fj_c]
+    test eax, eax
+    jz .same
+    mov edx, [fj_ns]
+    lea r8, [fj_s]
+.l:
+    dec edx
+    js .same
+    cmp [r8 + rdx * 4], ecx
+    jne .l
+    imul edx, edx, FJ_MOST - 1
+    lea ecx, [rdx + rax + FJ_TS - 1]
+    mov edx, [rsp]
+    call fj_var
+    jmp .r
+.same:
+    pop rax
+    pop rcx
+    ret
+.r:
+    mov ecx, eax
+    call fs_seen
+    mov eax, ecx
+    pop rcx
+    pop rcx
+    ret
+
+; node angka ecx -> eax
+fj_int:
+    push rcx
+    push rcx
+    call fs_part
+    pop rcx
+    pop rcx
+    mov dword [rdx], VK_INT | TY_INT << 16
+    jmp fj_two.data
+; node ecx (operator r8d) edx -> eax
+fj_two:
+    push rcx
+    push rdx
+    push r8
+    push r8
+    call fs_part
+    pop r8
+    pop r8
+    pop r9
+    pop rcx
+    shl r8d, 8
+    or r8d, VK_EXPR | TY_INT << 16
+    mov [rdx], r8d
+    mov [rdx + V_DATA + 4], r9d
+    jmp fj_two.put
+.data:
+    mov dword [rdx + V_DATA + 4], 0
+.put:
+    mov [rdx + V_DATA], ecx
+    mov ecx, [fs_tok]
+    mov [rdx + V_TOK], ecx
+    ret
+
+; variabel ecx = node edx
+fj_set:
+    push rbx
+    push rsi
+    push rdi
+    mov ebx, ecx
+    mov ecx, edx
+    call fs_root
+    mov esi, eax
+    call fs_new
+    mov word [rdx + S_KIND], SK_ASSIGN
+    mov ecx, [fs_tok]
+    mov [rdx + S_TOK], ecx
+    mov [rdx + S_VAR], ebx
+    mov [rdx + S_PARTS], esi
+    mov dword [rdx + S_NPARTS], 1
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+
+; titipan ecx = titipan / variabel edx (operator r8d) angka r9d
+fj_calc:
+    push rbx
+    push rsi
+    push rdi
+    mov ebx, ecx
+    mov esi, r8d
+    mov edi, r9d
+    mov ecx, edx
+    call fs_vnode
+    push rax
+    push rax
+    mov ecx, edi
+    call fj_int
+    pop rcx
+    pop rcx
+    mov edx, eax
+    mov r8d, esi
+    call fj_two
+    mov ecx, ebx
+    mov edx, eax
+    call fj_set
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+
+; node index ecx ada elemen array atau yang bisa error di dalemnya? eax = 1 kalo iya
+fj_deep:
+    push rbx
+    push rbx
+    PART rbx, ecx
+    movzx eax, byte [rbx + V_KIND]
+    cmp eax, VK_INT
+    je .no
+    cmp eax, VK_VAR
+    je .no
+    cmp eax, VK_EXPR
+    jne .yes
+    movzx eax, byte [rbx + V_NEG]
+    cmp eax, OP_MOD
+    ja .yes
+    cmp eax, OP_DIV
+    jb .both
+    mov ecx, [rbx + V_DATA + 4]
+    call fs_rng
+    test eax, eax
+    jz .yes
+    cmp edx, 0
+    jg .both
+    cmp r8d, 0
+    jge .yes
+.both:
+    mov ecx, [rbx + V_DATA]
+    call fj_deep
+    test eax, eax
+    jnz .r
+    mov ecx, [rbx + V_DATA + 4]
+    call fj_deep
+    jmp .r
+.yes:
+    mov eax, 1
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    pop rbx
+    pop rbx
+    ret
+
+; for statement ecx bisa dikerjain beberapa putaran sekali lewat? eax = 1 kalo iya
+FUNC fj_ok
+    mov esi, ecx
+    STMT rbx, ecx
+    cmp dword [rbx + S_MODETOK], 0
+    jne .no
+    cmp dword [rbx + S_KIND], SK_FOR
+    je .kind
+    cmp dword [rbx + S_KIND], SK_FROM
+    jne .no
+.kind:
+    xor eax, eax
+    mov [fs_nenv], eax
+    mov eax, [rbx + S_PARTS]
+    mov rdx, [g_roots]
+    mov edi, [rdx + rax * 4]
+    mov ecx, edi
+    call fs_fixed
+    test eax, eax
+    jnz .count
+    PART rcx, edi
+    cmp byte [rcx + V_KIND], VK_VAR
+    jne .no
+    cmp byte [rcx + V_TYPE], TY_INT
+    jne .no
+    mov eax, -1
+    jmp .counted
+.count:
+    cmp eax, 4
+    jl .no
+.counted:
+    mov [fj_nk], eax
+    mov [fj_k], esi
+    mov edi, [rbx + S_PIECES]
+    mov [fj_ke], edi
+    mov eax, edi
+    sub eax, esi
+    cmp eax, FJ_BODY
+    ja .no
+    ; badannya: satu loop di tingkat paling luar, sisanya statement biasa
+    mov r13d, [rbx + S_VAR]
+    xor r12d, r12d                  ; ujung blok
+    mov dword [fj_e], 0
+    inc esi
+.scan:
+    cmp esi, edi
+    jae .scanned
+    mov ecx, esi
+    call calls_in
+    test eax, eax
+    jnz .no
+    STMT rbx, esi
+    movzx eax, word [rbx + S_KIND]
+    cmp eax, SK_FOR
+    je .inner
+    inc esi
+    cmp eax, SK_OUT
+    je .scan
+    cmp eax, SK_IF
+    je .if
+    cmp eax, SK_ELSE
+    je .block
+    cmp eax, SK_ASET
+    je .var
+    cmp eax, SK_ASSIGN
+    ja .no
+    cmp [rbx + S_VAR], r13d
+    je .no
+.var:
+    VARP rax, [rbx + S_VAR]
+    cmp word [rax + VR_TYPE], TY_STR
+    jne .scan
+    jmp .no
+.if:
+    cmp word [rbx + S_MODE], 0
+    jne .no
+.block:
+    mov eax, [rbx + S_PIECES]
+    cmp eax, r12d
+    jbe .scan
+    mov r12d, eax
+    jmp .scan
+.inner:
+    cmp dword [fj_e], 0
+    jne .no
+    cmp esi, r12d
+    jb .no
+    mov [fj_e], esi
+    mov esi, [rbx + S_PIECES]
+    mov [fj_ee], esi
+    jmp .scan
+.scanned:
+    cmp dword [fj_e], 0
+    je .no
+    mov ecx, [fj_k]
+    call fs_block
+    cmp eax, -1
+    je .no
+    mov ecx, [fj_k]
+    call fs_iter
+    mov eax, [fs_nenv]
+    mov [fs_bn], eax
+    mov ecx, [fj_e]
+    lea rdx, [fs_ll]
+    call fs_cand
+    test eax, eax
+    jz .no
+    cmp dword [fs_ll + FL_FROM], 0
+    jne .no
+    mov ecx, [fs_ll + FL_CNT]
+    call fs_fixed
+    test eax, eax
+    jnz .inner_n
+    cmp dword [fs_hope], 0
+    je .no
+.inner_n:
+    mov [fj_n], eax
+    ; elemennya: yang diisi cuma dipake di putaran yang sama, ga ada yang bisa error
+    call fs_reset
+    xor eax, eax
+    mov [fs_nt], eax
+    mov [fj_nw], eax
+    lea rcx, [fs_ll]
+    mov edx, 3
+    call fs_body
+    cmp dword [fs_eff], 0
+    jne .no
+    cmp dword [fs_nt], FS_ACC / 2
+    ja .no
+    xor r12d, r12d                  ; dua kali: nyari yang diisi, terus diperiksa semua
+.pass:
+    lea rsi, [fs_ta]
+    mov edi, [fs_nt]
+.acc:
+    test edi, edi
+    jz .passed
+    dec edi
+    mov ecx, [rsi]
+    call fj_wr
+    mov ecx, [rsi + 8]
+    test ecx, FA_SAFE
+    jnz .safe
+    cmp dword [fs_hope], 0
+    je .no
+.safe:
+    test r12d, r12d
+    jnz .check
+    test ecx, FA_SET
+    jz .acc_n
+    cmp eax, 0
+    jge .acc_n
+    mov eax, [fj_nw]
+    cmp eax, FJ_W
+    jae .no
+    inc dword [fj_nw]
+    lea rdx, [fj_w]
+    mov ecx, [rsi]
+    mov [rdx + rax * 4], ecx
+    VARP rcx, ecx
+    cmp word [rcx + VR_TYPE], TY_INT
+    je .acc_n
+    cmp word [rcx + VR_TYPE], TY_FLOAT
+    je .acc_n
+    jmp .no
+.check:
+    cmp eax, 0
+    jl .acc_n
+    test ecx, FA_AFF
+    jz .no
+    cmp dword [rsi + 4], 0
+    jne .no
+.acc_n:
+    add rsi, 12
+    jmp .acc
+.passed:
+    inc r12d
+    cmp r12d, 2
+    jb .pass
+    cmp dword [fj_nw], 0
+    je .no
+    ; variabel biasa yang diisi di situ selalu diisi dulu
+    call fs_reset
+    lea rcx, [fs_ll]
+    mov edx, 1
+    call fs_body
+    mov dword [fs_wm], 1
+    mov ecx, [fs_ll + FL_IV]
+    mov edx, 2
+    call fs_acc
+    mov esi, [fs_ll + FL_B]
+.priv:
+    cmp esi, [fs_ll + FL_E]
+    jae .outer
+    STMT rbx, esi
+    inc esi
+    cmp word [rbx + S_KIND], SK_ASSIGN
+    ja .priv
+    mov ecx, [rbx + S_VAR]
+    lea rdx, [fs_ll]
+    call fs_priv
+    test eax, eax
+    jnz .priv
+    jmp .no
+.outer:
+    ; statement yang lain
+    xor eax, eax
+    mov [fj_ns], eax
+    mov [fs_hit], eax
+    mov [fs_eff], eax
+    mov dword [fs_wm], 5
+    mov ecx, r13d
+    mov edx, 2
+    call fs_acc
+    mov esi, [fj_k]
+    inc esi
+.rest:
+    cmp esi, [fj_e]
+    jne .rest_go
+    mov esi, [fj_ee]
+.rest_go:
+    cmp esi, [fj_ke]
+    jae .rested
+    STMT rax, esi
+    mov ecx, 5
+    cmp word [rax + S_KIND], SK_OUT
+    jne .rest_wm
+    mov ecx, 2
+.rest_wm:
+    mov [fs_wm], ecx
+    mov ecx, esi
+    inc esi
+    mov edx, esi
+    call fs_walk
+    jmp .rest
+.rested:
+    test dword [fs_eff], FE_BAR
+    jnz .no
+    cmp dword [fs_hit], 0
+    jne .no
+    mov eax, 1
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+
+; elemen array ecx index edx (node lama) harusnya udah kena fj_m putaran: dihitung dulu. eax = node hasilnya
+FUNC fj_elem, 32
+    mov [L(0)], ecx
+    mov [L(4)], edx
+    mov eax, [fs_tok]
+    mov [L(8)], eax
+    mov eax, [fj_nr]
+    cmp eax, FJ_R
+    jae .full
+    mov [L(12)], eax
+    inc dword [fj_nr]
+    mov r13d, [fj_m]
+    mov dword [fj_m], 0
+    mov ecx, edx
+    call fs_node
+    mov edx, eax
+    mov ecx, [fj_pool]
+    call fj_set
+    xor esi, esi
+.load:
+    cmp esi, [fj_nw]
+    jae .loaded
+    mov ecx, [fj_pool]
+    call fs_vnode
+    mov edi, eax
+    call fs_part
+    mov ebx, eax
+    lea rax, [fj_w]
+    mov ecx, [rax + rsi * 4]
+    mov [rdx + V_DATA], ecx
+    mov [rdx + V_DATA + 4], edi
+    mov eax, [fs_tok]
+    mov [rdx + V_TOK], eax
+    VARP rax, ecx
+    movzx eax, word [rax + VR_TYPE]
+    shl eax, 16
+    or eax, VK_ELEM
+    mov [rdx], eax
+    mov edx, ecx
+    lea ecx, [rsi + FJ_TW]
+    call fj_var
+    mov ecx, eax
+    mov edx, ebx
+    call fj_set
+    inc esi
+    jmp .load
+.loaded:
+    mov dword [fj_rp], 1
+    xor esi, esi
+.copy:
+    cmp esi, r13d
+    jae .copied
+    inc esi
+    mov [fj_c], esi
+    mov ecx, [fs_ll + FL_B]
+    mov edx, [fs_ll + FL_E]
+    call fj_cp
+    jmp .copy
+.copied:
+    xor eax, eax
+    mov [fj_c], eax
+    mov [fj_rp], eax
+    mov [fj_m], r13d
+    mov eax, [L(8)]
+    mov [fs_tok], eax
+    ; hasilnya disimpen: titipannya bisa kepake lagi di statement yang sama
+    mov ecx, [L(0)]
+    call fj_wr
+    lea ecx, [rax + FJ_TW]
+    mov edx, [L(0)]
+    call fj_var
+    mov ecx, eax
+    call fs_vnode
+    mov edi, eax
+    mov ecx, [L(12)]
+    add ecx, FJ_TR
+    mov edx, [L(0)]
+    call fj_var
+    mov ebx, eax
+    mov ecx, eax
+    mov edx, edi
+    call fj_set
+    mov ecx, ebx
+    call fs_vnode
+    jmp .r
+.full:
+    mov dword [fs_fail], 1
+    xor eax, eax
+.r:
+    ENDF
+
+; statement ecx sampai edx di badan loop luarnya disalin sesuai fj_c, fj_m, fj_rp
+FUNC fj_cp, 32
+    mov esi, ecx
+    mov edi, edx
+    mov [L(16)], ecx
+.l:
+    cmp esi, edi
+    jae .fix
+    cmp dword [fs_fail], 0
+    jne .r
+    cmp dword [fj_rp], 0
+    jne .kept
+    mov dword [fj_nr], 0
+.kept:
+    mov eax, [fj_rp]
+    add [fj_work], eax
+    mov eax, esi
+    sub eax, [fj_k]
+    mov ecx, [fs_top]
+    lea rdx, [fj_pos]
+    mov [rdx + rax * 4], ecx
+    STMT rbx, esi
+    movzx r12d, word [rbx + S_KIND]
+    cmp r12d, SK_OUT
+    je .plain
+    cmp r12d, SK_ELSE
+    je .plain
+    cmp dword [rbx + S_NPARTS], 2
+    ja .bad
+    mov eax, [rbx + S_TOK]
+    mov [fs_tok], eax
+    xor r13d, r13d
+.node:
+    cmp r13d, [rbx + S_NPARTS]
+    jae .nodes
+    mov eax, [rbx + S_PARTS]
+    add eax, r13d
+    mov rdx, [g_roots]
+    mov ecx, [rdx + rax * 4]
+    call fs_node
+    lea rdx, [L(0)]
+    mov [rdx + r13 * 4], eax
+    inc r13d
+    jmp .node
+.nodes:
+    mov eax, dword [g_nroots]
+    mov [L(8)], eax
+    xor r13d, r13d
+.root:
+    cmp r13d, [rbx + S_NPARTS]
+    jae .rooted
+    lea rdx, [L(0)]
+    mov ecx, [rdx + r13 * 4]
+    call fs_root
+    inc r13d
+    jmp .root
+.rooted:
+    mov ecx, esi
+    call fs_same
+    mov r14, rdx
+    mov eax, [L(8)]
+    mov [r14 + S_PARTS], eax
+    inc esi
+    cmp r12d, SK_ASET
+    je .elem
+    cmp r12d, SK_ASSIGN
+    ja .l
+    mov ecx, [rbx + S_VAR]
+    call fj_name
+    mov [r14 + S_VAR], eax
+    jmp .l
+.elem:
+    ; lagi ngitung satu elemen: isinya ke variabel titipan
+    cmp dword [fj_rp], 0
+    je .l
+    mov ecx, [rbx + S_VAR]
+    call fj_wr
+    lea ecx, [rax + FJ_TW]
+    mov edx, [rbx + S_VAR]
+    call fj_var
+    mov [r14 + S_VAR], eax
+    mov dword [r14 + S_KIND], SK_ASSIGN
+    inc dword [r14 + S_PARTS]
+    mov dword [r14 + S_NPARTS], 1
+    jmp .l
+.plain:
+    mov ecx, esi
+    call fs_same
+    inc esi
+    jmp .l
+.bad:
+    mov dword [fs_fail], 1
+    jmp .r
+.fix:
+    mov esi, [L(16)]
+.fix_l:
+    cmp esi, edi
+    jae .r
+    STMT rbx, esi
+    movzx eax, word [rbx + S_KIND]
+    cmp eax, SK_IF
+    je .fix_b
+    cmp eax, SK_ELSE
+    je .fix_b
+    cmp eax, SK_FOR
+    jne .fix_n
+.fix_b:
+    mov ecx, [fs_top]
+    mov eax, [rbx + S_PIECES]
+    cmp eax, edi
+    jae .fix_set
+    sub eax, [fj_k]
+    lea rdx, [fj_pos]
+    mov ecx, [rdx + rax * 4]
+.fix_set:
+    mov rdx, [fs_map]
+    mov eax, [rdx + rsi * 4]
+    STMT rdx, eax
+    mov [rdx + S_PIECES], ecx
+.fix_n:
+    inc esi
+    jmp .fix_l
+.r:
+    ENDF
+
+; loop luar fj_k jadi ecx putaran per lintasan. hasilnya di fs_nf..fs_nu, loop dalemnya fs_np
+FUNC fj_make, 32
+    mov [fj_u], ecx
+    mov eax, [fs_slot]
+    xor eax, 1
+    lea rdx, [fs_sb]
+    mov eax, [rdx + rax * 4]
+    mov [fs_top], eax
+    mov [fs_nf], eax
+    add eax, FS_SIZE
+    mov [fs_lim], eax
+    xor eax, eax
+    mov [fs_fail], eax
+    mov [fj_c], eax
+    mov [fj_m], eax
+    mov [fj_rp], eax
+    mov [fs_vlo], eax
+    mov [fs_vhi], eax
+    mov ecx, [fs_cf]
+    mov edx, [fj_k]
+    call fs_cp
+    mov dword [fj_work], 0
+    STMT rbx, [fj_k]
+    mov eax, [rbx + S_TOK]
+    mov [fs_tok], eax
+    ; berapa lintasan, sisanya berapa
+    mov eax, [fj_nk]
+    cmp eax, -1
+    je .var
+    xor edx, edx
+    mov ecx, [fj_u]
+    div ecx
+    mov [L(0)], edx                 ; sisanya
+    mov esi, eax
+    imul eax, ecx
+    mov [L(4)], eax                 ; yang udah kena
+    mov ecx, esi
+    call fj_int
+    jmp .counted
+.var:
+    mov eax, [rbx + S_PARTS]
+    mov rdx, [g_roots]
+    PART rcx, [rdx + rax * 4]
+    mov esi, [rcx + V_DATA]
+    mov edi, [fj_pool]
+    lea ecx, [rdi + FJ_Q]
+    mov edx, esi
+    mov r8d, OP_DIV
+    mov r9d, [fj_u]
+    call fj_calc
+    lea ecx, [rdi + FJ_B]
+    lea edx, [rdi + FJ_Q]
+    mov r8d, OP_MUL
+    mov r9d, [fj_u]
+    call fj_calc
+    mov ecx, esi
+    call fs_vnode
+    mov esi, eax
+    lea ecx, [rdi + FJ_B]
+    call fs_vnode
+    mov ecx, esi
+    mov edx, eax
+    mov r8d, OP_SUB
+    call fj_two
+    lea ecx, [rdi + FJ_REM]
+    mov edx, eax
+    call fj_set
+    lea ecx, [rdi + FJ_Q]
+    call fs_vnode
+.counted:
+    call .head
+    mov r12d, 1
+.pass:
+    ; k = kk * u - (u - j)
+    mov edi, [fj_pool]
+    lea ecx, [rdi + FJ_KK]
+    call fs_vnode
+    mov esi, eax
+    mov ecx, [fj_u]
+    call fj_int
+    mov ecx, esi
+    mov edx, eax
+    mov r8d, OP_MUL
+    call fj_two
+    mov ecx, [fj_u]
+    sub ecx, r12d
+    jz .k_set
+    mov esi, eax
+    call fj_int
+    mov ecx, esi
+    mov edx, eax
+    mov r8d, OP_SUB
+    call fj_two
+.k_set:
+    mov ecx, [rbx + S_VAR]
+    mov edx, eax
+    call fj_set
+    lea eax, [r12d - 1]
+    mov [fj_m], eax
+    mov ecx, [fj_k]
+    inc ecx
+    mov edx, [fj_e]
+    call fj_cp
+    cmp r12d, [fj_u]
+    jae .passed
+    ; yang dibaca loop dalemnya di putaran ini
+    xor esi, esi
+.snap:
+    cmp esi, [fj_ns]
+    jae .snapped
+    lea rax, [fj_s]
+    mov r13d, [rax + rsi * 4]
+    mov ecx, r13d
+    call fs_vnode
+    mov edi, eax
+    imul ecx, esi, FJ_MOST - 1
+    lea ecx, [ecx + r12d + FJ_TS - 1]
+    mov edx, r13d
+    call fj_var
+    mov ecx, eax
+    mov edx, edi
+    call fj_set
+    inc esi
+    jmp .snap
+.snapped:
+    mov [fj_m], r12d
+    mov ecx, [fj_ee]
+    mov edx, [fj_ke]
+    call fj_cp
+    inc r12d
+    jmp .pass
+.passed:
+    mov dword [fj_m], 0
+    ; loop dalemnya, badannya u kali
+    mov ecx, [fj_e]
+    call fs_same
+    mov [fs_np], eax
+    xor r12d, r12d
+.body:
+    inc r12d
+    mov eax, r12d
+    cmp eax, [fj_u]
+    jb .body_c
+    xor eax, eax
+.body_c:
+    mov [fj_c], eax
+    mov ecx, [fs_ll + FL_B]
+    mov edx, [fs_ll + FL_E]
+    call fj_cp
+    cmp r12d, [fj_u]
+    jb .body
+    mov dword [fj_c], 0
+    mov ecx, [fs_np]
+    call .close
+    mov ecx, [fj_ee]
+    mov edx, [fj_ke]
+    call fj_cp
+    mov ecx, [L(8)]
+    call .close
+    ; sisanya
+    mov edi, [fj_pool]
+    lea ecx, [rdi + FJ_REM]
+    cmp dword [fj_nk], -1
+    je .rem_var
+    mov ecx, [L(0)]
+    test ecx, ecx
+    jz .after
+    call fj_int
+    call .head
+    mov ecx, [L(4)]
+    call fj_int
+    jmp .rem
+.rem_var:
+    call fs_vnode
+    call .head
+    lea ecx, [rdi + FJ_B]
+    call fs_vnode
+.rem:
+    mov esi, eax
+    lea ecx, [rdi + FJ_KK]
+    call fs_vnode
+    mov ecx, esi
+    mov edx, eax
+    mov r8d, OP_ADD
+    call fj_two
+    mov ecx, [rbx + S_VAR]
+    mov edx, eax
+    call fj_set
+    mov ecx, [fj_k]
+    inc ecx
+    mov edx, [fj_ke]
+    call fj_cp
+    mov ecx, [L(8)]
+    call .close
+.after:
+    mov eax, [fs_top]
+    mov [L(12)], eax
+    mov ecx, [fj_ke]
+    mov edx, [fs_ct]
+    call fs_cp
+    mov eax, [fs_top]
+    mov [fs_nu], eax
+    cmp dword [fs_fail], 0
+    jne .r
+    ; blok di luarnya
+    mov esi, [fs_cf]
+.fix:
+    cmp esi, [fj_k]
+    jne .fix_go
+    mov esi, [fj_ke]
+.fix_go:
+    cmp esi, [fs_ct]
+    jae .r
+    STMT rdi, esi
+    movzx eax, word [rdi + S_KIND]
+    cmp eax, SK_IF
+    je .block
+    cmp eax, SK_ELSE
+    je .block
+    cmp eax, SK_FOR
+    je .block
+    cmp eax, SK_LOOPS
+    je .block
+    cmp eax, SK_DEF
+    jne .fix_n
+.block:
+    mov eax, [rdi + S_PIECES]
+    cmp eax, [fj_ke]
+    jae .far
+    sub eax, [fs_cf]
+    add eax, [fs_nf]
+    jmp .set
+.far:
+    sub eax, [fj_ke]
+    add eax, [L(12)]
+.set:
+    mov rdx, [fs_map]
+    mov ecx, [rdx + rsi * 4]
+    STMT rdx, ecx
+    mov [rdx + S_PIECES], eax
+.fix_n:
+    inc esi
+    jmp .fix
+.r:
+    ENDF
+; for kk in range(node eax)
+.head:
+    mov ecx, eax
+    call fs_root
+    push rax
+    push rax
+    call fs_new
+    pop rcx
+    pop rcx
+    mov [L(8) + 8], eax
+    mov dword [rdx + S_KIND], SK_FOR
+    mov [rdx + S_PARTS], ecx
+    mov dword [rdx + S_NPARTS], 1
+    mov eax, [fs_tok]
+    mov [rdx + S_TOK], eax
+    mov eax, [fj_pool]
+    inc eax                         ; FJ_KK
+    mov [rdx + S_VAR], eax
+    ret
+.close:
+    STMT rdx, ecx
+    mov eax, [fs_top]
+    mov [rdx + S_PIECES], eax
+    ret
+
+; salinan yang sekarang: loop luar yang bisa dikerjain beberapa putaran sekali lewat, kalo emang lebih murah.
+; eax = 1 kalo ada yang jadi
+FUNC fj_pick, 48
+    mov dword [L(0)], 0
+    mov dword [fs_tries], FS_TRIES
+    cmp dword [fj_pool], 0
+    je .done
+    xor ebx, ebx
+.q:
+    mov ecx, ebx
+    call fs_nth
+    cmp eax, -1
+    je .done
+    inc ebx
+    mov ecx, eax
+    call fj_ok
+    test eax, eax
+    jz .q
+    mov ecx, [fj_e]
+    mov r8d, [fj_n]
+    call fs_cost
+    test eax, eax
+    jz .q
+    mov r12d, eax
+    shr eax, 5
+    sub r12d, eax
+    ; arraynya dilewatin sekali, bukan dua kali
+    mov ecx, [fs_nt]
+    mov [fs_nt1], ecx
+    imul r8d, ecx, 12
+    add [fs_nt], ecx
+    lea rdx, [fs_ta]
+    mov rcx, rdx
+    add rcx, r8
+    call mem_copy
+    mov r8d, [fj_n]
+    call fs_mem
+    mov r13d, eax
+    add r12d, eax                   ; yang harus dikalahin
+    mov dword [L(4)], 0             ; yang paling murah
+    mov eax, [fs_nr]
+    mov [L(20)], eax
+    lea rcx, [fs_rt_b]
+    lea rdx, [fs_rt_a]
+    mov r8d, FS_RATES * 12
+    call mem_copy
+    mov esi, 2
+.u:
+    mov eax, [fj_nk]
+    cmp eax, -1
+    je .u_go
+    shr eax, 1
+    cmp eax, esi
+    jb .u_done
+.u_go:
+    dec dword [fs_tries]
+    js .u_done
+    call .build
+    test eax, eax
+    jz .u_n
+    mov ecx, [fs_np]
+    mov r8d, [fj_n]
+    call fs_cost
+    test eax, eax
+    jz .u_n
+    add eax, r13d
+    xor edx, edx
+    div esi
+    mov edi, eax
+    ; yang dihitung duluan, dibagi rata ke semua elemen
+    mov eax, [fj_work]
+    shl eax, 14
+    xor edx, edx
+    div esi
+    xor edx, edx
+    mov ecx, [fj_n]
+    div ecx
+    add eax, edi
+    cmp eax, r12d
+    jge .u_n
+    mov r12d, eax
+    mov [L(4)], esi
+.u_n:
+    call .undo
+    add esi, esi
+    cmp esi, FJ_MOST
+    jbe .u
+.u_done:
+    mov esi, [L(4)]
+    test esi, esi
+    jz .q
+    call .build
+    mov dword [fs_nsn], 0
+    mov eax, [fs_nf]
+    mov [fs_cf], eax
+    mov eax, [fs_nu]
+    mov [fs_ct], eax
+    xor dword [fs_slot], 1
+    mov dword [L(0)], 1
+    ; loop dalemnya, terus loop sisanya sama dalemannya
+    inc ebx
+    mov eax, [fj_nk]
+    cmp eax, -1
+    je .rest
+    dec esi
+    test eax, esi
+    jz .q
+.rest:
+    add ebx, 2
+    jmp .q
+.done:
+    mov eax, [L(0)]
+    ENDF
+; esi putaran per lintasan, terus ditimbang. eax = 0 kalo ga jadi
+.build:
+    mov eax, dword [g_nparts]
+    mov [L(8) + 8], eax
+    mov eax, dword [g_nroots]
+    mov [L(12) + 8], eax
+    push rsi
+    push rsi
+    mov dword [fs_nsn], 0
+    mov ecx, esi
+    call fj_make
+    xor eax, eax
+    cmp dword [fs_fail], 0
+    jne .b_r
+    call fs_seal
+    mov ecx, [fs_nf]
+    mov edx, [fs_nu]
+    call fs_weigh
+    mov eax, 1
+.b_r:
+    pop rsi
+    pop rsi
+    ret
+.undo:
+    call fs_unsee
+    mov dword [fs_fail], 0
+    mov eax, [L(8) + 8]
+    mov dword [g_nparts], eax
+    mov eax, [L(12) + 8]
+    mov dword [g_nroots], eax
+    mov eax, [L(20) + 8]
+    mov [fs_nr], eax
+    push rsi
+    push rsi
+    lea rcx, [fs_rt_a]
+    lea rdx, [fs_rt_b]
+    mov r8d, FS_RATES * 12
+    call mem_copy
+    pop rsi
+    pop rsi
+    ret

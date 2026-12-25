@@ -125,7 +125,8 @@ FUNC layout
     jae .next_pass
     VARP rsi, ebx
     inc ebx
-    ; golongan: 0 angka, 1 teks, 2 array. punya fungsi rekursif: belakangan
+    ; golongan: 0 angka, 1 teks, 2 array, 3 bikinan fuse.asm (biar yang asli tempatnya ga geser). punya
+    ; fungsi rekursif: belakangan
     xor eax, eax
     mov ecx, 4
     movzx edx, word [rsi + VR_TYPE]
@@ -150,6 +151,12 @@ FUNC layout
     imul ecx, edx
     mov eax, 2
 .kind_ok:
+    cmp ebx, [fs_v0]
+    jbe .old
+    cmp ebx, [fs_v1]
+    ja .old
+    mov eax, 3
+.old:
     cmp eax, r12d
     jne .v
     cmp dword [g_rec], 0
@@ -175,7 +182,7 @@ FUNC layout
     add edi, 63
     and edi, -64
     inc r12d
-    cmp r12d, 3
+    cmp r12d, 4
     jb .pass
     ; tiap fungsi yang dipanggil beneran: teks sama array yang harus disimpen kalo rekursif, terus
     ; teks sementaranya
