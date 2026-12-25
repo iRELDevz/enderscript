@@ -1133,6 +1133,9 @@ FUNC c_cond
     jmp .done
 .value:
     mov r12d, C_NE
+    ; nilainya baru aja dihitung: nol apa bukan masih ada di flag
+    cmp esi, [fl_val]
+    je .done
     mov edi, esi
 .zero:
     ; dibanding nol
