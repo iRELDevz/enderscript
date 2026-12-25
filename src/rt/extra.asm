@@ -479,7 +479,10 @@ p_chr_c:
     XDATA rbx, p_outlen
     cmp [rbx + S_CUR], rsi
     jne .seek
+    ; teks lain bisa beralamat sama (yang kosong nunjuk ke mana aja): hurufnya harus masih di dalem
     mov edi, [rbx + S_CURP]
+    cmp edi, ecx
+    jae .seek
     mov eax, [rbx + S_CURK]
     cmp edx, eax
     jb .back
