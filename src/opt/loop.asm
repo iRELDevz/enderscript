@@ -2936,6 +2936,11 @@ FUNC carry, 48
     mov rcx, [av_rg]
     mov eax, [L(20)]
     mov [rcx + r13 * 4], eax
+    ; index yang jangkauannya baru dipersempit di sini nahan bacaannya di dalam loop: ga ada yang ngisi
+    ; phi-nya sebelum putaran pertama, jadi batal aja
+    ND rbx, r12d
+    call carry_in
+    jnz .no
     ; phi baru
     push qword [ins_at]
     push qword [ins_at]
