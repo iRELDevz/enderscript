@@ -25,6 +25,7 @@
 %define FS_XS     16
 %define FS_ENV    8
 %define FS_TRIES  32            ; paling banyak segini kali ditimbang per daerah
+%define FS_LEFT   8000          ; statement yang dibangun kering buat seprogram, biar kompilasinya ga jadi lama
 %define FS_DEEP   8
 %define FS_RATES  128
 %define FS_QUEUE  140           ; uop yang bisa nunggu barengan di mesinnya
@@ -135,6 +136,7 @@ fs_nu    resd 1
 fs_np    resd 1
 fs_slot  resd 1
 fs_tries resd 1
+fs_left  resd 1
 fs_sav   resq 4                 ; jangkauan variabel yang disimpen
 fs_nr    resd 1
 fs_rt_a  resd FS_RATES * 3      ; badan loop, langkah, biaya per putaran
@@ -3212,6 +3214,9 @@ fs_leave:
 FUNC fs_weigh
     mov esi, ecx
     mov edi, edx
+    mov eax, ecx
+    sub eax, edx
+    add [fs_left], eax
     mov dword [fs_nr], 0
     mov dword [fs_dry], 1
     call fs_enter
@@ -3246,6 +3251,8 @@ FUNC fs_weigh
 ; salinan fs_cf..fs_ct digabung-gabungin selama jadi lebih murah. eax = 1 kalo ada yang jadi
 FUNC fs_pick, 48
     mov dword [L(0)], 0
+    cmp dword [fs_left], 0
+    jle .r
     mov dword [fs_slot], 0
     mov dword [fs_tries], FS_TRIES
     mov ecx, [fs_cf]
@@ -3297,6 +3304,8 @@ FUNC fs_pick, 48
     test eax, eax
     jz .p
     add [L(4)], eax
+    cmp dword [fs_left], 0
+    jle .done
     dec dword [fs_tries]
     js .done
     mov eax, dword [g_nparts]
@@ -3362,7 +3371,9 @@ FUNC fs_pick, 48
     jmp .q
 .done:
     call fj_pick
-    or eax, [L(0)]
+    or [L(0)], eax
+.r:
+    mov eax, [L(0)]
     ENDF
 
 ; daerah rbx dipilih. eax = 1: yang dipake salinan fs_cf..fs_ct
@@ -3673,6 +3684,7 @@ FUNC fs_try, 32
 
 ; dipanggil sebelum tabel per variabel dibikin
 FUNC fs_scan, 16
+    mov dword [fs_left], FS_LEFT
     mov eax, dword [g_nstmt]
     mov [fs_main], eax
     cmp eax, 30000
@@ -4937,6 +4949,8 @@ FUNC fj_pick, 48
     cmp eax, esi
     jb .u_done
 .u_go:
+    cmp dword [fs_left], 0
+    jle .u_done
     dec dword [fs_tries]
     js .u_done
     call .build
