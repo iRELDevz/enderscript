@@ -582,6 +582,9 @@ FUNC fs_range
     je .skip
     mov ecx, esi
     call fs_head
+    ; ga jadi: eax-nya bukan nomor statement
+    cmp dword [fs_fail], 0
+    jne .r
     inc esi
     cmp r12d, SK_IF
     je .block
