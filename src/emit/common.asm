@@ -28,12 +28,19 @@ mv_tab   resq 1         ; salinan bersamaan: tujuan, asal
 mv_n     resd 1
 tl_fall  resd 1         ; ujung loop yang barusan ditulis masih nyambung ke kode sesudahnya
 e_line   resd 1
-; konstanta gede yang dipake di dalem loop disimpen di register yang nganggur sepanjang loopnya
+; konstanta gede sama alamat array yang dipake di dalem loop disimpen di register yang nganggur
+; sepanjang loopnya
 %define KR_RECS 128
 %define KR_MAX  64
-kr_rec   resd KR_RECS * 4       ; catatan: angka, loop, berapa kali
+%define KR_ON   1               ; lagi berlaku
+%define KR_ADDR 2               ; alamat (relatif ke awal image), bukan angka
+%define KR_PTR  4               ; registernya doang, diisi alamat elemen di dalem loopnya
+kr_rec   resd KR_RECS * 4       ; catatan: angka, loop, berapa kali, jenisnya
 kr_nrec  resd 1
-kr_tab   resd KR_MAX * 4        ; yang dapet tempat: angka, register, loop, lagi berlaku
+kr_tab   resd KR_MAX * 4        ; yang dapet tempat: angka, register, loop, KR_ON | jenisnya
+kr_kind  resd 1                 ; jenis yang lagi menang
+kr_what  resd 1                 ; yang lagi dicari: 0 = angka, KR_ADDR, KR_PTR
+kr_seen  resd 1                 ; yang barusan dicatet udah berapa kali
 kr_n     resd 1
 kr_use   resd 1                 ; 0 = lagi nyatet, 1 = dipake
 kr_loop  resd 1                 ; loop yang lagi ditulis
@@ -255,6 +262,16 @@ chk_label:
 
 ; edx = angka -> eax = register yang isinya angka itu, -1 kalo ga ada
 kr_find:
+    mov dword [kr_what], 0
+    jmp kr_look
+; sama, tapi edx = alamat (relatif ke awal image)
+kr_addr:
+    mov dword [kr_what], KR_ADDR
+    jmp kr_look
+; register buat alamat elemen yang pangkalnya edx
+kr_ptr:
+    mov dword [kr_what], KR_PTR
+kr_look:
     mov eax, -1
     cmp dword [kr_loop], 0
     je .r
@@ -265,8 +282,11 @@ kr_find:
 .l:
     test r9d, r9d
     jz .r
-    cmp dword [r8 + 12], 0
-    je .n
+    mov eax, [r8 + 12]
+    sub eax, [kr_what]
+    cmp eax, KR_ON
+    mov eax, -1
+    jne .n
     cmp [r8], edx
     je .hit
 .n:
@@ -287,6 +307,9 @@ kr_find:
     jz .new
     cmp [r8], edx
     jne .nn
+    mov eax, [r8 + 12]
+    cmp eax, [kr_what]
+    jne .nn
     cmp [r8 + 4], ecx
     je .old
 .nn:
@@ -300,9 +323,14 @@ kr_find:
     mov [r8], edx
     mov [r8 + 4], ecx
     mov dword [r8 + 8], 0
+    mov eax, [kr_what]
+    mov [r8 + 12], eax
 .old:
     inc dword [r8 + 8]
+    mov eax, [r8 + 8]
+    mov [kr_seen], eax
 .full:
+    mov eax, -1
     pop rcx
     ret
 
@@ -319,9 +347,18 @@ FUNC kr_open
     jz .r
     cmp [rsi + 8], ebx
     jne .n
-    mov dword [rsi + 12], 1
+    or dword [rsi + 12], KR_ON
+    test dword [rsi + 12], KR_PTR
+    jnz .n
     mov ecx, [rsi + 4]
     mov edx, [rsi]
+%ifdef CPU_ARM64
+    test dword [rsi + 12], KR_ADDR
+    jz .num
+    call adr_to
+    jmp .n
+.num:
+%endif
     call mov_ri
 .n:
     add rsi, 16
@@ -339,7 +376,7 @@ kr_close:
     jz .up
     cmp [r8 + 8], ecx
     jne .n
-    mov dword [r8 + 12], 0
+    and dword [r8 + 12], ~KR_ON
 .n:
     add r8, 16
     dec r9d
@@ -476,11 +513,15 @@ FUNC kr_pick
     call .inside
     jz .cand_n
     mov edx, eax
+    mov eax, [r8 + 12]
+    mov [kr_what], eax
     call .weigh
     cmp eax, r14d
     jbe .cand_n
     mov r14d, eax
     mov r15d, edx
+    mov eax, [kr_what]
+    mov [kr_kind], eax
 .cand_n:
     inc edi
     jmp .cand
@@ -518,7 +559,8 @@ FUNC kr_pick
     mov [rdx], r15d
     mov [rdx + 4], ecx
     mov [rdx + 8], esi
-    mov dword [rdx + 12], 0
+    mov eax, [kr_kind]
+    mov [rdx + 12], eax
     call ra_take
     jmp .more
 .done:
@@ -568,6 +610,9 @@ FUNC kr_pick
     mov edx, [r9]
     cmp edx, [r8]
     jne .in_n
+    mov edx, [r9 + 12]
+    cmp edx, [r8 + 12]
+    jne .in_n
     ; loop pemiliknya ngelilingin loop catatan ini?
     mov edx, [r9 + 8]
     add rdx, [ir]
@@ -604,7 +649,11 @@ FUNC kr_pick
     mov ecx, edi
     shl ecx, 4
     lea r8, [kr_rec]
-    cmp [r8 + rcx], ebx
+    add r8, rcx
+    cmp [r8], ebx
+    jne .we_n
+    mov ecx, [r8 + 12]
+    cmp ecx, [kr_what]
     jne .we_n
     mov ecx, edi
     call .inside
@@ -688,6 +737,11 @@ FUNC emit_unit, 16
     mov [fa_node], eax
 .pass:
     mov dword [kr_loop], 0
+%ifdef CPU_ARM64
+    call o_pos
+    mov [fl_lab], eax
+    mov dword [ea_n], 0
+%endif
     mov dword [fl_node], 0
     mov dword [fl_val], 0
     mov dword [lab_new], 0

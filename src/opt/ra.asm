@@ -1419,6 +1419,29 @@ FUNC ra_clean
 .c3:
     call .step
     jz .c3_done
+%ifdef CPU_ARM64
+    ; a + b * c, a - b * c: cukup satu instruksi, simd juga
+    test byte [rbx + N_FL], FL_FUSE
+    jnz .c3
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, O_SUB
+    je .c3_mb
+    cmp eax, O_ADD
+    jne .c3
+.c3_mb:
+    mov ecx, [rbx + N_B]
+    call .mul1
+    je .c3
+    cmp byte [rbx + N_OP], O_ADD
+    jne .c3_ma
+    ND rcx, [rbx + N_B]
+    cmp byte [rcx + N_OP], O_CONST
+    je .c3_ma
+    mov ecx, [rbx + N_A]
+    call .mul1
+    je .c3
+.c3_ma:
+%endif
     test byte [rbx + N_FL], FL_VEC
     jnz .c3
     movzx eax, byte [rbx + N_OP]
@@ -1712,6 +1735,38 @@ FUNC ra_clean
     test byte [rcx + N_FL], FL_FUSE
 .sg_r:
     ret
+%ifdef CPU_ARM64
+; node ecx perkalian yang bisa nyatu sama penjumlahan rbx? z kalo iya (sekalian ditandain)
+.mul1:
+    call .single
+    jne .m1_r
+    cmp byte [rcx + N_OP], O_MUL
+    jne .m1_r
+    movzx eax, byte [rcx + N_FL]
+    movzx edx, byte [rbx + N_FL]
+    xor eax, edx
+    test eax, FL_VEC | FL_L16 | FL_L8
+    jnz .m1_r
+    ; kali angka tertentu lebih enteng jadi geser + tambah
+    ND rdx, [rcx + N_B]
+    cmp byte [rdx + N_OP], O_CONST
+    jne .m1_ok
+    mov eax, [rdx + N_LO]
+    lea edx, [rax - 1]
+    test eax, edx
+    jz .m1_no
+    lea eax, [rdx - 1]
+    test eax, edx
+    jz .m1_no
+.m1_ok:
+    or byte [rcx + N_FL], FL_FUSE
+    cmp eax, eax
+.m1_r:
+    ret
+.m1_no:
+    cmp esi, 0
+    ret
+%endif
 ; node ecx geseran kiri yang bisa nempel di penjumlahan rbx? z kalo iya (sekalian ditandain)
 .shift1:
     call .single
@@ -2486,6 +2541,37 @@ FUNC ra_join
 .shallower:
     dec r12d
     jns .depth
+%ifdef CPU_ARM64
+    ; mla / mls nambahnya di tempat: hasilnya enaknya di register penampungnya
+    mov esi, H_FIRST
+.t:
+    ND rbx, esi
+    mov esi, [rbx + N_NEXT]
+    cmp esi, H_LAST
+    je .r
+    ND rbx, esi
+    test byte [rbx + N_FL], FL_VEC
+    jz .t
+    movzx eax, byte [rbx + N_OP]
+    mov edx, [rbx + N_A]
+    ND rcx, [rbx + N_B]
+    cmp eax, O_SUB
+    je .t_fused
+    cmp eax, O_ADD
+    jne .t
+    test byte [rcx + N_FL], FL_FUSE
+    jnz .t_go
+    mov edx, [rbx + N_B]
+    ND rcx, [rbx + N_A]
+.t_fused:
+    test byte [rcx + N_FL], FL_FUSE
+    jz .t
+.t_go:
+    mov ecx, esi
+    call ra_union
+    jmp .t
+.r:
+%endif
     ENDF
 
 ; gabung grup node ecx sama grup node edx kalo bisa

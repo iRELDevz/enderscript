@@ -472,9 +472,7 @@ FUNC codegen, 16
     ; satu variabel tambahan buat optimizernya sendiri, ga pernah punya tempat di memori
     VARP rax, ebx
     mov word [rax + VR_TYPE], TY_INT
-%ifndef CPU_ARM64
     call pk_open
-%endif
     mov ecx, MAX_PT * PT_SIZE + MAX_RF * 16
     call mem_alloc
     mov [pt_tab], rax
@@ -572,9 +570,7 @@ FUNC codegen, 16
     add eax, VS_MAX * 32
 %endif
     mov [tmp_va], eax
-%ifndef CPU_ARM64
     call pk_place
-%endif
     mov eax, [tp_len]
     add eax, IMG_VA
     mov [pool_va], eax
@@ -784,9 +780,7 @@ FUNC do_unit
 .version:
 %endif
     mov dword [vec_off], 0
-%ifndef CPU_ARM64
     mov dword [pk_off], 0
-%endif
 .fresh:
 %ifdef AVX2
     mov dword [far_ok], 0
@@ -1000,9 +994,7 @@ FUNC do_unit
     call arr_note
     jmp .r
 .emit:
-%ifndef CPU_ARM64
     call pk_run
-%endif
     call share_div
 %ifdef CPU_X64
     call recip
@@ -1012,13 +1004,11 @@ FUNC do_unit
     je .fits
     ; register simd ga cukup: jangkauan dibalikin, terus ulang tanpa simd
     call .back
-%ifndef CPU_ARM64
     ; yang bikin sempit bisa jadi titipan matriksnya
     mov eax, [pk_on]
     mov [pk_off], eax
     test eax, eax
     jnz .fresh
-%endif
     inc dword [vec_off]
     jmp .fresh
 .fits:
@@ -1098,7 +1088,6 @@ data_end:
     shl eax, 4
     add eax, [tmp_va]
     add eax, 16
-%ifndef CPU_ARM64
     cmp dword [pk_need], 0
     je .no_pack
     cmp eax, [pk_va]
@@ -1107,6 +1096,7 @@ data_end:
     add eax, [pk_need]
     add eax, 16
 .no_pack:
+%ifndef CPU_ARM64
     cmp dword [pq_used], 0          ; partisi bacanya kelebihan
     je .part
     add eax, 512

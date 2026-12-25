@@ -42,6 +42,11 @@ FUNC v_value, 16
     test byte [rbx + N_FL], FL_VEC
     jz .root
 .operands:
+    cmp eax, O_ADD
+    je .mla
+    cmp eax, O_SUB
+    je .mla
+.apart:
     mov ecx, [rbx + N_A]
     call v_loc
     mov esi, eax
@@ -105,6 +110,55 @@ FUNC v_value, 16
     RRR 0x4EA1B800, r12d, r12d, 0   ; fcvtzs
     jmp .r
 
+    ; salah satunya perkalian yang digabung ke sini?
+.mla:
+    mov r14d, 0x4E209400
+    cmp eax, O_ADD
+    je .mla_go
+    mov r14d, 0x6E209400
+.mla_go:
+    or r14d, r15d
+    mov ecx, [rbx + N_A]
+    ND rsi, [rbx + N_B]
+    test byte [rsi + N_FL], FL_FUSE
+    jnz .mla_have
+    mov ecx, [rbx + N_B]
+    ND rsi, [rbx + N_A]
+    test byte [rsi + N_FL], FL_FUSE
+    jz .apart
+.mla_have:
+    call v_loc
+    mov edi, eax
+    mov ecx, [rsi + N_A]
+    call v_loc
+    mov r13d, eax
+    mov ecx, [rsi + N_B]
+    call v_loc
+    mov esi, eax
+    ; penampungnya nambah di tempat
+    cmp r12d, edi
+    je .mla_op
+    cmp r12d, r13d
+    je .mla_tmp
+    cmp r12d, esi
+    je .mla_tmp
+    jmp .mla_op
+    ; bahannya ketimpa duluan kalo nyalin penampungnya: kali dulu, baru ditambah
+.mla_tmp:
+    xor r14d, 0x4E209400 ^ 0x4E208400
+    mov r15d, r14d
+    and r14d, 3 << 22
+    or r14d, 0x4E209C00
+    RRR r14d, V31, r13d, esi
+    RRR r15d, r12d, edi, V31
+    jmp .r
+.mla_op:
+    mov ecx, r12d
+    mov edx, edi
+    call v_mov
+    RRR r14d, r12d, r13d, esi
+    jmp .r
+
 .double:
     movzx eax, byte [rbx + N_OP]
     cmp eax, O_VSPLAT
@@ -141,8 +195,12 @@ FUNC v_value, 16
     RRR 0x4E61D800, r12d, r12d, 0   ; scvtf
     jmp .r
 .d_load:
+    mov ecx, r13d
     call v_addr
-    RRR 0x3DC00000, r12d, X8, 0
+    or edx, 0x3DC00000
+    mov edi, edx
+    mov edx, [ea_reg]
+    RRR edi, r12d, edx, 0
     jmp .r
 .d_splat:
     ND rcx, [rbx + N_A]
@@ -293,22 +351,28 @@ FUNC v_value, 16
     jmp .bin
 
 .sel:
-    ; a = topeng, b = kalo nyala, c = kalo mati
+    ; a = topeng, b = kalo nyala, c = kalo mati. bsl, bit, sama bif bedanya cuma siapa yang ketimpa
     mov ecx, [rbx + N_C]
     call v_loc
     mov r14d, eax
+    mov r15d, 0x6E601C00
+    mov r8d, r14d
+    cmp r12d, esi
+    je .sel_put
+    mov r15d, 0x6EE01C00
+    mov r8d, esi
+    cmp r12d, edi
+    je .sel_bif
+    mov r15d, 0x6EA01C00
     mov ecx, r12d
-    cmp ecx, esi
-    je .sel_go
-    mov ecx, V31
-.sel_go:
-    mov r15d, ecx
-    mov edx, esi
+    mov edx, r14d
     call v_mov
-    RRR 0x6E601C00, r15d, edi, r14d
-    mov ecx, r12d
-    mov edx, r15d
-    call v_mov
+    mov r8d, esi
+    jmp .sel_put
+.sel_bif:
+    mov edi, r14d
+.sel_put:
+    RRR r15d, r12d, edi, r8d
     jmp .r
 
 .acc:
@@ -467,12 +531,15 @@ FUNC v_value, 16
     jmp .r
 
 .load:
+    mov ecx, r13d
     call v_addr
     mov r14d, eax                   ; lajur di memori
     sub eax, r13d
     lea rcx, [v_ldr]
     mov edi, [rcx + rax * 4]
-    RRR edi, r12d, X8, 0
+    or edi, edx
+    mov edx, [ea_reg]
+    RRR edi, r12d, edx, 0
     mov eax, [rbx + N_C]
     mov rcx, [av_range]
     mov eax, [rcx + rax * 8]
@@ -490,33 +557,42 @@ v_ldr dd 0x3DC00000, 0xFD400000, 0xBD400000
 v_str dd 0x3D800000, 0xFD000000, 0xBD000000
 CODE_AFTER_RODATA
 
-; x8 = alamat elemen array node rbx. balik eax = lajur di memori (0 = 32 bit, 1 = 16, 2 = 8)
+; register ea_reg + jarak = alamat elemen array node rbx, ecx = lajur nodenya (3 = double).
+; balik eax = lajur di memori (0 = 32 bit, 1 = 16, 2 = 8), edx = jaraknya, tinggal ditempel ke ldr / str
 FUNC v_addr
+    mov r13d, ecx
     mov ecx, [rbx + N_C]
     call el_size
     shr eax, 1
     mov edi, eax
+    ; yang diakses: 16 byte dikurangin yang dilebarin
+    lea r14d, [rax + r13 + 2]
     cmp eax, 4
     jne .size
     dec edi                         ; double
+    mov r14d, 4
 .size:
     mov ecx, [rbx + N_C]
     call var_va
-    mov edx, [rbx + N_D]
-    dec edx
-    mov ecx, edi
-    shl edx, cl
-    lea edx, [eax + edx]
-    mov ecx, X8
-    call adr_to
+    mov r12d, eax
     mov ecx, [rbx + N_A]
     mov edx, X17
     call reg_of
     mov esi, eax
-    mov r14d, edi
-    shl r14d, 10
-    or r14d, 0x8B204000 | (2 << 13)
-    RRR r14d, X8, X8, esi
+    mov eax, [rbx + N_D]
+    dec eax
+    mov ecx, edi
+    shl eax, cl
+    lea ecx, [eax + r12d]
+    mov edx, esi
+    mov r8d, edi
+    mov r9d, r14d
+    mov r10d, r12d
+    call ea_get
+    mov ecx, r14d
+    shr eax, cl
+    shl eax, 10
+    mov edx, eax
     mov eax, 2
     sub eax, edi
     ENDF
@@ -552,14 +628,17 @@ FUNC v_store
     movzx r13d, byte [rbx + N_FL]
     shr r13d, 2
     and r13d, 3
+    mov ecx, r13d
     call v_addr
     mov r15d, 0x3D800000
+    or r15d, edx
     cmp r13d, 3
     je .go
     mov r14d, eax
     sub eax, r13d
     lea rcx, [v_str]
     mov r15d, [rcx + rax * 4]
+    or r15d, edx
 .l:
     cmp r13d, r14d
     je .go
@@ -574,5 +653,6 @@ FUNC v_store
     inc r13d
     jmp .l
 .go:
-    RRR r15d, esi, X8, 0
+    mov edx, [ea_reg]
+    RRR r15d, esi, edx, 0
     ENDF
