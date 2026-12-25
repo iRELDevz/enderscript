@@ -58,7 +58,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Small
 
-- The compiler is a single file: 319 KB for Windows x64, 443 KB for x86, and 403 KB for ARM64.
+- The compiler is a single file: 319 KB for Windows x64, 443 KB for x86, and 404 KB for ARM64.
 - The program `print>>"halo"` becomes a 4 KB exe.
 
 ### Easy to remember
@@ -666,7 +666,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### kecil
 
-- compilernya cuma satu file: 319 KB buat windows x64, 443 KB buat x86, 403 KB buat arm64.
+- compilernya cuma satu file: 319 KB buat windows x64, 443 KB buat x86, 404 KB buat arm64.
 - program `print>>"halo"` jadinya exe 4 KB.
 
 ### gampang diinget
@@ -1274,7 +1274,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 319 KB、x86 版 443 KB、ARM64 版 403 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 319 KB、x86 版 443 KB、ARM64 版 404 KB。
 - `print>>"halo"` のプログラムは 4 KB の exe になります。
 
 ### 覚えやすい構文
@@ -1882,7 +1882,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 319 KB，x86 版 443 KB，ARM64 版 403 KB。
+- 编译器只有一个文件: Windows x64 版 319 KB，x86 版 443 KB，ARM64 版 404 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 4 KB。
 
 ### 语法好记
