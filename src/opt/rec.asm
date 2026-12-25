@@ -3725,6 +3725,7 @@ FUNC rc_func, RM_SIZE + 8
     mov [rc_ward], eax
     call rc_write
     call rc_fill
+    call .kin
     ; versi tanpa catatan bakal dibikin sesudah penjaganya
     mov eax, -1
     cmp dword [rc_memo], 2
@@ -3763,6 +3764,12 @@ FUNC rc_func, RM_SIZE + 8
     call rc_write
     call rc_fill
     jmp .r
+    ; rc_own barusan jadi salinan yang ditempel di fungsi ebx: teks lokalnya ikut disimpen kalo rekursi
+.kin:
+    FNP rdx, [rc_own]
+    lea eax, [ebx + 1]
+    mov [rdx + FN_KIN], eax
+    ret
 .start:
     mov eax, [rl_n]
     mov [rc_c0], eax
@@ -3801,6 +3808,7 @@ FUNC rc_func, RM_SIZE + 8
     mov [rc_loop], r14d
     call rc_write
     call rc_fill
+    call .kin
 .guard:
     mov ecx, ebx
     call rc_guard
