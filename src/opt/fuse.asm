@@ -345,7 +345,16 @@ FUNC fs_node
 .elem_go:
     call fs_var
     mov [rbx + V_DATA], eax
-    jmp .right
+    mov ecx, [rsi + V_DATA + 4]
+    call fs_node
+    cmp dword [cm_on], 0
+    je .index
+    mov ecx, [rsi + V_DATA]
+    mov edx, eax
+    call cm_wrap
+.index:
+    mov [rbx + V_DATA + 4], eax
+    jmp .r
 .var:
     mov ecx, [rsi + V_DATA]
     call fs_var
@@ -3484,7 +3493,13 @@ fs_choose:
     mov [fs_cf], eax
     mov eax, [rbx + FR_CT]
     mov [fs_ct], eax
-    jmp fs_pick
+    push rbx
+    call cm_go
+    mov ebx, eax
+    call fs_pick
+    or eax, ebx
+    pop rbx
+    ret
 
 ; satu unit program utama, statement ecx sampai edx -> eax = lanjutnya dari mana
 FUNC fs_go, 16
@@ -3736,7 +3751,11 @@ FUNC fs_try, 32
     mov [fs_lim], eax
     cmp dword [fs_fail], 0
     jne .undo
+    call cm_find
+    mov ebx, eax
+    or [cm_want], eax
     call fs_any
+    or eax, ebx
     test eax, eax
     jz .undo
     mov eax, [fs_n]
@@ -3891,6 +3910,7 @@ FUNC fs_scan, 16
     mov dword [fs_hope], 0
     cmp dword [fs_n], 0
     je .r
+    call cm_room
     cmp dword [fj_want], 0
     je .stop
     mov esi, dword [g_nvars]

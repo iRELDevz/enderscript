@@ -77,6 +77,7 @@ CODE
 %include "opt/potong.asm"
 %include "opt/jepit.asm"
 %include "opt/fuse.asm"
+%include "opt/cermin.asm"
 %include "opt/live.asm"
 %include "opt/part.asm"
 %ifdef PAR
