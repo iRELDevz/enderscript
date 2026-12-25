@@ -892,7 +892,8 @@ FUNC if_stores, 8
     ; cari yang baca elemen itu, mundur dari endif
     mov ebx, r13d
     mov dword [L(0)], 100
-    xor r14d, r14d                  ; 1 = udah di luar if
+    mov dword [L(4)], 0             ; > 0 = lagi ngelewatin cabang benar if yang di luarnya
+    xor r14d, r14d                  ; 0 = masih di dalam if, 1 = udah di luar, 2+ = di dalam if lain yang udah ditutup
 .back:
     dec dword [L(0)]
     jz .no
@@ -904,6 +905,39 @@ FUNC if_stores, 8
 .b1:
     add rbx, [ir]
     movzx eax, byte [rbx + N_OP]
+    test r14d, r14d
+    jz .b_op
+    ; kita di else nya if luar: cabang benarnya ga jalan, jadi isinya ga ngaruh
+    cmp dword [L(4)], 0
+    jne .b_skip
+    cmp eax, O_ENDIF
+    je .b_closed
+    cmp eax, O_IF
+    je .b_opened
+    cmp eax, O_ELSE
+    jne .b_op
+    cmp r14d, 1
+    jne .b_next
+    mov dword [L(4)], 1
+    jmp .b_next
+.b_closed:
+    inc r14d
+    jmp .b_next
+.b_opened:
+    cmp r14d, 1
+    je .b_next
+    dec r14d
+    jmp .b_next
+.b_skip:
+    cmp eax, O_ENDIF
+    jne .b_skip_if
+    inc dword [L(4)]
+.b_skip_if:
+    cmp eax, O_IF
+    jne .b_next
+    dec dword [L(4)]
+    jmp .b_next
+.b_op:
     cmp eax, O_LOAD
     je .b_load
     cmp eax, O_LOOP

@@ -629,6 +629,44 @@ b_apply:
     pop rbx
     ret
 
+; versi array di slot frame rcx: edx = 0 dicatet pas mau masuk if, 1 dibalikin pas masuk else. di situ isinya
+; masih sama persis kayak sebelum if, jadi yang udah kebaca / kesimpan ga usah dibaca lagi
+b_vers:
+    push rbx
+    push rsi
+    push rdi
+    mov esi, [rcx + CF_SLOT]
+    add rsi, [ir]
+    mov edi, [rcx + CF_SAVE]
+    add rdi, [ir]
+    mov ebx, [rcx + CF_N]
+    mov r8, [av_ver]
+.l:
+    test ebx, ebx
+    jz .r
+    mov ecx, [rsi]
+    VARP rax, ecx
+    cmp dword [rax + VR_ALEN], 0
+    je .next
+    test edx, edx
+    jnz .back
+    mov eax, [r8 + rcx * 4]
+    mov [rdi], eax
+    jmp .next
+.back:
+    mov eax, [rdi]
+    mov [r8 + rcx * 4], eax
+.next:
+    add rsi, 4
+    add rdi, 4
+    dec ebx
+    jmp .l
+.r:
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+
 ; ---- if / block / loop
 
 ; ecx = kondisi, edx = banyak slot, r8d = slot. masuk ke cabang benar -> rax = frame
@@ -649,6 +687,9 @@ FUNC b_if
     mov esi, [rbx + CF_SLOT]
     add rsi, [ir]
     call b_snap
+    mov rcx, rbx
+    xor edx, edx
+    call b_vers
     pop rsi
     pop rsi
     mov ecx, O_IF
@@ -691,6 +732,9 @@ FUNC b_else
     add rdx, [ir]
     mov rcx, rbx
     call b_apply
+    mov rcx, rbx
+    mov edx, 1
+    call b_vers
     mov ecx, [rbx + CF_MARK]
     add rcx, [ir]
     mov ecx, [rcx + N_A]
@@ -3391,10 +3435,25 @@ FUNC store_new
     mov [rax + N_D], r12d
     mov ecx, edi
     call mem_bump
-    ; yang baca elemen ini sesudahnya langsung dapet nilainya
-    mov eax, [ver_no]
+    ; yang baca elemen ini sesudahnya langsung dapet nilainya. catatan yang lama disimpen satu: di else
+    ; yang berlaku masih yang sebelum if-nya
+    mov rcx, rdi
+    shl rcx, 4
+    add rcx, [fw_old]
     mov rdx, [fw_ver]
+    mov eax, [rdx + rdi * 4]
+    mov [rcx], eax
+    mov eax, [ver_no]
     mov [rdx + rdi * 4], eax
+    mov rdx, [fw_idx]
+    mov eax, [rdx + rdi * 4]
+    mov [rcx + 4], eax
+    mov rdx, [fw_d]
+    mov eax, [rdx + rdi * 4]
+    mov [rcx + 8], eax
+    mov rdx, [fw_val]
+    mov eax, [rdx + rdi * 4]
+    mov [rcx + 12], eax
     mov rdx, [fw_val]
     mov [rdx + rdi * 4], esi
     mov rdx, [fw_d]
