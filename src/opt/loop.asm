@@ -2027,6 +2027,9 @@ FUNC loop_core, 192
     mov [vx_end], edi
     cmp dword [L(96)], 0
     jne .down
+    mov ecx, [L(80)]
+    mov edx, 1
+    call pj_hold
     call carry
 .down:
     call down
@@ -4001,6 +4004,12 @@ FUNC loop_plan, 16
     mov dword [pl_new], 1
     jmp .r
 .many:
+    ; isi arraynya bakal dipegang: disalin beberapa kali malah nambah bacaan
+    mov ecx, [bl_stmt]
+    xor edx, edx
+    call pj_hold
+    test eax, eax
+    jnz .r
     mov esi, [ld_lcm]
     mov eax, esi
     imul eax, edi

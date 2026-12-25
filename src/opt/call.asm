@@ -697,9 +697,11 @@ FUNC fn_fresh
     call mk_const
     mov edi, eax
     mov esi, [r12 + FN_VLO]
-.l:
-    cmp esi, [r12 + FN_VHI]
-    jae .r
+    dec esi
+.n:
+    call pj_next
+    cmp esi, -1
+    je .r
     call fn_scalar
     jnz .n
     mov ecx, esi
@@ -709,9 +711,7 @@ FUNC fn_fresh
     call fit_var
     mov rcx, [cur]
     mov [rcx + rsi * 4], eax
-.n:
-    inc esi
-    jmp .l
+    jmp .n
 .r:
     ENDF
 
@@ -766,10 +766,11 @@ FUNC fn_inner
     add rax, 4
     cmp r10d, [r12 + FN_RVAR]
     je .sift_keep
-    cmp r10d, [r12 + FN_VLO]
-    jb .sift_keep
-    cmp r10d, [r12 + FN_VHI]
-    jb .sift
+    push rcx
+    mov ecx, r10d
+    call pj_mine
+    pop rcx
+    je .sift
 .sift_keep:
     mov [r9 + rcx * 4], r10d
     inc ecx
@@ -956,15 +957,15 @@ FUNC b_call, 80
 .cleanup:
     ; variabelnya dilupain, sekalian dari catatan yang dipersempit
     mov esi, [r12 + FN_VLO]
+    dec esi
 .wipe:
-    cmp esi, [r12 + FN_VHI]
-    jae .wiped
+    call pj_next
+    cmp esi, -1
+    je .wiped
     call fn_scalar
-    jnz .wipe_n
+    jnz .wipe
     mov rax, [cur]
     mov dword [rax + rsi * 4], 0
-.wipe_n:
-    inc esi
     jmp .wipe
 .wiped:
     mov rdx, [v_touch]
@@ -1109,12 +1110,8 @@ FUNC b_call, 80
     jmp .r
 ; variabel eax punya fungsi ini? z kalo iya
 .own:
-    cmp eax, [r12 + FN_VLO]
-    jb .o_no
-    cmp eax, [r12 + FN_VHI]
-    jae .o_no
-    cmp eax, eax
-    ret
-.o_no:
-    cmp eax, -1
+    push rcx
+    mov ecx, eax
+    call pj_mine
+    pop rcx
     ret
