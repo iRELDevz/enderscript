@@ -72,6 +72,36 @@ def geser(x, y, z):
 geser(ujung, kecil, hasil)
 cek(hasil)
 
+// y-nya gede: loop baris sama kolom ditukar. dua loop kolom, baris x-nya beda
+besar.int[23000] = 0
+lebar2.int[23000] = 0
+satu.int[1700] = 0
+lain.int[1700] = 0
+for u in range(23000):
+  besar[u] = u * 40503 % 65536 - 32768
+  lebar2[u] = u * 1103515245
+def silang(x, y, z, w):
+  j.int = 0
+  k.int = 0
+  h.int = 0
+  for i in range(16):
+    for j in range(104):
+      h = 0
+      for k in range(220):
+        h += x[(i - 1) * 220 + k] * y[(k - 1) * 104 + j]
+      z[(i - 1) * 104 + j] = h
+    for j in range(104):
+      h = i
+      for k in range(220):
+        h += x[i * 220 + k] * y[(k - 1) * 104 + j]
+      w[(i - 1) * 104 + j] = h
+silang(lebar, besar, satu, lain)
+cek(satu)
+cek(lain)
+silang(besar, lebar2, satu, lain)
+cek(satu)
+cek(lain)
+
 p.float[5400] = 0.0
 q.float[5400] = 0.0
 r.float[5400] = 0.0
