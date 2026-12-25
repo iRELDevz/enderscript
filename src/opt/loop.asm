@@ -2003,6 +2003,12 @@ FUNC loop_core, 192
     mov dword [pl_new], 1
     jmp .exit
 .plan:
+    ; pencarian wajib diputusin (bentuk biasanya ga nitipin berentinya di mana), biarpun loop simd
+    ; sebelumnya di unit ini keburu nandain ir-nya udah dibongkar
+    cmp dword [L(172)], 0
+    je .plan_go
+    mov dword [ln_dirty], 0
+.plan_go:
     mov rax, [L(72)]
     mov ecx, [L(0)]
     mov edx, [L(4)]
