@@ -18,6 +18,10 @@
 %define PK_QS    (PK_ACCS * PK_TERMS)
 %define PK_MAPS  400
 %define PK_CAP   0x1000000      ; titipannya paling gede segini
+%define PK_LOADS 32
+%define PK_NESTS 8
+%define PK_STORS 64
+%define PK_WIDE  40000          ; byte: y yang lebih kecil dari ini masih muat di cache l1, ga usah diapa-apain
 %define PK_PMADD 2              ; aux O_VDOT: c + d itu jarak (byte) ke titipan
 %define PX_HERE  0              ; dihitung di loop k langsung
 %define PX_ROW   1              ; sebelum loop j, satu-satu
@@ -70,15 +74,31 @@ pk_rgj  resd 1
 pk_ati  resd 1                  ; 0 = yang di badan loop i dipake langsung
 pk_rgi  resd 1
 pk_n    resd 5                  ; loop baru: arg awal, marker, counter, counter + langkah, region
+pk_top  resd 1                  ; node dari sini ke atas bikinan pass ini
+pk_ci   resd 4                  ; mulai, langkah, batas loop i, sama putarannya
+pk_nj   resd 1
+pk_js   resd PK_NESTS * 8       ; loop j di dalem loop i: marker, mulai, langkah, batas, putaran, counter
+pk_li   resd 1                  ; hasil pk_lin: index = li * i + lj * j + lk * k + l0
+pk_lj   resd 1
+pk_lk   resd 1
+pk_l0   resd 1
+pk_pi   resd 1                  ; counternya
+pk_pj   resd 1
+pk_pk   resd 1
+pk_ns   resd 1
+pk_st   resd PK_STORS * 4       ; yang ditulis: array, li, index paling kecil sama paling gede pas i = 0
+pk_nl   resd 1
+pk_ld   resd PK_LOADS * 2       ; baca simd yang mau dititip: nodenya, elemen keberapa di titipan
 CODE
 
-; titipannya dianggep array int nomor g_nvars + 1 (yang + 2: isinya 16 bit), biar baca tulisnya lewat jalur biasa
+; titipannya dianggep array int nomor g_nvars + 1 (yang + 2: isinya 16 bit, + 3: double), biar baca tulisnya lewat jalur biasa
 pk_open:
     mov dword [pk_need], 0
     call pk_arr
     mov rax, [av_sz]
     mov dword [rax + rcx * 4], 4
     mov dword [rax + rcx * 4 + 4], 2
+    mov dword [rax + rcx * 4 + 8], 8
     ret
 ; tempatnya sesudah teks sementara, yang paling banyak satu per potongan ekspresi. ga kepake: ga ikut dihitung di
 ; ukuran program
@@ -95,6 +115,7 @@ pk_place:
     sub eax, [data_va]
     mov [rdx + VR_OFF], eax
     mov [rdx + VR_SIZE + VR_OFF], eax
+    mov [rdx + VR_SIZE * 2 + VR_OFF], eax
     ret
 
 ; semua loop di unit ini, sebelum bagi-bagi register
@@ -110,13 +131,50 @@ FUNC pk_run
     ND rsi, esi
     mov esi, [rsi + N_NEXT]
     cmp esi, H_LAST
-    je .r
+    je .turn
     ND rbx, esi
     cmp byte [rbx + N_OP], O_LOOP
     jne .l
     mov ecx, esi
     call pk_try
     jmp .l
+.turn:
+    ; sisanya yang bisa ditukar urutannya
+    mov eax, [ir_top]
+    mov [pk_top], eax
+    xor r12d, r12d                  ; 1 = udah ditandain mana yang kepake
+    mov esi, H_FIRST
+.t:
+    ND rsi, esi
+    mov esi, [rsi + N_NEXT]
+    cmp esi, H_LAST
+    je .t_done
+    cmp esi, [pk_top]
+    jae .t
+    ND rbx, esi
+    cmp byte [rbx + N_OP], O_LOOP
+    jne .t
+    mov ecx, esi
+    mov edx, r12d
+    call pk_turn
+    or r12d, edx
+    test eax, eax
+    jz .t
+    ; loopnya ilang, lanjut dari sesudahnya
+    mov esi, eax
+    jmp .t
+.t_done:
+    test r12d, r12d
+    jz .r
+    mov esi, H_FIRST
+.clean:
+    ND rsi, esi
+    mov esi, [rsi + N_NEXT]
+    cmp esi, H_LAST
+    je .r
+    ND rbx, esi
+    and byte [rbx + N_FL], ~FL_LIVE
+    jmp .clean
 .r:
     ENDF
 
@@ -2402,5 +2460,970 @@ FUNC pk_swap
     jmp .l
 .r:
     ENDF
+
+; ---- tuker urutan loop i sama j
+; for i: for j: isi -> for j: for i: isi. abis ditukar, y yang dibaca satu putaran j cuma sejalur sempit: ditulis urut
+; sekali ke titipan, muat di cache l1, terus dipake semua baris i. aslinya tiap baris i nyapu seluruh y, loncat-loncat.
+; hasilnya sama persis kalo: ga ada nilai yang kebawa dari putaran i / j sebelumnya, yang ditulis ga dibaca di situ
+; juga, dan tiap baris i nulisnya di tempat yang beda. urutan hitungan di dalem isinya ga disentuh, jadi pecahan juga
+; aman.
+
+; jumlahin node eax * edx ke pk_li .. pk_l0. eax = 0 kalo ada yang bukan counter / angka
+FUNC pk_lin
+    mov r12d, edx
+    call strip
+    mov rbx, rcx
+    lea rdx, [pk_li]
+    cmp eax, [pk_pi]
+    je .add
+    add rdx, 4
+    cmp eax, [pk_pj]
+    je .add
+    add rdx, 4
+    cmp eax, [pk_pk]
+    je .add
+    add rdx, 4
+    movzx edi, byte [rbx + N_OP]
+    cmp edi, O_CONST
+    jne .op
+    imul r12d, [rbx + N_LO]
+.add:
+    add [rdx], r12d
+.yes:
+    mov eax, 1
+    jmp .r
+.op:
+    cmp edi, O_ADD
+    je .two
+    cmp edi, O_SUB
+    je .two
+    cmp edi, O_NEG
+    je .neg
+    cmp edi, O_SHL
+    je .shl
+    cmp edi, O_MUL
+    jne .no
+    mov eax, [rbx + N_B]
+    call strip
+    mov edx, [rbx + N_A]
+    cmp byte [rcx + N_OP], O_CONST
+    je .mul
+    mov eax, [rbx + N_A]
+    call strip
+    mov edx, [rbx + N_B]
+    cmp byte [rcx + N_OP], O_CONST
+    jne .no
+.mul:
+    imul r12d, [rcx + N_LO]
+    mov eax, edx
+    mov edx, r12d
+    call pk_lin
+    jmp .r
+.shl:
+    mov ecx, [rbx + N_C]
+    mov edx, r12d
+    shl edx, cl
+    mov eax, [rbx + N_A]
+    call pk_lin
+    jmp .r
+.neg:
+    mov edx, r12d
+    neg edx
+    mov eax, [rbx + N_A]
+    call pk_lin
+    jmp .r
+.two:
+    mov eax, [rbx + N_A]
+    mov edx, r12d
+    call pk_lin
+    test eax, eax
+    jz .r
+    mov eax, [rbx + N_B]
+    mov edx, r12d
+    cmp edi, O_ADD
+    je .b
+    neg edx
+.b:
+    call pk_lin
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+
+; index node ecx (baca / nulis array) jadi pk_li .. pk_l0. eax = 0 kalo ga bisa
+pk_index:
+    ND rcx, ecx
+    xor eax, eax
+    mov [pk_li], eax
+    mov [pk_lj], eax
+    mov [pk_lk], eax
+    mov eax, [rcx + N_D]
+    mov [pk_l0], eax
+    mov eax, [rcx + N_A]
+    mov edx, 1
+    test eax, eax
+    jnz pk_lin
+    mov eax, edx
+    ret
+
+; elemen yang disentuh node rcx sekaligus -> eax
+pk_span:
+    movzx edx, byte [rcx + N_FL]
+    test edx, FL_VEC
+    jz .one
+    mov eax, edx
+    and eax, FL_PD | FL_BYTE
+    cmp eax, FL_FLT
+    je .one
+    mov ecx, edx
+    shr ecx, 2
+    and ecx, 3
+    mov eax, 4
+    cmp ecx, 3
+    je .pd
+    shl eax, cl
+    jmp .y
+.pd:
+    mov eax, 2
+.y:
+    test edx, FL_Y
+    jz .r
+    add eax, eax
+.r:
+    ret
+.one:
+    mov eax, 1
+    ret
+
+; index * langkah * putaran (eax, edx, ecx) -> eax = jarak ujung ke ujung, bertanda. c kalo kelewatan 2^30
+pk_reach:
+    IMULO eax, edx, .big
+    IMULO eax, ecx, .big
+    cmp eax, 0x40000000
+    jg .big
+    cmp eax, -0x40000000
+    jl .big
+    clc
+    ret
+.big:
+    stc
+    ret
+
+; ada phi yang kepake selain counternya (edx), dari node ecx? nz kalo ada. eax = node sesudah phi-phinya
+pk_carry:
+.l:
+    ND r8, ecx
+    mov eax, ecx
+    cmp byte [r8 + N_OP], O_PHI
+    jne .none
+    mov ecx, [r8 + N_NEXT]
+    cmp eax, edx
+    je .l
+    test byte [r8 + N_FL], FL_LIVE
+    jz .l
+    ret
+.none:
+    cmp eax, eax
+    ret
+
+; loop i di ecx: kalo bisa dan ada gunanya, ditukar sama loop j di dalemnya. edx = 1: yang kepake udah ditandain
+; -> eax = node sebelum lanjutannya (0 = ga jadi), edx = 1 kalo barusan / udah ditandain
+FUNC pk_turn, 40
+    mov [L(0)], edx
+    mov [pk_i], ecx
+    ND rbx, ecx
+    mov eax, [rbx + N_C]
+    test eax, eax
+    jz .no
+    mov [pk_pi], eax
+    ND rcx, eax
+    mov eax, [rcx + N_RG]
+    mov [pk_ri], eax
+    mov ecx, [pk_i]
+    call pk_trip
+    cmp eax, 16
+    jl .no
+    mov [pk_ci + 12], eax
+    mov ecx, [pk_t]
+    mov [pk_ci], ecx
+    mov ecx, [pk_t + 4]
+    mov [pk_ci + 4], ecx
+    mov ecx, [pk_t + 8]
+    mov [pk_ci + 8], ecx
+    mov eax, [pk_if]
+    mov [L(4)], eax
+    call pk_calm
+    test eax, eax
+    jz .no
+    ; isinya langsung cuma loop sama hitungan
+    mov dword [pk_nj], 0
+    mov esi, [rbx + N_NEXT]
+.in:
+    cmp esi, [rbx + N_B]
+    je .in_done
+    ND rcx, esi
+    mov edi, esi
+    mov esi, [rcx + N_NEXT]
+    mov eax, [rcx + N_RG]
+    cmp eax, [pk_ri]
+    jne .in
+    movzx eax, byte [rcx + N_OP]
+    cmp eax, O_ARG
+    jbe .in
+    cmp eax, O_ENDLOOP
+    je .in
+    cmp eax, O_EXIT
+    je .in
+    cmp eax, O_LOOP
+    je .in_loop
+    cmp eax, O_IF
+    jne .no
+    cmp edi, [L(4)]
+    jne .no
+    jmp .in
+.in_loop:
+    cmp dword [pk_nj], PK_NESTS
+    jae .no
+    mov ecx, edi
+    call pk_trip
+    test eax, eax
+    jle .no
+    mov ecx, [pk_nj]
+    inc dword [pk_nj]
+    shl ecx, 5
+    lea rdx, [pk_js]
+    add rdx, rcx
+    mov [rdx], edi
+    mov [rdx + 16], eax
+    mov eax, [pk_t]
+    mov [rdx + 4], eax
+    mov eax, [pk_t + 4]
+    mov [rdx + 8], eax
+    mov eax, [pk_t + 8]
+    mov [rdx + 12], eax
+    ND rcx, edi
+    mov eax, [rcx + N_C]
+    mov [rdx + 20], eax
+    jmp .in
+.in_done:
+    cmp dword [pk_nj], 0
+    je .no
+    call .worth
+    test eax, eax
+    jz .no
+    call .apart
+    test eax, eax
+    jz .no
+    ; ga ada yang kebawa antar putaran, atau dipake sesudahnya
+    cmp dword [L(0)], 0
+    jne .marked
+    call mark_live
+    mov dword [L(0)], 1
+.marked:
+    ND rbx, [pk_i]
+    mov ecx, [rbx + N_NEXT]
+    mov edx, [pk_pi]
+    call pk_carry
+    jnz .no
+    ND rcx, [rbx + N_B]
+    mov ecx, [rcx + N_NEXT]
+    xor edx, edx
+    call pk_carry
+    jnz .no
+    mov [L(8)], eax                 ; node sesudah loop i
+    mov esi, [pk_nj]
+    lea rdi, [pk_js]
+.carry:
+    ND rbx, [rdi]
+    mov ecx, [rbx + N_NEXT]
+    mov edx, [rdi + 20]
+    call pk_carry
+    jnz .no
+    ND rcx, [rbx + N_B]
+    mov ecx, [rcx + N_NEXT]
+    xor edx, edx
+    call pk_carry
+    jnz .no
+    add rdi, 32
+    dec esi
+    jnz .carry
+    ; jadi
+    mov ecx, [pk_i]
+    call pk_head
+    mov [L(12)], eax
+    xor esi, esi
+.each:
+    push qword [pk_i]
+    push qword [pk_pi]
+    push qword [pk_ri]
+    push rsi
+    mov ecx, esi
+    mov edx, [L(12) + 32]
+    call pk_flip
+    pop rsi
+    mov ecx, esi
+    shl ecx, 5
+    lea rdx, [pk_js]
+    add rdx, rcx
+    mov ecx, [rdx + 8]
+    mov edx, [rdx + 16]
+    push rsi
+    call pk_panel
+    pop rsi
+    pop rcx
+    mov [pk_ri], ecx
+    pop rcx
+    mov [pk_pi], ecx
+    pop rcx
+    mov [pk_i], ecx
+    inc esi
+    cmp esi, [pk_nj]
+    jb .each
+    ; loop i yang lama tinggal kerangka
+    ND rcx, [L(12)]
+    mov eax, [rcx + N_PREV]
+    mov edx, [L(8)]
+    ND rcx, eax
+    mov [rcx + N_NEXT], edx
+    ND rcx, edx
+    mov [rcx + N_PREV], eax
+    mov dword [pk_on], 1
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    mov edx, [L(0)]
+    ENDF
+
+; ada y yang nyebar lebih gede dari cache, dibaca berulang tiap putaran i? eax = 1 kalo ada
+.worth:
+    xor esi, esi
+.w_j:
+    mov ecx, esi
+    shl ecx, 5
+    lea rdi, [pk_js]
+    add rdi, rcx
+    mov eax, [rdi + 20]
+    mov [pk_pj], eax
+    ND rcx, eax
+    mov eax, [rcx + N_RG]
+    mov [pk_rj], eax
+    ND rbx, [rdi]
+    mov r12d, [rbx + N_NEXT]
+.w_k:
+    cmp r12d, [rbx + N_B]
+    je .w_next
+    ND rcx, r12d
+    mov r13d, r12d
+    mov r12d, [rcx + N_NEXT]
+    cmp byte [rcx + N_OP], O_LOOP
+    jne .w_k
+    mov eax, [rcx + N_RG]
+    cmp eax, [pk_rj]
+    jne .w_k
+    mov ecx, r13d
+    mov edx, [rdi + 8]
+    mov r8d, [rdi + 16]
+    call pk_loads
+    test eax, eax
+    jz .w_k
+    ret
+.w_next:
+    inc esi
+    cmp esi, [pk_nj]
+    jb .w_j
+    xor eax, eax
+    ret
+
+; yang ditulis: tiap baris i di tempatnya sendiri, dan ga dibaca di dalem situ. eax = 1 kalo iya
+.apart:
+    mov dword [pk_ns], 0
+    mov dword [pk_pk], 0
+    xor esi, esi
+.a_j:
+    mov ecx, esi
+    shl ecx, 5
+    lea rdi, [pk_js]
+    add rdi, rcx
+    mov eax, [rdi + 20]
+    mov [pk_pj], eax
+    ND rbx, [rdi]
+    mov r12d, [rbx + N_NEXT]
+.a_n:
+    cmp r12d, [rbx + N_B]
+    je .a_next
+    ND rcx, r12d
+    mov r13d, r12d
+    mov r12d, [rcx + N_NEXT]
+    cmp byte [rcx + N_OP], O_STORE
+    jne .a_n
+    mov ecx, r13d
+    call pk_index
+    test eax, eax
+    jz .a_no
+    ; dari mulai sampe mulai + langkah * (putaran - 1)
+    mov eax, [pk_lj]
+    mov ecx, [rdi + 4]
+    imul ecx, eax
+    add [pk_l0], ecx
+    mov edx, [rdi + 8]
+    mov ecx, [rdi + 16]
+    dec ecx
+    call pk_reach
+    jc .a_no
+    mov r14d, [pk_l0]
+    mov r15d, r14d
+    test eax, eax
+    js .a_down
+    add r15d, eax
+    jmp .a_wide
+.a_down:
+    add r14d, eax
+.a_wide:
+    ND rcx, r13d
+    call pk_span
+    add r15d, eax
+    dec r15d
+    mov eax, [pk_ns]
+    cmp eax, PK_STORS
+    jae .a_no
+    inc dword [pk_ns]
+    shl eax, 4
+    lea rdx, [pk_st]
+    add rdx, rax
+    ND rcx, r13d
+    mov eax, [rcx + N_C]
+    mov [rdx], eax
+    mov eax, [pk_li]
+    mov [rdx + 4], eax
+    mov [rdx + 8], r14d
+    mov [rdx + 12], r15d
+    jmp .a_n
+.a_next:
+    inc esi
+    cmp esi, [pk_nj]
+    jb .a_j
+    ; yang arraynya sama: gabungan lebarnya kurang dari jarak antar baris
+    xor esi, esi
+.a_s:
+    cmp esi, [pk_ns]
+    jae .a_read
+    mov eax, esi
+    inc esi
+    shl eax, 4
+    lea rdi, [pk_st]
+    add rdi, rax
+    mov r14d, [rdi + 8]
+    mov r15d, [rdi + 12]
+    lea rcx, [pk_st]
+    mov edx, [pk_ns]
+.a_o:
+    mov eax, [rcx]
+    cmp eax, [rdi]
+    jne .a_o_n
+    mov eax, [rcx + 4]
+    cmp eax, [rdi + 4]
+    jne .a_no
+    cmp r14d, [rcx + 8]
+    jle .a_lo
+    mov r14d, [rcx + 8]
+.a_lo:
+    cmp r15d, [rcx + 12]
+    jge .a_o_n
+    mov r15d, [rcx + 12]
+.a_o_n:
+    add rcx, 16
+    dec edx
+    jnz .a_o
+    sub r15d, r14d
+    jo .a_no
+    ; muternya index juga ga boleh nyampe ketemu lagi
+    mov eax, [rdi + 4]
+    mov edx, [pk_ci + 4]
+    mov ecx, [pk_ci + 12]
+    call pk_reach
+    jc .a_no
+    mov eax, [rdi + 4]
+    imul eax, [pk_ci + 4]
+    test eax, eax
+    jns .a_abs
+    neg eax
+.a_abs:
+    cmp eax, r15d
+    jle .a_no
+    jmp .a_s
+.a_read:
+    cmp dword [pk_ns], 0
+    je .a_no
+    ND rcx, [pk_i]
+    mov edx, [rcx + N_B]
+    mov eax, [rcx + N_NEXT]
+.a_r:
+    cmp eax, edx
+    je .a_yes
+    ND rcx, eax
+    mov eax, [rcx + N_NEXT]
+    cmp byte [rcx + N_OP], O_LOAD
+    jne .a_r
+    mov r8d, [rcx + N_C]
+    lea rdi, [pk_st]
+    mov ecx, [pk_ns]
+.a_c:
+    cmp r8d, [rdi]
+    je .a_no
+    add rdi, 16
+    dec ecx
+    jnz .a_c
+    jmp .a_r
+.a_yes:
+    mov eax, 1
+    ret
+.a_no:
+    xor eax, eax
+    ret
+
+; baca simd di loop k (ecx) yang isinya ga tergantung i, loncat-loncat tiap k, dan nyebar lebar kalo j jalan (langkah
+; edx, r8d putaran). dicatat di pk_ld -> eax = berapa
+FUNC pk_loads, 16
+    mov [pk_k], ecx
+    mov [L(0)], edx
+    mov [L(4)], r8d
+    mov dword [pk_nl], 0
+    ND rbx, ecx
+    mov eax, [rbx + N_C]
+    test eax, eax
+    jz .no
+    mov [pk_pk], eax
+    ND rcx, eax
+    mov eax, [rcx + N_RG]
+    mov [pk_rk], eax
+    mov ecx, [pk_k]
+    call pk_trip
+    cmp eax, 8
+    jl .no
+    mov [pk_tk], eax
+    mov esi, [rbx + N_NEXT]
+.l:
+    cmp esi, [rbx + N_B]
+    je .done
+    ND rcx, esi
+    mov edi, esi
+    mov esi, [rcx + N_NEXT]
+    cmp byte [rcx + N_OP], O_LOAD
+    jne .l
+    cmp word [rcx + N_AUX], 0
+    jne .l
+    mov eax, [rcx + N_RG]
+    cmp eax, [pk_rk]
+    jne .l
+    ; lajur double, atau 32 bit
+    movzx eax, byte [rcx + N_FL]
+    and eax, FL_PD | FL_BYTE
+    cmp eax, FL_PD
+    je .kind
+    cmp eax, FL_VEC
+    jne .l
+.kind:
+    mov ecx, edi
+    call pk_index
+    test eax, eax
+    jz .l
+    cmp dword [pk_li], 0
+    jne .l
+    ND rcx, edi
+    mov ecx, [rcx + N_C]
+    call el_size
+    mov r12d, eax
+    mov eax, [pk_lk]
+    mov edx, [pk_t + 4]
+    mov ecx, r12d
+    call pk_reach
+    jc .l
+    call .abs
+    cmp eax, 128
+    jl .l
+    mov ecx, [pk_tk]
+    mov edx, 1
+    call pk_reach
+    jc .l
+    mov r13d, eax
+    mov eax, [pk_lj]
+    imul eax, r12d
+    mov edx, [L(0)]
+    mov ecx, [L(4)]
+    call pk_reach
+    jc .l
+    call .abs
+    add eax, r13d
+    cmp eax, PK_WIDE
+    jl .l
+    mov eax, [pk_nl]
+    cmp eax, PK_LOADS
+    jae .no
+    inc dword [pk_nl]
+    lea rdx, [pk_ld]
+    mov [rdx + rax * 8], edi
+    jmp .l
+.no:
+    mov dword [pk_nl], 0
+.done:
+    mov eax, [pk_nl]
+    ENDF
+.abs:
+    test eax, eax
+    jns .a_r
+    neg eax
+.a_r:
+    ret
+
+; loop j ke-ecx dipindah ke sepasang loop baru di depan node edx: j di luar, i di dalem
+FUNC pk_flip, 40
+    shl ecx, 5
+    lea rbx, [pk_js]
+    add rbx, rcx
+    mov eax, [rbx]
+    mov [pk_j], eax
+    mov eax, [rbx + 20]
+    mov [pk_pj], eax
+    ND rcx, eax
+    mov eax, [rcx + N_RG]
+    mov [pk_rj], eax
+    mov [ins_at], edx
+    ND rcx, [pk_i]
+    mov eax, [rcx + N_RG]
+    mov [rg_cur], eax
+    mov ecx, [rbx + 4]
+    mov edx, [rbx + 8]
+    mov r8d, [rbx + 12]
+    call pk_new
+    mov eax, [pk_n + 4]
+    mov [L(0)], eax                 ; marker, counter, region loop luarnya
+    mov eax, [pk_n + 8]
+    mov [L(4)], eax
+    mov eax, [pk_n + 16]
+    mov [L(8)], eax
+    mov [rg_cur], eax
+    mov eax, [pk_n + 12]
+    mov [ins_at], eax
+    mov ecx, [pk_ci]
+    mov edx, [pk_ci + 4]
+    mov r8d, [pk_ci + 8]
+    call pk_new
+    ; isi loop j dipotong dari sesudah phi sampe sebelum lompatan ujungnya, ditempel ke dalem
+    mov ecx, [pk_j]
+    call pk_tail
+    ND rcx, [pk_j]
+.phi:
+    mov esi, [rcx + N_NEXT]
+    ND rcx, esi
+    cmp byte [rcx + N_OP], O_PHI
+    je .phi
+    mov edi, [pk_if]
+    ND rdx, edi
+    mov r12d, [rdx + N_PREV]        ; potongannya: esi .. r12d
+    mov eax, [rcx + N_PREV]
+    mov [rdx + N_PREV], eax
+    ND rcx, eax
+    mov [rcx + N_NEXT], edi
+    mov r13d, [pk_n + 12]
+    ND rdx, r13d
+    mov eax, [rdx + N_PREV]
+    mov [rdx + N_PREV], r12d
+    ND rcx, r12d
+    mov [rcx + N_NEXT], r13d
+    ND rcx, eax
+    mov [rcx + N_NEXT], esi
+    ND rcx, esi
+    mov [rcx + N_PREV], eax
+    mov [L(12)], eax                ; node sebelum potongannya
+    ; yang ga kepake dibuang
+.dead:
+    cmp esi, r13d
+    je .remap
+    ND rcx, esi
+    mov esi, [rcx + N_NEXT]
+    movzx eax, byte [rcx + N_OP]
+    mov rdx, rcx
+    cmp eax, O_ARG
+    ja .dead
+    jne .plain
+    ND rdx, [rcx + N_B]
+.plain:
+    test byte [rdx + N_FL], FL_LIVE
+    jnz .dead
+    call nd_unlink
+    jmp .dead
+    ; counternya yang baru. hitungan yang tadinya di badan loop i disalin ke depannya
+.remap:
+    ND rcx, [L(12)]
+    mov esi, [rcx + N_NEXT]
+    mov dword [pk_nm], 0
+    mov dword [pk_in], 0
+    mov dword [pk_rk], -1
+    mov eax, [pk_rj]
+    mov [L(16)], eax
+    mov dword [pk_rj], -1
+    mov [pk_ati], esi
+    mov eax, [pk_n + 16]
+    mov [pk_rgi], eax
+    mov ecx, [pk_pi]
+    mov edx, [pk_n + 8]
+    call pk_note
+.node:
+    cmp esi, r13d
+    je .done
+    ND rbx, esi
+    mov esi, [rbx + N_NEXT]
+    mov eax, [rbx + N_RG]
+    mov ecx, [pk_n + 16]
+    cmp eax, [L(16)]
+    jne .deep
+    mov [rbx + N_RG], ecx
+    jmp .args
+.deep:
+    ND rdx, eax
+    mov eax, [rdx + RG_PAR]
+    cmp eax, [L(16)]
+    jne .args
+    mov [rdx + RG_PAR], ecx
+.args:
+    movzx eax, byte [rbx + N_OP]
+    call op_uses
+    mov edi, eax
+    test edi, 1
+    jz .b
+    mov ecx, [rbx + N_A]
+    call .new
+    mov [rbx + N_A], ecx
+.b:
+    test edi, 2
+    jz .c
+    mov ecx, [rbx + N_B]
+    call .new
+    mov [rbx + N_B], ecx
+.c:
+    test edi, 4
+    jz .node
+    mov ecx, [rbx + N_C]
+    call .new
+    mov [rbx + N_C], ecx
+    jmp .node
+.done:
+    ; sekarang yang di luar j: y-nya bisa dititip per jalur
+    mov eax, [L(0)]
+    mov [pk_i], eax
+    mov eax, [L(4)]
+    mov [pk_pj], eax
+    mov eax, [L(8)]
+    mov [pk_ri], eax
+    mov eax, [pk_n + 4]
+    mov [pk_j], eax
+    mov eax, [pk_n + 16]
+    mov [pk_rj], eax
+    mov eax, [pk_n + 8]
+    mov [pk_pi], eax
+    ENDF
+.new:
+    test ecx, ecx
+    jz .n_r
+    cmp ecx, [pk_pj]
+    je .n_j
+    ND rdx, ecx
+    mov eax, [rdx + N_RG]
+    cmp eax, [pk_ri]
+    jne .n_r
+    call pk_get
+    mov ecx, eax
+.n_r:
+    ret
+.n_j:
+    mov ecx, [L(4) + 8]
+    ret
+
+; tiap loop k di badan loop i yang baru (pk_j): y-nya ditulis urut dulu ke titipan sebelum loop itu, terus dibaca dari
+; situ. ecx, edx = langkah sama putaran loop j (sekarang di luar)
+FUNC pk_panel, 40
+    mov [L(0)], ecx
+    mov [L(4)], edx
+    ND rbx, [pk_j]
+    mov esi, [rbx + N_NEXT]
+.l:
+    ND rbx, [pk_j]
+    cmp esi, [rbx + N_B]
+    je .r
+    ND rcx, esi
+    mov edi, esi
+    mov esi, [rcx + N_NEXT]
+    cmp byte [rcx + N_OP], O_LOOP
+    jne .l
+    mov eax, [rcx + N_RG]
+    cmp eax, [pk_rj]
+    jne .l
+    mov ecx, edi
+    mov edx, [L(0)]
+    mov r8d, [L(4)]
+    call pk_loads
+    test eax, eax
+    jz .l
+    mov eax, [pk_t]
+    mov [pk_ck], eax
+    mov eax, [pk_t + 4]
+    mov [pk_ck + 4], eax
+    mov eax, [pk_t + 8]
+    mov [pk_ck + 8], eax
+    ; satu macem lajur aja
+    ND rcx, [pk_ld]
+    movzx eax, byte [rcx + N_FL]
+    and eax, ~FL_LIVE
+    mov [L(8)], eax
+    call pk_span
+    mov [L(12)], eax                ; elemen per vektor
+    xor r12d, r12d
+    xor r13d, r13d
+    lea rdi, [pk_ld]
+.same:
+    mov edx, [rdi + r12 * 8]
+    ND rcx, edx
+    movzx eax, byte [rcx + N_FL]
+    and eax, ~FL_LIVE
+    cmp eax, [L(8)]
+    jne .other
+    mov [rdi + r13 * 8], edx
+    inc r13d
+.other:
+    inc r12d
+    cmp r12d, [pk_nl]
+    jb .same
+    mov [pk_nl], r13d
+    call pk_arr
+    mov r12d, 2                     ; log2 byte per elemen
+    mov eax, [L(8)]
+    and eax, FL_PD
+    cmp eax, FL_PD
+    jne .ints
+    inc r12d
+    add ecx, 2
+.ints:
+    mov [L(16)], ecx                ; array titipannya
+    mov eax, r13d
+    imul eax, [L(12)]
+    mov [L(20)], eax                ; elemen tiap putaran k
+    imul eax, [pk_tk]
+    mov ecx, r12d
+    shl eax, cl
+    mov ecx, eax
+    call pk_room
+    test eax, eax
+    js .l
+    mov ecx, r12d
+    shr eax, cl
+    inc eax
+    mov [L(24)], eax                ; index array mulai dari 1
+    ; yang nulis
+    mov dword [pk_nm], 0
+    mov dword [pk_in], 1
+    mov ecx, [pk_j]
+    call pk_head
+    mov [ins_at], eax
+    mov eax, [pk_ri]
+    mov [rg_cur], eax
+    mov [pk_rgj], eax
+    mov [pk_rgi], eax
+    call pk_newk
+    mov [pk_atj], eax
+    mov [pk_ati], eax
+    mov eax, [pk_n + 16]
+    mov [pk_rgk], eax
+    mov ecx, [pk_n + 4]
+    mov edx, [pk_n + 12]
+    mov r8d, eax
+    call .index
+    mov r14d, eax
+    mov [pk_atk], edx
+    xor r12d, r12d
+.put:
+    lea rdi, [pk_ld]
+    mov ecx, [rdi + r12 * 8]
+    call pk_get
+    mov edx, eax
+    mov eax, [pk_atk]
+    mov [ins_at], eax
+    mov eax, [pk_rgk]
+    mov [rg_cur], eax
+    mov eax, [L(8)]
+    mov [pk_pf], eax
+    mov r8d, r12d
+    imul r8d, [L(12)]
+    add r8d, [L(24)]
+    mov ecx, r14d
+    call pk_put
+    ND rcx, [pk_atk]
+    ND rcx, [rcx + N_PREV]
+    mov eax, [L(16)]
+    mov [rcx + N_C], eax
+    inc r12d
+    cmp r12d, [pk_nl]
+    jb .put
+    ; yang baca
+    mov ecx, [pk_k]
+    call pk_tail
+    mov ecx, [pk_k]
+    mov edx, [pk_if]
+    mov r8d, [pk_rk]
+    call .index
+    xor r12d, r12d
+.get:
+    lea rdi, [pk_ld]
+    ND rcx, [rdi + r12 * 8]
+    mov [rcx + N_A], eax
+    mov dword [rcx + N_B], 0
+    mov edx, [L(16)]
+    mov [rcx + N_C], edx
+    mov edx, r12d
+    imul edx, [L(12)]
+    add edx, [L(24)]
+    mov [rcx + N_D], edx
+    inc r12d
+    cmp r12d, [pk_nl]
+    jb .get
+    jmp .l
+.r:
+    ENDF
+; index titipan di loop ecx: mulai nol, tiap putaran maju segitu. nambahnya disisipin sebelum node edx di region r8d
+; -> eax = index, edx = node nambahnya
+.index:
+    push rbx
+    push rdi
+    push rcx
+    push rdx
+    push r8
+    mov dword [pk_pf], 0
+    xor ecx, ecx
+    call mk_const
+    mov edx, eax
+    mov ecx, [rsp + 16]
+    call pk_phi
+    mov ebx, eax
+    pop rcx
+    mov [rg_cur], ecx
+    pop rcx
+    mov [ins_at], ecx
+    pop rcx
+    mov ecx, [L(20) + 24]
+    call mk_const
+    mov r8d, eax
+    mov ecx, O_ADD
+    mov edx, ebx
+    call pk_op
+    mov edi, eax
+    mov ecx, ebx
+    mov edx, eax
+    call pk_next
+    mov eax, ebx
+    mov edx, edi
+    pop rdi
+    pop rbx
+    ret
 
 %endif
