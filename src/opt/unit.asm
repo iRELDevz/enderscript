@@ -411,6 +411,11 @@ FUNC codegen, 16
     VTAB vs_lo
     VTAB vs_hi
 %endif
+    mov ecx, ebx
+    shl ecx, 4
+    add ecx, 16
+    call mem_alloc
+    mov [fw_old], rax
     lea ecx, [rbx * 4 + 16]
     call mem_alloc
     mov [av_sz], rax

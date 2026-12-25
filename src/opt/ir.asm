@@ -25,6 +25,7 @@ fw_ver  resq 1          ; simpanan terakhir ke array itu: versi sesudahnya, inde
 fw_idx  resq 1
 fw_d    resq 1
 fw_val  resq 1
+fw_old  resq 1          ; simpanan sebelum yang terakhir itu, 16 byte tiap array: versi, index, angka, nilai
 av_sz   resq 1          ; byte per elemen
 hash    resd HASH_SIZE
 ff_val  resd 2          ; hasil hitungan pecahan pas compile
@@ -80,6 +81,10 @@ ir_reset:
     mov rcx, [fw_ver]
     mov rdx, [g_nvars]
     shl rdx, 2
+    call mem_zero
+    mov rcx, [fw_old]
+    mov rdx, [g_nvars]
+    shl rdx, 4
     call mem_zero
     ret
 
@@ -2338,7 +2343,7 @@ FUNC mk_r, 32
     ; barusan diisi? ga usah baca memori lagi
     mov rax, [fw_ver]
     cmp [rax + rcx * 4], r14d
-    jne .gvn
+    jne .fw_old
     test r14d, r14d
     jz .gvn
     mov rax, [fw_d]
@@ -2356,6 +2361,27 @@ FUNC mk_r, 32
     jne .gvn
     mov rax, [fw_val]
     mov eax, [rax + rcx * 4]
+    jmp .wrap
+.fw_old:
+    ; yang terakhir kecatat ada di cabang benar, padahal kita di else nya: yang masih berlaku yang sebelumnya
+    test r14d, r14d
+    jz .gvn
+    mov rdx, rcx
+    shl rdx, 4
+    add rdx, [fw_old]
+    cmp [rdx], r14d
+    jne .gvn
+    mov eax, [L(0)]
+    cmp [rdx + 8], eax
+    jne .gvn
+    mov eax, r13d
+    test eax, eax
+    jz .fw_old_idx
+    call strip
+.fw_old_idx:
+    cmp [rdx + 4], eax
+    jne .gvn
+    mov eax, [rdx + 12]
     jmp .wrap
 
 ; ---- pecahan. yang dipake cuma aturan yang hasilnya persis sama sampai bit terakhir
