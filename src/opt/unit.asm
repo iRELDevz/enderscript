@@ -521,7 +521,14 @@ FUNC codegen, 16
     shl eax, 6
     add eax, 0x100000
     mov esi, eax                    ; paling banyak segini kodenya
+    ; bagian teks sambungan paling ujung: ga ikut kalo ga ada yang butuh
     mov eax, tp_end - tp_start
+    mov ecx, [g_join]
+    or ecx, [g_extra]
+    test ecx, ecx
+    jnz .tp_flt
+    mov eax, tp_join - tp_start
+.tp_flt:
     cmp dword [g_fltio], 0
     je .tp
     mov eax, tf_end - tp_start
