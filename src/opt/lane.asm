@@ -246,7 +246,7 @@ FUNC ln_same
     ENDF
 
 ; loop vx_* bisa dibikin bertopeng? eax = 1 kalo bisa. di sini belum ngubah apa-apa
-FUNC ln_check, 24
+FUNC ln_check, 32
     call vx_scan
     test eax, eax
     jz .no
@@ -254,6 +254,10 @@ FUNC ln_check, 24
     mov dword [L(4)], 0             ; 1 = tinggal ngecek
 .pass:
     xor eax, eax
+%ifdef CPU_ARM64
+    mov [L(24)], eax                ; yang dibagi angka tetap
+    mov [L(28)], eax                ; 1 = ada dua atau lebih
+%endif
     mov [L(16)], eax
     mov [L(20)], eax                ; pencarian: udah ada yang disimpen
     mov [ln_fp], eax
@@ -648,11 +652,35 @@ FUNC ln_check, 24
 .f_div:
     ; yang tetep di register biasa bisa ketemu pembagi nol
     test ecx, LV_VARY
+%ifdef CPU_ARM64
+    jnz .f_neon
+%else
     jnz .l
+%endif
     ND rcx, [rbx + N_B]
     cmp byte [rcx + N_OP], O_CONST
     je .l
     jmp .no
+%ifdef CPU_ARM64
+.f_neon:
+    ND rcx, [rbx + N_B]
+    cmp byte [rcx + N_OP], O_CONST
+    jne .l
+    mov ecx, [rcx + N_LO]
+    lea eax, [ecx - 1]
+    test eax, ecx
+    jz .l
+    mov eax, [rbx + N_A]
+    call strip
+    mov ecx, [L(24)]
+    mov [L(24)], eax
+    test ecx, ecx
+    jz .l
+    cmp eax, ecx
+    je .l
+    mov dword [L(28)], 1
+    jmp .l
+%endif
 .f_load:
     ; indexnya harus aman juga buat lajur yang mati
     mov eax, [rbx + N_A]
@@ -692,6 +720,17 @@ FUNC ln_check, 24
     xor eax, eax
     jmp .r
 .yes:
+%ifdef CPU_ARM64
+    ; bagi angka tetap di neon itu enam instruksi yang saling nunggu, lajurnya cuma empat. kalo cuma satu yang
+    ; dibagi (jumlah digit), satu-satu lebih kenceng: cpu-nya ngerjain beberapa putaran luar barengan
+    cmp dword [ln_mode], 1
+    jne .neon_ok
+    cmp dword [L(24)], 0
+    je .neon_ok
+    cmp dword [L(28)], 0
+    je .no
+.neon_ok:
+%endif
     cmp dword [L(16)], 0
     je .ok
     ; semuanya udah cocok kecuali yang ngikutin counter: dibatalin, unitnya diulang
