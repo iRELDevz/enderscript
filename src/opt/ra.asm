@@ -632,6 +632,9 @@ FUNC ra_down, 8
     jne .find
     cmp [rbx + N_A], r14d
     jne .find
+    ; yang udah mati masih nyangkut di daftar, itu bukan batas loopnya
+    test byte [rbx + N_FL], FL_LIVE
+    jz .find
     cmp word [rbx + N_AUX], C_NE
     ja .l
     ; batasnya dari luar loop?
