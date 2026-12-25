@@ -141,6 +141,9 @@ FUNC pk_run
     cmp esi, [pk_top]
     jae .t
     ND rbx, esi
+%ifdef PAR
+    call pk_shared
+%endif
     cmp byte [rbx + N_OP], O_LOOP
     jne .t
     mov ecx, esi
@@ -160,6 +163,9 @@ FUNC pk_run
     cmp esi, H_LAST
     je .done
     ND rbx, esi
+%ifdef PAR
+    call pk_shared
+%endif
     cmp byte [rbx + N_OP], O_LOOP
     jne .l
     mov ecx, esi
@@ -182,6 +188,22 @@ FUNC pk_run
     jmp .clean
 .r:
     ENDF
+
+%ifdef PAR
+; node rbx (nomor esi) awal potongan yang dikerjain banyak inti (par.asm)? langsung ke ujung loopnya: titipannya
+; cuma satu, kalo diisi bareng-bareng isinya jadi campur aduk
+pk_shared:
+    cmp byte [rbx + N_OP], O_INPUT
+    jne .r
+    cmp word [rbx + N_AUX], IN_PAR + PO_CLAIM * 256
+    jne .r
+    ND rcx, [rbx + N_RG]
+    ND rcx, [rcx + RG_LOOP]
+    mov esi, [rcx + N_B]
+    ND rbx, esi
+.r:
+    ret
+%endif
 
 ; loop ecx itu loop k-nya?
 ; edx = pk_sw. eax = 1: jadi / iya, 2: pas ditanya, bisanya cuma yang biasa

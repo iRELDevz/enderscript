@@ -28,6 +28,7 @@ lc_inf   resd 1         ; while: 1 = lagi dibuktiin putarannya ga lewat INT_MAX,
 lc_learn resd 1         ; 1 = variabel yang naik / turun rata dicatet di jalur lc_outer
 lc_outer resd 1
 lc_seek  resd 1         ; > 0 = pencarian sebelum while: batas putarannya bohongan
+lc_add   resd 1         ; node: variabel for-nya = counter + ini. 0 = ga ada
 lc_base  resd 1         ; node: isi variabelnya sekarang punya counter segini. 0 = sama kayak lc_start
 lc_over  resd 1         ; 1 = simd buat sisanya, mundur ke putaran yang udah jalan
 b_cold   resd 1         ; 1 = b_loop berikutnya while yang jumlah putarannya ga boleh dihitung
@@ -54,6 +55,11 @@ FUNC b_loop, 160
     mov eax, [b_cold]
     mov [L(96)], eax
     mov dword [b_cold], 0
+%ifdef PAR
+    mov eax, [par_base]
+    mov [L(156)], eax
+    mov dword [par_base], 0
+%endif
     mov [L(0)], ecx
     mov [L(4)], edx
     mov r15d, r8d
@@ -131,6 +137,10 @@ FUNC b_loop, 160
     mov eax, [L(48)]
     test eax, 3 | 8 | 16
     jnz .no_trip
+%ifdef PAR
+    cmp dword [L(156)], 0
+    jne .no_trip
+%endif
     cmp dword [L(96)], 0
     jne .no_trip
     mov eax, [L(92)]
@@ -147,6 +157,57 @@ FUNC b_loop, 160
 .no_trip:
     cmp dword [L(92)], 0
     jne .endless
+%ifdef PAR
+    ; dibagi ke beberapa inti?
+    mov eax, [L(48)]
+    or eax, [L(80)]
+    or eax, [L(96)]
+    or eax, [sweep]
+    or eax, [fu_id]
+    or eax, [par_in]
+    or eax, [ln_on]
+    or eax, [fs_dry]
+    test eax, eax
+    jnz .alone
+    cmp dword [L(88)], -1
+    jne .alone
+    mov ecx, [bl_stmt]
+    call par_find
+    test rax, rax
+    jz .alone
+    cmp dword [rax + PE_STATE], 2
+    je .split
+    cmp dword [rax + PE_STATE], 1
+    jne .alone
+    ; belum diputusin: dibangun biasa dulu, sambil dicatet nodenya dari mana sampai mana
+    mov ecx, [ir_top]
+    cmp ecx, [rax + PE_IR0]
+    jae .from_ok
+    mov [rax + PE_IR0], ecx
+.from_ok:
+    sub rax, [par_tab]
+    mov [L(156)], eax
+    mov dword [fc_arm], 32
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    mov r8d, r15d
+    call b_loop
+    mov eax, [L(156)]
+    add rax, [par_tab]
+    mov ecx, [ir_top]
+    cmp ecx, [rax + PE_IR1]
+    jbe .ret
+    mov [rax + PE_IR1], ecx
+    jmp .ret
+.split:
+    mov [par_ent], rax
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    mov r8d, r15d
+    call par_loop
+    jmp .ret
+.alone:
+%endif
     ; udah diputusin mau diapain?
     mov r13d, 1
     xor ebx, ebx
@@ -1127,6 +1188,10 @@ FUNC b_loop, 160
 .version:
     push rax
     mov [fc_arm], eax
+%ifdef PAR
+    mov ecx, [L(156) + 16]
+    mov [par_base], ecx
+%endif
     mov ecx, [L(80) + 16]
     mov [b_trip], ecx
     lea ecx, [r13 + r13 * 4]
@@ -1196,6 +1261,10 @@ FUNC b_loop, 160
     mov [lc_hi], eax
     jmp loop_core
 .set2:
+%ifdef PAR
+    mov ecx, [L(156) + 32]
+    mov [lc_add], ecx
+%endif
     mov ecx, [L(88) + 32]
     mov [lc_mem], ecx
     mov ecx, [L(80) + 32]
@@ -1205,6 +1274,10 @@ FUNC b_loop, 160
     mov eax, [L(48) + 32]
     jmp .set_go
 .set:
+%ifdef PAR
+    mov ecx, [L(156) + 8]
+    mov [lc_add], ecx
+%endif
     mov ecx, [L(88) + 8]
     mov [lc_mem], ecx
     mov ecx, [L(80) + 8]
@@ -1234,6 +1307,13 @@ FUNC b_loop, 160
     mov [lc_learn], eax
     mov [lc_base], eax
     mov [lc_over], eax
+%ifdef PAR
+    ; ini baru sepotong: sesudahnya masih ada putaran lain
+    cmp [lc_add], eax
+    je .set_r
+    inc dword [lc_more]
+.set_r:
+%endif
     ret
 
 ; while vx_mark..vx_end isinya cuma ngitung, terus ada yang dibagi angka yang ga tetap? eax = 1 kalo iya
@@ -1322,6 +1402,10 @@ FUNC loop_core, 192
     mov [L(176)], eax
     mov eax, [lc_over]
     mov [L(180)], eax
+%ifdef PAR
+    mov eax, [lc_add]
+    mov [L(184)], eax
+%endif
     mov eax, [lc_hi]
     mov [L(68)], eax
     mov rax, [lc_plan]
@@ -1642,6 +1726,12 @@ FUNC loop_core, 192
     mov ecx, -1
     call mk_const
     MK O_ADD, [L(20)], eax, 0
+%ifdef PAR
+    mov ecx, [L(184)]
+    test ecx, ecx
+    jz .for_set
+    MK O_ADD, eax, ecx, 0
+%endif
 .for_set:
     mov ecx, r14d
     mov rdx, [cur]
@@ -1725,6 +1815,30 @@ FUNC loop_core, 192
 .latched:
     mov dword [wd_n], 0
     mov dword [wd_if], 0
+%ifdef PAR
+    ; bangunan khusus buat meriksa: catet kalo putarannya boleh dibagi-bagi
+    cmp dword [sweep], 2
+    jne .no_note
+    mov eax, [L(60)]
+    dec eax
+    or eax, [L(120)]
+    or eax, [L(124)]
+    or eax, [L(136)]
+    or eax, [L(160)]
+    or eax, [L(172)]
+    or eax, [fu_id]
+    test eax, eax
+    jnz .no_note
+    mov eax, [L(80)]
+    mov [pn_stmt], eax
+    mov eax, [L(128)]
+    mov [pn_more], eax
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    mov r8d, edi
+    call par_note
+.no_note:
+%endif
     call .forget
     cmp dword [sweep], 0
     jne .hoisted
@@ -2676,6 +2790,17 @@ FUNC loop_core, 192
     mov ecx, ebx
     call mk_const
     MK O_ADD, [L(32) + 32], eax, 0
+%ifdef PAR
+    mov ecx, [L(184) + 32]
+    test ecx, ecx
+    jz .no_add
+    MK O_ADD, eax, ecx, 0
+    mov ecx, eax
+    mov edx, 1
+    mov r8d, [pz_hi]
+    call mk_pi_range
+.no_add:
+%endif
     mov [L(88) + 32], eax
     cmp r14d, -1
     je .no_set

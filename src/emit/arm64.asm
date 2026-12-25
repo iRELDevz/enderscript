@@ -1273,6 +1273,13 @@ FUNC c_value, 16
     jmp .store
 
 .input:
+%ifdef PAR
+    cmp byte [rbx + N_AUX], IN_PAR
+    jne .no_par
+    call par_emit
+    jmp .from_out
+.no_par:
+%endif
     cmp byte [rbx + N_AUX], 2
     je .fn
     cmp byte [rbx + N_AUX], 3

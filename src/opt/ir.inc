@@ -84,6 +84,7 @@
 %define IN_PART_J 6
                         ; aux IN_PACK: partisi satu arah array d, elemen a..b. hasilnya tempat berikutnya, -1 = ga dikerjain
 %define IN_PACK   7
+%define IN_PAR    8             ; bagi loop ke beberapa inti (par.asm)
 %define PN_L      11
 %define PN_R      13
 %define O_STREQ   36    ; a,c = kiri, b,d = kanan (aux 1: kanan teks konstan d,w ; aux 2: kanan null)
