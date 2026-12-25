@@ -1943,13 +1943,15 @@ FUNC loop_core, 192
     mov [vx_size], eax
     mov ecx, [L(124)]
     test ecx, ecx
-    jz .apply
+    jz .fit
     call ln_make
     test eax, eax
     jnz .apply
     cmp dword [pl_again], 0
     jne .exit
     jmp .no_simd
+.fit:
+    call jp_fit
 .apply:
     ; beneran boleh diulang?
     cmp dword [L(180)], 0
@@ -3737,6 +3739,8 @@ FUNC loop_plan, 16
 .no_check:
     ; simd dulu. lajurnya dilebarin kalo putarannya sedikit
     xor r13d, r13d
+    mov ecx, 1
+    call jp_fit
     mov [dr_want], r13d
     mov dword [dr_on], 1
     call vec_analyze
@@ -3796,6 +3800,7 @@ FUNC loop_plan, 16
 .no_vec:
     test r13d, r13d
     jnz .r
+    call jp_undo
 %ifdef AVX2
     cmp dword [far_hit], 0
     je .no_far

@@ -671,7 +671,17 @@ FUNC v_value, 16
     jmp .acc_go
 .acc_16:
     ; dikali -1, jadi hasilnya dibalik
+    mov ecx, [rbx + N_B]
+    call v_ismask
+    jne .acc_ones
+    ; isinya 0 / -1: dikali dirinya sendiri sama aja
+    mov ecx, VEC0
+    mov edx, edi
+    call v_mov
+    jmp .acc_mul
+.acc_ones:
     VRR 0x75 | VX, VEC0, VEC0
+.acc_mul:
     VRR 0xF5 | VX, VEC0, edi
     mov r14d, 0xFA | VX
     cmp word [rbx + N_AUX], 0
@@ -1405,6 +1415,29 @@ v_zero:
     cmp byte [rcx + N_OP], O_CONST
     jne .r
     cmp dword [rcx + N_LO], 0
+.r:
+    ret
+
+; node simd ecx tiap lajurnya pasti 0 / -1? z kalo iya
+v_ismask:
+    add rcx, [ir]
+    movzx eax, byte [rcx + N_OP]
+    cmp eax, O_CMP
+    je .r
+    cmp eax, O_AND
+    je .two
+    cmp eax, O_OR
+    jne .r
+.two:
+    push rcx
+    push rcx
+    mov ecx, [rcx + N_A]
+    call v_ismask
+    pop rcx
+    pop rcx
+    jne .r
+    mov ecx, [rcx + N_B]
+    jmp v_ismask
 .r:
     ret
 
