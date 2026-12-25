@@ -1079,6 +1079,122 @@ FUNC put_stores
 .r:
     ENDF
 
+; h = h * h % m terus if ..: h = h * x % m: sisa baginya ngantri di belakang sisa bagi yang barusan, dan putaran
+; berikutnya nunggu lagi hasilnya. kalo dihitung terus, antriannya dobel. mending lompat
+BSS
+ic_want  resd 1                 ; node yang dicari, 0 = phi loop punya slot ic_slot
+ic_slot  resd 1
+CODE
+; hitungan node ecx butuh yang dicari? edx = sedalem apa. eax = 1 kalo iya
+FUNC if_needs
+    mov esi, edx
+    mov eax, ecx
+    call strip
+    mov rbx, rcx
+    cmp eax, [ic_want]
+    je .yes
+    movzx ecx, byte [rbx + N_OP]
+    cmp ecx, O_PHI
+    jne .deep
+    cmp dword [ic_want], 0
+    jne .no
+    mov eax, [rbx + N_D]
+    cmp eax, [ic_slot]
+    jne .no
+    mov eax, [rbx + N_B]
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_LOOP
+    jne .no
+.yes:
+    mov eax, 1
+    jmp .r
+.deep:
+    dec esi
+    js .no
+    cmp ecx, O_ADD
+    je .two
+    cmp ecx, O_SUB
+    je .two
+    cmp ecx, O_MUL
+    je .two
+    cmp ecx, O_DIV
+    je .one
+    cmp ecx, O_MOD
+    jne .no
+.one:
+    mov ecx, [rbx + N_A]
+    mov edx, esi
+    call if_needs
+    jmp .r
+.two:
+    mov ecx, [rbx + N_A]
+    mov edx, esi
+    call if_needs
+    test eax, eax
+    jnz .r
+    mov ecx, [rbx + N_B]
+    mov edx, esi
+    call if_needs
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+; slot edx: cabang benar ngasih node eax, cabang salah node ecx. eax = 1 kalo mending lompat
+FUNC if_queue
+    mov [ic_slot], edx
+    mov ebx, ecx
+    call strip
+    mov esi, eax
+    call .big
+    jne .no
+    mov eax, ebx
+    call strip
+    mov ebx, eax
+    call .big
+    jne .no
+    mov [ic_want], ebx
+    mov ecx, esi
+    mov edx, 4
+    call if_needs
+    test eax, eax
+    jz .r
+    ; di fungsi rekursif antriannya lewat panggilannya
+    mov eax, [fu_id]
+    test eax, eax
+    jz .loop
+    dec eax
+    FNP rcx, eax
+    test dword [rcx + FN_FLAG], FF_REC
+    jz .loop
+    mov ecx, [rg_cur]
+.up:
+    add rcx, [ir]
+    cmp dword [rcx + RG_LOOP], 0
+    jne .loop
+    mov ecx, [rcx + RG_PAR]
+    test ecx, ecx
+    jnz .up
+    mov eax, 1
+    jmp .r
+.loop:
+    mov dword [ic_want], 0
+    mov ecx, ebx
+    mov edx, 4
+    call if_needs
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+; node rcx bagi / sisa bagi? z kalo iya
+.big:
+    cmp byte [rcx + N_OP], O_MOD
+    je .b_r
+    cmp byte [rcx + N_OP], O_DIV
+.b_r:
+    ret
+
 ; if yang baru ditutup (frame rbx, endif esi) dilebur kalo murah. balik eax = 1 kalo jadi,
 ; framenya sekalian dibuang
 FUNC if_flat, 16
@@ -1140,7 +1256,17 @@ FUNC if_flat, 16
     cmp eax, ecx
     je .kind
     call flt_node
+    je .no_frame
+    cmp dword [pj_flat], 0
     jne .kind
+    mov eax, [r12 + rsi * 4 - 4 + EG_VALS]
+    mov ecx, [r13 + rsi * 4 - 4 + EG_VALS]
+    mov edx, [rbx + CF_SLOT]
+    add rdx, [ir]
+    mov edx, [rdx + rsi * 4 - 4]
+    call if_queue
+    test eax, eax
+    jz .kind
     jmp .no_frame
 .kind_ok:
     mov ecx, [L(8)]

@@ -331,6 +331,8 @@ cf_push:
     mov [rax + CF_SLOT], r8d
     mov ecx, [rf_top]
     mov [rax + CF_RF], ecx
+    mov ecx, [kc_top]
+    mov [rax + CF_KC], ecx
     ret
 
 ; ---- isi variabel
@@ -2754,6 +2756,8 @@ FUNC b_jump_if
 .value:
     mov ecx, r12d
     call b_cond
+    mov ecx, eax
+    call cond_known
     test esi, esi
     jnz .go
     mov ebx, eax
@@ -2879,6 +2883,8 @@ FUNC b_ifstmt, 32
     ja .jumps
     mov ecx, ebx
     call b_cond
+    mov ecx, eax
+    call cond_known
     mov ebx, eax
     add rax, [ir]
     cmp byte [rax + N_OP], O_CONST

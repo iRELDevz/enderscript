@@ -31,6 +31,7 @@
 %define RG_IF   N_HI    ; marker if-nya
 %define RG_S0   N_SEG   ; loop: statement badannya, dari..sebelum
 %define RG_S1   N_LOC
+%define RG_SIB  N_POS   ; cabang else: region cabang satunya yang barusan ditutup
 
 ; nilai
 %define O_CONST   1
@@ -114,6 +115,7 @@
 %define IFH_NO    8     ; hampir pasti salah
 %define IFH_YES   9     ; hampir pasti benar
 %define CH_MARK   0x5C  ; aux and / or yang udah FL_FUSE: dites satu-satu, langsung lompat begitu ketauan
+%define CH_FLAG   0x5D  ; sama, tapi dikumpulin di flag cpu: satu lompatan aja (arm64)
 %define O_ELSE    45    ; b = endif
 %define O_ENDIF   46
 %define O_LOOP    47    ; a = nilai counter terakhir, b = exit, c = phi counter, d = langkah
@@ -170,6 +172,11 @@
 %define FC_LT 0
 %define FC_LE 2
 %define FC_EQ 4
+
+; modal pecahan fungsi yang dipanggil beneran (av_par di array.asm)
+%define AP_NEW   2      ; belum pernah dikirimin
+%define AP_SAME  3      ; dikirimin angka yang itu-itu aja, isinya di av_range
+%define AP_ANY   4
 
 %define INT_MIN 0x80000000
 %define INT_MAX 0x7FFFFFFF
@@ -339,6 +346,7 @@
 %define CF_MID   40     ; if: marker else
 %define CF_RF    44     ; tinggi tumpukan rf_tab pas frame dibuka
 %define CF_MEM   48     ; array yang diisi di dalamnya
+%define CF_KC    52     ; tinggi tumpukan kc_tab pas frame dibuka
 %define CF_SIZE  64
 %define MAX_CF   20000
 

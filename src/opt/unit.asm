@@ -834,6 +834,7 @@ FUNC do_unit
     mov dword [ln_dirty], 0
     mov dword [vec_any], 0
     mov dword [rf_top], 0
+    mov dword [kc_top], 0
     mov dword [bl_path], 0
 %ifdef PAR
     call par_try

@@ -10,6 +10,8 @@ vec_order:
 ; kondisi kita -> kondisi arm
 cc_tab db 0, 1, 11, 10, 13, 12, 3, 2, 9, 8
        db 4, 5                          ; C_NEG, C_NEG ^ 1: tandanya doang
+; nzcv yang bikin kondisi itu bener
+nz_tab db 4, 0, 2, 0, 8, 0, 1, 0, 2, 0, 0, 8, 0, 4
 CODE_AFTER_RODATA
 
 %define V31 31               ; register simd bantu
@@ -796,6 +798,15 @@ FUNC c_cond
     mov r12d, C_NE
     test byte [rbx + N_FL], FL_FUSE
     jz .value
+    mov rcx, rbx
+    call chain_top
+    jz .one
+    mov ecx, esi
+    call c_chain
+    mov r12d, eax
+    jmp .done
+.one:
+    movzx eax, byte [rbx + N_OP]
     cmp eax, O_AND
     je .and
     cmp eax, O_FCMP
@@ -902,6 +913,135 @@ FUNC c_cond
     call reg_of
     RRR 0x6A000000, WZR, edi, eax
     ret
+
+; node rcx (FL_FUSE) rantai ccmp dari ra_flags, atau (rantai) == 0? nz kalo iya
+chain_top:
+    movzx eax, byte [rcx + N_OP]
+    cmp eax, O_AND
+    je .gate
+    cmp eax, O_OR
+    je .gate
+    cmp eax, O_CMP
+    jne .no
+    cmp word [rcx + N_AUX], C_NE
+    ja .no
+    ND r8, [rcx + N_B]
+    cmp byte [r8 + N_OP], O_CONST
+    jne .no
+    cmp dword [r8 + N_LO], 0
+    jne .no
+    ND r8, [rcx + N_A]
+    test byte [r8 + N_FL], FL_FUSE
+    jz .no
+    push rcx
+    push rcx
+    mov rcx, r8
+    call chain_top
+    pop rcx
+    pop rcx
+    ret
+.gate:
+    cmp word [rcx + N_AUX], CH_FLAG
+    jne .no
+    mov eax, 1
+    test eax, eax
+    ret
+.no:
+    xor eax, eax
+    test eax, eax
+    ret
+
+; rantai ecx ke flag cpu: cmp, terus ccmp yang cuma jalan kalo yang sebelumnya belum nentuin -> eax = kondisi
+FUNC c_chain
+    xor edx, edx
+    mov r13d, -1
+    call .walk
+    mov eax, r13d
+    ENDF
+; node ecx, edx = 1: dibalik. r12d = 1: or, r13d = kondisi sejauh ini
+.walk:
+    add rcx, [ir]
+    test byte [rcx + N_FL], FL_FUSE
+    jz .leaf
+    push rdx
+    push rdx
+    call chain_top
+    pop rdx
+    pop rdx
+    jz .leaf
+    movzx eax, byte [rcx + N_OP]
+    cmp eax, O_CMP
+    jne .gate
+    movzx eax, word [rcx + N_AUX]
+    xor eax, 1
+    xor edx, eax
+    mov ecx, [rcx + N_A]
+    jmp .walk
+.gate:
+    lea r12d, [eax - O_AND]
+    xor r12d, edx
+    push rcx
+    push rdx
+    mov ecx, [rcx + N_A]
+    call .walk
+    pop rdx
+    pop rcx
+    mov ecx, [rcx + N_B]
+    jmp .walk
+.leaf:
+    mov rbx, rcx
+    mov esi, edx
+    sub rcx, [ir]
+    cmp r13d, -1
+    jne .more
+    call c_cond
+    xor eax, esi
+    mov r13d, eax
+    ret
+.more:
+    mov r14d, C_NE
+    mov edi, 0x800
+    test byte [rbx + N_FL], FL_FUSE
+    jz .left
+    movzx r14d, word [rbx + N_AUX]
+    mov ecx, [rbx + N_B]
+    call is_const
+    jne .reg
+    cmp eax, 31
+    ja .reg
+    shl eax, 16
+    or edi, eax
+    jmp .imm
+.reg:
+    mov ecx, [rbx + N_B]
+    mov edx, X17
+    call reg_of
+    mov edi, eax
+    shl edi, 16
+.imm:
+    mov ecx, [rbx + N_A]
+.left:
+    mov edx, SCRATCH
+    call reg_of
+    shl eax, 5
+    or edi, eax
+    xor r14d, esi
+    lea rdx, [cc_tab]
+    mov eax, r13d
+    xor eax, r12d
+    movzx eax, byte [rdx + rax]
+    shl eax, 12
+    or edi, eax
+    mov eax, r14d
+    xor eax, r12d
+    xor eax, 1
+    movzx eax, byte [rdx + rax]
+    lea rdx, [nz_tab]
+    movzx eax, byte [rdx + rax]
+    or eax, edi
+    or eax, 0x7A400000
+    mov r13d, r14d
+    jmp o4
 
 ; ---- info buat pembagi register
 cpu_info:

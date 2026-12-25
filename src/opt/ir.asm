@@ -11,6 +11,7 @@ ir_top  resd 1
 ins_at  resd 1          ; node baru disisipin sebelum node ini
 rg_cur  resd 1
 rg_root resd 1
+rg_last resd 1          ; yang barusan ditutup
 mk_lo   resd 1
 mk_hi   resd 1
 mk_pi   resd 1
@@ -60,6 +61,7 @@ ir_reset:
     mov dword [rax + RG_ELSE], 0
     mov dword [rg_cur], H_ROOT
     mov dword [rg_root], H_ROOT
+    mov dword [rg_last], H_ROOT
     mov dword [ins_at], H_LAST
     mov dword [ver_no], 1
     mov dword [dead], 0
@@ -412,6 +414,12 @@ range_of:
     call .hull
     mov eax, r8d
     mov edx, r9d
+    ; kuadrat ga pernah minus
+    cmp rsi, rdi
+    jne .set
+    test eax, eax
+    jns .set
+    xor eax, eax
     jmp .set
 .hull:
     cmp eax, r8d
@@ -891,6 +899,80 @@ range_meet:
     jge .2
     mov [mk_hi], eax
 .2:
+    ret
+
+; node rsi (O_AND) = (x >> k) & m? nz kalo iya: edx = x, eax = m << k. m-nya harus bit yang jejer
+bit_at:
+    mov edx, [rsi + N_B]
+    add rdx, [ir]
+    cmp byte [rdx + N_OP], O_CONST
+    jne .no
+    mov r8d, [rdx + N_LO]
+    test r8d, r8d
+    jz .no
+    mov eax, [rsi + N_A]
+    call strip
+    cmp byte [rcx + N_OP], O_SHR
+    je .go
+    cmp byte [rcx + N_OP], O_SAR
+    jne .no
+.go:
+    mov edx, [rcx + N_A]
+    mov ecx, [rcx + N_C]
+    mov eax, r8d
+    shl eax, cl
+    mov r9d, eax
+    shr r9d, cl
+    cmp r9d, r8d
+    jne .no
+    mov ecx, eax
+    neg ecx
+    and ecx, eax
+    add ecx, eax
+    test ecx, eax
+    jnz .no
+    test eax, eax
+    ret
+.no:
+    xor eax, eax
+    test eax, eax
+    ret
+
+; node rsi = x / d atau x >> k, hasilnya d (atau 2^k) kali lebih kecil? nz kalo iya: edx = x, eax = d.
+; x >> k yang bukan sar cuma dihitung kalo x-nya ga pernah minus
+quot_at:
+    mov edx, [rsi + N_A]
+    cmp byte [rsi + N_OP], O_SAR
+    je .shift
+    cmp byte [rsi + N_OP], O_SHR
+    je .plain
+    cmp byte [rsi + N_OP], O_DIV
+    jne .no
+    mov eax, [rsi + N_B]
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .no
+    mov eax, [rax + N_LO]
+    cmp eax, 0
+    jle .no
+    test eax, eax
+    ret
+.plain:
+    mov eax, edx
+    add rax, [ir]
+    cmp dword [rax + N_LO], 0
+    jl .no
+.shift:
+    mov ecx, [rsi + N_C]
+    cmp ecx, 30
+    ja .no
+    mov eax, 1
+    shl eax, cl
+    test eax, eax
+    ret
+.no:
+    xor eax, eax
+    test eax, eax
     ret
 
 ; eax = node -> eax = node aslinya (lewatin PI)
@@ -1609,7 +1691,7 @@ FUNC mk_r, 32
     BASE_A
     mov ecx, [rdi + N_LO]
     cmp byte [rsi + N_OP], O_AND
-    jne .gvn
+    jne .and_low
     mov edx, [rsi + N_B]
     add rdx, [ir]
     cmp byte [rdx + N_OP], O_CONST
@@ -1618,6 +1700,30 @@ FUNC mk_r, 32
     mov r13d, [rsi + N_A]
     call mk_const
     mov r14d, eax
+    jmp .again
+.and_low:
+    ; (y + m) & (2^k - 1), (y % m) & (2^k - 1), m kelipatan 2^k: k bit paling bawahnya sama kayak y.
+    ; jadinya (y % 2^k + 2^k) % 2^k juga
+    lea eax, [ecx + 1]
+    cmp eax, 0
+    jle .gvn
+    test eax, ecx
+    jnz .gvn
+    cmp byte [rsi + N_OP], O_ADD
+    je .and_free
+    cmp byte [rsi + N_OP], O_MOD
+    jne .gvn
+.and_free:
+    mov edx, [rsi + N_B]
+    add rdx, [ir]
+    cmp byte [rdx + N_OP], O_CONST
+    jne .gvn
+    mov eax, [rdx + N_LO]
+    test eax, eax
+    jz .gvn
+    test eax, ecx
+    jnz .gvn
+    mov r13d, [rsi + N_A]
     jmp .again
 .and_v:
 .or_v:
@@ -2234,6 +2340,42 @@ FUNC mk_r, 32
     mov r14d, [rsi + N_B]
     jmp .again
 .cmp_7:
+    cmp byte [rsi + N_OP], O_AND
+    je .cmp_bit
+    ; x / d == 0, x >> k == 0, x-nya ga pernah minus: x < d
+    call quot_at
+    jz .cmp_mod
+    cmp dword [rdi + N_LO], 0
+    jne .gvn
+    mov ecx, edx
+    add rcx, [ir]
+    cmp dword [rcx + N_LO], 0
+    jl .gvn
+    add ebx, C_LT
+    mov r13d, edx
+    mov ecx, eax
+    call mk_const
+    mov r14d, eax
+    jmp .again
+.cmp_bit:
+    ; (x >> k) & m == 0: bitnya diliat langsung di x, geserannya ga usah disimpen
+    cmp dword [rdi + N_LO], 0
+    jne .gvn
+    call bit_at
+    jz .gvn
+    mov [L(4)], ebx
+    mov edi, edx
+    mov ecx, eax
+    call mk_const
+    mov r14d, eax
+    IMK O_AND, edi, r14d, 0
+    mov r13d, eax
+    xor ecx, ecx
+    call mk_const
+    mov r14d, eax
+    mov ebx, [L(4)]
+    jmp .again
+.cmp_mod:
     cmp byte [rsi + N_OP], O_MOD
     jne .gvn
     ; x % 2^k == 0: cukup liat bit bawahnya
@@ -2305,7 +2447,26 @@ FUNC mk_r, 32
     ; x + k1 < k2, asal ga ada yang muter
     BASE_A
     cmp byte [rsi + N_OP], O_ADD
-    jne .gvn
+    je .cmp_i_add
+    ; x / d < k, k-nya positif: x < k * d
+    cmp ebx, C_GE
+    ja .gvn
+    mov ecx, [rdi + N_LO]
+    cmp ecx, 0
+    jle .gvn
+    push rcx
+    push rcx
+    call quot_at
+    pop rcx
+    pop rcx
+    jz .gvn
+    IMULO eax, ecx, .gvn
+    mov r13d, edx
+    mov ecx, eax
+    call mk_const
+    mov r14d, eax
+    jmp .again
+.cmp_i_add:
     mov edx, [rsi + N_B]
     add rdx, [ir]
     cmp byte [rdx + N_OP], O_CONST
@@ -2608,6 +2769,17 @@ FUNC mk_r, 32
     add rcx, [ir]
     cmp byte [rcx + RG_OPEN], 0
     jne .alive
+    ; kecuali cabang satunya: hitungan pecahan yang kembar di dua cabang cukup sekali aja, sebelum if-nya
+    call .twin
+    jne .closed
+    cmp byte [rsi + N_FL], FL_FLT
+    jne .closed
+    cmp r12d, O_FADD
+    jb .next
+    cmp r12d, O_I2F
+    jbe .alive
+    jmp .next
+.closed:
     mov ecx, [rsi + N_MAP]
     mov [rdi], ecx
     jmp .find
@@ -2643,8 +2815,56 @@ FUNC mk_r, 32
 .cmp_c1:
     cmp eax, [L(16)]
     jne .next
+    mov eax, [rsi + N_RG]
+    add rax, [ir]
+    cmp byte [rax + RG_OPEN], 0
+    je .lift
     mov eax, [rdi]
     jmp .wrap
+.lift:
+    mov eax, [L(8)]
+    mov [rsi + N_A], eax
+    mov eax, [L(12)]
+    mov [rsi + N_B], eax
+    mov ecx, [rsi + N_NEXT]
+    mov edx, [rsi + N_PREV]
+    mov eax, ecx
+    add rax, [ir]
+    mov [rax + N_PREV], edx
+    mov eax, edx
+    add rax, [ir]
+    mov [rax + N_NEXT], ecx
+    call .twin
+    mov ecx, [rdx + RG_PAR]
+    mov [rsi + N_RG], ecx
+    push qword [ins_at]
+    push qword [ins_at]
+    mov ecx, [rdx + RG_IF]
+    mov [ins_at], ecx
+    mov rax, rsi
+    mov edx, [rdi]
+    call nd_link
+    pop rcx
+    pop rcx
+    mov [ins_at], ecx
+    mov eax, [rdi]
+    jmp .wrap
+; node rsi ada di cabang benar yang barusan ditutup, terus sekarang lagi di cabang salahnya (atau sesudah
+; if-nya)? z kalo iya, rdx = region cabang salahnya
+.twin:
+    mov ecx, [rsi + N_RG]
+    mov eax, [rg_cur]
+    mov edx, eax
+    add rdx, [ir]
+    cmp ecx, [rdx + RG_SIB]
+    je .tw_r
+    mov edx, [rg_last]
+    add rdx, [ir]
+    cmp eax, [rdx + RG_PAR]
+    jne .tw_r
+    cmp ecx, [rdx + RG_SIB]
+.tw_r:
+    ret
 .next:
     lea rdi, [rsi + N_MAP]
     jmp .find
@@ -3291,6 +3511,8 @@ rg_open_else:
     mov [rcx + RG_ELSE], edx
     pop rdx
     mov [rcx + RG_IF], edx
+    mov edx, [rg_last]
+    mov [rcx + RG_SIB], edx
     ret
 
 ; region baru di dalam region sekarang. ecx = marker loop (0 = bukan loop)
@@ -3324,6 +3546,7 @@ rg_open:
 ; tutup region sekarang, balik ke induknya
 rg_close:
     mov eax, [rg_cur]
+    mov [rg_last], eax
     add rax, [ir]
     mov byte [rax + RG_OPEN], 0
     mov eax, [rax + RG_PAR]

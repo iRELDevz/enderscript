@@ -1375,6 +1375,7 @@ FUNC fn_graph
     call diag_warn_tok
     jmp .idle
 .counted:
+    call fn_still
     call rec_all
     ; return yang bisa jadi break biasa
     xor ebx, ebx
