@@ -2283,6 +2283,7 @@ FUNC par_go
     mov eax, [sweep]
     or eax, [fu_id]
     or eax, [fs_dry]
+    test eax, eax
     jnz .no
     mov esi, H_FIRST
 .l:

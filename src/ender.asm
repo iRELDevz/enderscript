@@ -16,8 +16,11 @@ default rel
 %include "cpu/x64.inc"
 %endif
 
-; loop luar yang berat dibagi ke beberapa inti (opt/par.asm). hapus baris ini = fiturnya ilang semua
+; loop luar yang berat dibagi ke beberapa inti (opt/par.asm). di arm64 belum: kodenya ada, tapi belum pernah
+; diuji di mesin beneran, dan urutan memorinya lebih longgar dari x86
+%ifndef CPU_ARM64
 %define PAR
+%endif
 
 %define IATP iat_
 %define VSB vsb
