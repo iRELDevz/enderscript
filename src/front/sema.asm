@@ -1489,7 +1489,7 @@ FUNC sema
     add rbx, [g_nfn]
     add rbx, rbx
     add rbx, [g_nstmt]
-    add rbx, 3                      ; plus punya optimizer sendiri (unit.asm, tile.asm)
+    add rbx, 4                      ; plus punya optimizer sendiri (unit.asm, tile.asm)
     mov rcx, rbx
     shl rcx, 5
     call mem_alloc
