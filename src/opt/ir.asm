@@ -82,10 +82,6 @@ ir_reset:
     mov rdx, [g_nvars]
     shl rdx, 2
     call mem_zero
-    mov rcx, [fw_old]
-    mov rdx, [g_nvars]
-    shl rdx, 4
-    call mem_zero
     ret
 
 ; ecx = op. node kosong yang belum masuk daftar. balik rax = alamat, edx = nomor
@@ -2363,7 +2359,10 @@ FUNC mk_r, 32
     mov eax, [rax + rcx * 4]
     jmp .wrap
 .fw_old:
-    ; yang terakhir kecatat ada di cabang benar, padahal kita di else nya: yang masih berlaku yang sebelumnya
+    ; yang terakhir kecatat ada di cabang benar, padahal kita di else nya: yang masih berlaku yang sebelumnya.
+    ; unit ini belum pernah nyimpen ke situ: isinya punya unit lain
+    cmp dword [rax + rcx * 4], 0
+    je .gvn
     test r14d, r14d
     jz .gvn
     mov rdx, rcx
