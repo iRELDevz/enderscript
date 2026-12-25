@@ -22,6 +22,7 @@ The compiler applies optimizations aimed at loops and arithmetic. All of them co
 - Heavy loops whose iterations don't depend on each other are split across several CPU cores. The result stays the same, and extra cores join in only when the loop runs long enough to gain from it.
 - An array that gets fully reversed on every pass of a loop isn't moved back and forth. Two reversals cancel out, so the compiler only keeps track of the direction and reverses the array at most once, after the loop.
 - Loops made only of adds and multiplies become a formula, and an inner loop that always gives the same result runs once. An outer loop that only adds to the same array elements every round becomes a single pass over the array.
+- A function that calls itself is rewritten so that few real calls remain. When the answer depends only on the values passed in, an answer that was already worked out is reused. A call at the very end becomes a loop, and short functions are copied into themselves a few levels deep.
 - Loops are unrolled to match the pattern of `i % m`, so most of the `if`s in the body disappear.
 - Value ranges are tracked through loops and conditions. Array index checks, sign handling, and branches that can never happen are dropped. When the index moves steadily, the check happens once before the loop.
 - Arrays whose values fit are stored in 1 or 2 bytes per element.
@@ -57,7 +58,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Small
 
-- The compiler is a single file: 308 KB for Windows x64, 427 KB for x86, and 387 KB for ARM64.
+- The compiler is a single file: 319 KB for Windows x64, 443 KB for x86, and 403 KB for ARM64.
 - The program `print>>"halo"` becomes a 4 KB exe.
 
 ### Easy to remember
@@ -629,6 +630,7 @@ compilernya punya optimasi yang ngincer loop sama hitung-hitungan. semuanya dari
 - loop berat yang putarannya ga saling nunggu dibagi ke beberapa inti CPU. hasilnya tetep sama, dan inti lain baru ikut kerja kalo loopnya cukup lama buat ada untungnya.
 - array yang dibalik utuh di tiap putaran loop ga dibolak-balik beneran. dibalik dua kali kan jadi kayak semula, jadi cukup dicatet arahnya, terus dibaliknya paling banyak sekali, abis loopnya.
 - loop yang isinya cuma tambah sama kali jadi rumus, loop dalam yang hasilnya selalu sama cukup jalan sekali. loop luar yang tiap putaran cuma nambahin ke elemen array yang itu-itu juga cukup ngelewatin array-nya sekali.
+- fungsi yang manggil dirinya sendiri ditulis ulang biar panggilan benerannya tinggal sedikit. kalo jawabannya cuma tergantung nilai yang dikirim, jawaban yang udah pernah dihitung dipake lagi. panggilan yang ada di paling akhir jadi loop, dan fungsi yang pendek ditempel ke dirinya sendiri beberapa lapis.
 - loop dibuka ngikutin pola `i % m`, jadi kebanyakan `if` di badannya ilang.
 - jangkauan nilai dilacak lewat loop sama kondisi. cek index array, urusan tanda, sama cabang yang ga mungkin kejadian dibuang. kalo index-nya jalan teratur, ceknya cukup sekali sebelum loop.
 - array yang isinya muat disimpen 1 atau 2 byte per elemen.
@@ -664,7 +666,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### kecil
 
-- compilernya cuma satu file: 308 KB buat windows x64, 427 KB buat x86, 387 KB buat arm64.
+- compilernya cuma satu file: 319 KB buat windows x64, 443 KB buat x86, 403 KB buat arm64.
 - program `print>>"halo"` jadinya exe 4 KB.
 
 ### gampang diinget
@@ -1236,6 +1238,7 @@ EnderScript はインタプリタ、VM、ガベージコレクタ、大きなラ
 - 反復どうしが依存しない重いループは、複数の CPU コアに分けて実行します。結果は変わらず、ほかのコアを使うのは、効果が出るほどループが長いときだけです。
 - ループの各反復で配列全体を反転しても、要素を何度も動かすことはありません。2 回反転すると元に戻るので、向きだけを記録し、実際の反転はループの後に多くても 1 回だけ行います。
 - 加算と乗算だけのループは式に置き換えます。毎回同じ結果になる内側のループは 1 回だけ実行します。毎回同じ配列要素に加算するだけの外側のループは、配列を 1 回通るだけになります。
+- 自分自身を呼び出す関数は、実際の呼び出しがわずかで済むように書き換えます。答えが渡した値だけで決まる場合は、計算済みの答えを使い回します。関数の最後にある呼び出しはループに変わり、短い関数は自分の中に数段分展開されます。
 - `i % m` のパターンに合わせてループを展開し、本体の `if` のほとんどを取り除きます。
 - 値の範囲をループと条件を通して追跡し、配列インデックスのチェック、符号の処理、起こり得ない分岐を省きます。インデックスが規則的に進む場合、チェックはループの前の 1 回だけです。
 - 値が収まる配列は 1 要素あたり 1 または 2 バイトで格納します。
@@ -1271,7 +1274,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 308 KB、x86 版 427 KB、ARM64 版 387 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 319 KB、x86 版 443 KB、ARM64 版 403 KB。
 - `print>>"halo"` のプログラムは 4 KB の exe になります。
 
 ### 覚えやすい構文
@@ -1843,6 +1846,7 @@ EnderScript 直接编译为机器码，没有解释器、虚拟机、垃圾回�
 - 各次迭代互不依赖的繁重循环会分配到多个 CPU 核心上执行。结果保持不变，只有循环足够长、确实能加快时才会启用其他核心。
 - 循环的每次迭代都反转整个数组时，元素不会被来回搬动。反转两次就恢复原样，所以只记录方向，真正的反转最多只在循环之后做一次。
 - 只有加法和乘法的循环会变成公式，结果始终相同的内层循环只执行一次。每轮只对相同数组元素做加法的外层循环，只需遍历数组一次。
+- 调用自身的函数会被改写，使真正的调用所剩无几。如果结果只取决于传入的值，已经算过的结果会直接重用。位于函数末尾的调用会变成循环，较短的函数会在自身内部展开几层。
 - 按 `i % m` 的规律展开循环，循环体中的大部分 `if` 会消失。
 - 沿着循环和条件跟踪数值范围，去掉数组下标检查、符号处理和不可能发生的分支。下标有规律地变化时，只在循环前检查一次。
 - 值放得下的数组每个元素只用 1 或 2 字节存储。
@@ -1878,7 +1882,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 308 KB，x86 版 427 KB，ARM64 版 387 KB。
+- 编译器只有一个文件: Windows x64 版 319 KB，x86 版 443 KB，ARM64 版 403 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 4 KB。
 
 ### 语法好记
