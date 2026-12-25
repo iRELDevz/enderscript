@@ -897,6 +897,8 @@ FUNC do_unit
     ; unit sesudahnya percaya jangkauan dari versi sse2: yang di sana ga konstan harus disimpen
     cmp dword [vec_max], 32
     jne .s_own
+    cmp dword [fs_dry], 0
+    jne .s_own
     mov edx, [r12 + rsi * 8 - 8]
     mov r8d, [r12 + rsi * 8 - 4]
     call vs_find
