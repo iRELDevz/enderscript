@@ -378,6 +378,7 @@ FUNC flat_vars, 8
 
 FUNC codegen, 16
     call pool_compact
+    call pj_cut
     call fn_total
     call if_join
     call flat_vars

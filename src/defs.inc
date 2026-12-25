@@ -159,6 +159,10 @@
 ; S_KIND + S_MODE for yang pakai range(a, b, c): variabelnya penghitung titipan, statement sesudahnya
 ; yang ngisi variabel aslinya
 %define FOR_FROM    4
+; potongan loop dari potong.asm: penjaganya udah dibuang / masih ada, dibangun tanpa lompatan
+%define FOR_CUT     16
+%define AND_JUMP    8           ; V_NEG and: selalu lompatan satu-satu, hampir selalu benar semua
+%define FOR_FLAT    32
 %define SK_FROM     (SK_FOR | FOR_FROM << 16)
 ; S_KIND + S_MODE loop yang asalnya while: mode 1 = ada jalan keluarnya, 2 = putarannya ga ada batesnya
 %define SK_WHILE    (SK_LOOPS | 3 << 16)

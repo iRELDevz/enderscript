@@ -2681,11 +2681,14 @@ FUNC b_jump_if
 .or:
     mov r13d, 1
 .pair:
+    cmp word [rbx + V_KIND], VK_AND | AND_JUMP << 8
+    je .each
     mov ecx, r12d
     mov edx, 1
     call cond_cost
     cmp eax, 12
     jbe .value
+.each:
     cmp esi, r13d
     jne .split
     mov ecx, [rbx + V_DATA]
@@ -2775,6 +2778,10 @@ FUNC b_ifstmt, 32
     call b_range
     jmp .r
 .normal:
+    PART rax, ebx
+    lea ecx, [r13d + 1]
+    cmp word [rax + V_KIND], VK_AND | AND_JUMP << 8
+    je .jumps_go
     mov ecx, ebx
     mov edx, 1
     call cond_cost
@@ -3014,6 +3021,8 @@ FUNC b_range, 32
     je .zero
     mov ecx, edi
     call b_expr
+    cmp dword [r12 + S_NPARTS], 3
+    je .pinned
     lea rcx, [r12 - S_SIZE]
     cmp rcx, [g_stmts]
     jb .put
@@ -3022,6 +3031,21 @@ FUNC b_range, 32
     cmp edx, SK_FROM
     jne .put
     call b_within
+    jmp .put
+    ; dari pj_pin: jangkauannya udah dicek sebelum loopnya
+.pinned:
+    mov edi, eax
+    mov ecx, 1
+    call .root
+    PART rax, eax
+    mov r13d, [rax + V_DATA]
+    mov ecx, 2
+    call .root
+    PART rax, eax
+    mov r8d, [rax + V_DATA]
+    mov edx, r13d
+    mov ecx, edi
+    call mk_pi_range
     jmp .put
 .zero:
     xor ecx, ecx
@@ -3081,7 +3105,11 @@ FUNC b_range, 32
     mov ebx, [r12 + S_PIECES]
     mov edx, ebx
     call .repeat
+    movzx eax, word [r12 + S_MODE]
+    and eax, FOR_FLAT
+    mov [pj_flat], eax
     call b_loop
+    mov dword [pj_flat], 0
     mov eax, [L(0)]
     and eax, [sweep]
     jz .next

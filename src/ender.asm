@@ -68,6 +68,7 @@ CODE
 %include "opt/while.asm"
 %include "opt/fold.asm"
 %include "opt/skip.asm"
+%include "opt/potong.asm"
 %include "opt/live.asm"
 %include "opt/loop.asm"
 %include "opt/array.asm"

@@ -2,6 +2,7 @@
 ; hasilnya dipilih pakai cmov. cabang yang susah ditebak cpu jadi ga ada harganya.
 
 %define IFC_MAX 10
+%define IFC_FLAT 40             ; di potongan dari potong.asm
 %define IFJ_MAX 5
 %define IFJ_BODY 4
 %define IFK_MAX 4
@@ -1074,6 +1075,10 @@ FUNC if_flat, 16
     jne .limit
     mov r15d, IFJ_BODY
 .limit:
+    cmp dword [pj_flat], 0
+    je .limit_ok
+    mov r15d, IFC_FLAT
+.limit_ok:
     mov ebx, [rdi + N_NEXT]
 .cost:
     cmp ebx, r14d

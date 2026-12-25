@@ -1626,8 +1626,26 @@ FUNC mk_r, 32
     mov eax, r14d
     call strip
     cmp eax, edx
-    jne .gvn
+    jne .bits_flat
     TO_A
+.bits_flat:
+    cmp dword [pj_flat], 0
+    je .gvn
+    mov eax, [mk_lo]
+    mov [L(20)], eax
+    mov eax, [mk_hi]
+    mov [L(24)], eax
+    mov ecx, r12d
+    mov edx, r13d
+    mov r8d, r14d
+    call pj_mix
+    mov ecx, [L(20)]
+    mov [mk_lo], ecx
+    mov ecx, [L(24)]
+    mov [mk_hi], ecx
+    test eax, eax
+    jz .gvn
+    jmp .wrap
 .or:
     cmp byte [rdi + N_OP], O_CONST
     jne .or_v
@@ -1758,6 +1776,32 @@ FUNC mk_r, 32
     call strip
     cmp eax, edx
     je .sel_b
+    cmp dword [pj_flat], 0
+    je .sel_norm
+    ; pilihan bertingkat jadi satu
+    mov eax, [mk_lo]
+    mov [L(20)], eax
+    mov eax, [mk_hi]
+    mov [L(24)], eax
+    mov edx, r13d
+    mov r8d, r14d
+    mov r9d, r15d
+    call pj_join
+    mov ecx, [L(20)]
+    mov [mk_lo], ecx
+    mov ecx, [L(24)]
+    mov [mk_hi], ecx
+    test eax, eax
+    jz .sel_norm
+    mov r13d, eax
+    mov r14d, edx
+    mov r15d, r8d
+    xor ebx, ebx
+    cmp eax, -1
+    jne .again
+    mov eax, edx
+    jmp .wrap
+.sel_norm:
     mov eax, r15d
     add rax, [ir]
     cmp byte [rax + N_OP], O_CONST
@@ -1986,6 +2030,8 @@ FUNC mk_r, 32
 .sel_5:
     ; m ? max(b, x) : b = max(b, m ? x : b paling kecil). b-nya jadi cuma lewat satu langkah, bisa simd
     xor ebx, ebx
+    cmp dword [pj_flat], 0
+    jne .gvn
     mov eax, r15d
     call strip
     cmp byte [rcx + N_OP], O_CONST
