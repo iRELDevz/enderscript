@@ -10,8 +10,12 @@
 ;   ngitungnya simd juga, atau malah langsung kebaca berpasangan (array 16 bit).
 ; loop yang ngisi titipan itu loop baru yang isinya cuma yang perlu, makanya semua yang dibaca harus ga tergantung i
 ; dan putarannya udah ketauan. ga cocok satu aja: ga diapa-apain.
+; arm64 punya kali-tambah 32 bit yang cepet, jadi pasang-pasangan 16 bit-nya ga ada di sana. yang dipake cuma tukar
+; urutan loop + titipan per jalur (pk_turn).
 
 %ifndef CPU_ARM64
+%define PK_PAIRS
+%endif
 
 %define PK_ACCS  12
 %define PK_TERMS 8
@@ -156,6 +160,7 @@ FUNC pk_run
     mov esi, eax
     jmp .t
 .rest:
+%ifdef PK_PAIRS
     mov esi, H_FIRST
 .l:
     ND rsi, esi
@@ -173,6 +178,7 @@ FUNC pk_run
     call pk_try
     jmp .l
 .done:
+%endif
     test r12d, r12d
     jz .r
     ; mark_live nanti dipanggil lagi, ngitungnya harus dari nol
@@ -205,6 +211,7 @@ pk_shared:
     ret
 %endif
 
+%ifdef PK_PAIRS
 ; loop ecx itu loop k-nya?
 ; edx = pk_sw. eax = 1: jadi / iya, 2: pas ditanya, bisanya cuma yang biasa
 FUNC pk_try, 32
@@ -378,6 +385,7 @@ FUNC pk_try, 32
     add eax, eax
 .b_r:
     ret
+%endif
 
 ; ecx byte di titipan -> eax = mulainya, -1 = ga muat
 pk_room:
@@ -536,6 +544,7 @@ FUNC pk_trip
 .r:
     ENDF
 
+%ifdef PK_PAIRS
 ; berapa kali node ecx dipake di loop k
 FUNC pk_count
     mov r12d, ecx
@@ -880,6 +889,7 @@ FUNC pk_inv, 8
 .p_go:
     test eax, eax
     ret
+%endif
 
 ; loop i isinya cuma hitungan sama ngisi array? eax = 1 kalo iya
 pk_calm:
@@ -909,6 +919,7 @@ pk_calm:
     mov eax, 1
     ret
 
+%ifdef PK_PAIRS
 ; pasangan ke edx penjumlah ecx: suku 2 * edx sama sesudahnya. eax = 1: x-nya butuh separo atas, 2: y-nya,
 ; 0: ga ada, 3: dua-duanya (rugi). r8 = alamat suku pertamanya, r9d = 1 kalo ada suku keduanya
 pk_kind:
@@ -1154,6 +1165,7 @@ FUNC pk_row
     cmp eax, r13d
 .e_r:
     ret
+%endif
 
 ; ---- bikin node
 
@@ -1226,6 +1238,7 @@ pk_op:
     pop rbx
     ret
 
+%ifdef PK_PAIRS
 ; angka ecx, disebar kalo lagi bikin simd. sebarannya ditaruh di luar loop baru
 pk_num:
     call mk_const
@@ -1259,6 +1272,7 @@ pk_num:
     pop rbx
 .r:
     ret
+%endif
 
 ; salinan node ecx udah ada? z kalo iya, eax = salinannya
 pk_seen:
@@ -1376,6 +1390,7 @@ FUNC pk_get, 24
 .p_r:
     ret
 
+%ifdef PK_PAIRS
 ; dua angka 32 bit jadi satu lajur: bawah = separo ecx, atas = separo edx (0 = ga ada). r8d = 1: separo atasnya,
 ; udah dibenerin soalnya separo bawah itu bertanda -> eax
 FUNC pk_pair
@@ -1441,6 +1456,7 @@ FUNC pk_pair
     mov r8d, eax
     mov ecx, O_ADD
     jmp pk_op
+%endif
 
 ; tempat nyisipin sebelum loop ecx, sebelum nilai awalnya disalin -> eax
 pk_head:
@@ -1594,6 +1610,7 @@ pk_next:
     mov r8d, [r8 + N_PREV]
     xchg ecx, edx
     jmp arg_new
+%ifdef PK_PAIRS
 ; nilai edx pas keluar dari loop ecx (cuma satu jalan keluarnya) -> eax
 FUNC pk_out
     mov esi, ecx
@@ -1693,6 +1710,7 @@ pk_wide:
     pop rsi
     pop rbx
     ret
+%endif
 
 ; simpen edx ke titipan: index ecx, elemen r8d, bendera pk_pf
 pk_put:
@@ -1734,6 +1752,7 @@ pk_front:
     mov [pk_rgj], eax
     mov [pk_rgi], eax
     ret
+%ifdef PK_PAIRS
 ; loop j baru sebelum loop i
 pk_outer:
     mov dword [pk_in], 0
@@ -1754,6 +1773,7 @@ pk_outer:
     mov ecx, [rcx + N_C]
     mov edx, [pk_n + 8]
     jmp pk_note
+%endif
 
 ; index yang mulai nol, tiap putaran loop ecx maju r9d. nambahnya disisipin sebelum node edx di region r8d
 ; -> eax = index, edx = node nambahnya
@@ -1785,6 +1805,7 @@ FUNC pk_step
     mov edx, edi
     ENDF
 
+%ifdef PK_PAIRS
 ; loop baru sebelum loop i yang nitip semua pasangan y. ecx = vektor tiap putaran k, edx = mulainya
 FUNC pk_fill, 16
     mov [L(0)], ecx
@@ -1913,6 +1934,8 @@ pk_lanes:
     add eax, eax
 .r:
     ret
+%endif
+
 ; loop k baru di sini -> eax = arg awalnya
 pk_newk:
     mov ecx, [pk_ck]
@@ -1926,6 +1949,7 @@ pk_newk:
     mov eax, [pk_n]
     ret
 
+%ifdef PK_PAIRS
 ; pasangan x (ecx, edx), r8d = 1: separo atas -> eax = nomornya di pk_q, dicatat kalo belum ada
 pk_want:
     lea r9, [pk_q]
@@ -2681,6 +2705,7 @@ FUNC pk_swap
     jmp .l
 .r:
     ENDF
+%endif
 
 ; ---- tuker urutan loop i sama j
 ; for i: for j: isi -> for j: for i: isi. abis ditukar, y yang dibaca satu putaran j cuma sejalur sempit: ditulis urut
@@ -2817,7 +2842,8 @@ pk_span:
     mov eax, 1
     ret
 
-; index * langkah * putaran (eax, edx, ecx) -> eax = jarak ujung ke ujung, bertanda. c kalo kelewatan 2^30
+; index * langkah * putaran (eax, edx, ecx) -> eax = jarak ujung ke ujung, bertanda. c kalo kelewatan 2^30.
+; ecx rusak
 pk_reach:
     IMULO eax, edx, .big
     IMULO eax, ecx, .big
@@ -2825,10 +2851,12 @@ pk_reach:
     jg .big
     cmp eax, -0x40000000
     jl .big
-    clc
+    xor ecx, ecx
+    add ecx, ecx
     ret
 .big:
-    stc
+    mov ecx, -1
+    add ecx, 1
     ret
 
 ; ada phi yang kepake selain counternya (edx), dari node ecx? nz kalo ada. eax = node sesudah phi-phinya
@@ -3044,6 +3072,7 @@ FUNC pk_turn, 40
     mov eax, [rcx + N_RG]
     cmp eax, [pk_rj]
     jne .w_k
+%ifdef PK_PAIRS
     ; yang bisa dipasang-pasangin 16 bit punya hitungan sendiri
     mov ecx, r13d
     mov edx, 1
@@ -3052,6 +3081,7 @@ FUNC pk_turn, 40
     je .w_no
     test eax, eax
     jnz .w_r
+%endif
     mov ecx, r13d
     mov edx, [rdi + 8]
     mov r8d, [rdi + 16]
@@ -3492,11 +3522,13 @@ FUNC pk_panel, 40
     mov eax, [rcx + N_RG]
     cmp eax, [pk_rj]
     jne .l
+%ifdef PK_PAIRS
     mov ecx, edi
     mov edx, 2
     call pk_try
     cmp eax, 1
     je .l
+%endif
     mov ecx, edi
     mov edx, [L(0)]
     mov r8d, [L(4)]
@@ -3622,5 +3654,3 @@ FUNC pk_panel, 40
     jmp .l
 .r:
     ENDF
-
-%endif

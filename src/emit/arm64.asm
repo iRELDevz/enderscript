@@ -459,6 +459,23 @@ mov_rn:
     mov eax, LDR_W
     jmp mem_abs
 
+; ecx = register bantu, edx = angka -> eax = register yang isinya angka itu
+num_reg:
+    push rcx
+    push rdx
+    call kr_find
+    pop rdx
+    pop rcx
+    cmp eax, -1
+    jne .r
+    push rcx
+    push rcx
+    call mov_ri
+    pop rax
+    pop rax
+.r:
+    ret
+
 ; ecx = node, edx = register bantu -> eax = register yang isinya node itu
 reg_of:
     mov eax, ecx
@@ -470,8 +487,10 @@ reg_of:
     mov eax, [rax + N_LOC]
     ret
 .const:
-    cmp dword [rax + N_LO], 0
-    jne .load
+    mov ecx, edx
+    mov edx, [rax + N_LO]
+    test edx, edx
+    jnz num_reg
     mov eax, WZR
     ret
 .load:
@@ -1080,6 +1099,8 @@ FUNC c_value, 16
     add rax, [ir]
     test byte [rax + N_FL], FL_FUSE
     jz .rrr
+    cmp byte [rax + N_OP], O_MUL
+    je .madd
     ; geseran nempel di operand kedua
     mov ecx, [rax + N_C]
     shl ecx, 10
@@ -1099,6 +1120,26 @@ FUNC c_value, 16
 .sub:
     mov r14d, 0x4B000000
     jmp .shifted
+    ; a + b * c, a - b * c sekali jalan
+.madd:
+    shr r14d, 15
+    and r14d, 0x8000
+    or r14d, 0x1B000000
+    mov r13, rax
+    mov ecx, esi
+    mov edx, SCRATCH
+    call reg_of
+    shl eax, 10
+    or r14d, eax
+    mov ecx, [r13 + N_A]
+    mov edx, X17
+    call reg_of
+    mov r15d, eax
+    mov ecx, [r13 + N_B]
+    mov edx, X8
+    call reg_of
+    RRR r14d, r12d, r15d, eax
+    jmp .store
 .neg:
     mov ecx, esi
     mov edx, SCRATCH
@@ -1621,20 +1662,28 @@ FUNC c_value, 16
     mov [L(8)], edx
     mov ecx, X17
     mov edx, eax
-    call mov_ri
+    call num_reg
+    mov r15d, eax
+    ; hasil baginya langsung ke tujuannya
+    mov eax, X17
+    cmp r13d, O_DIV
+    jne .m_dst
+    mov eax, r12d
+.m_dst:
+    mov [L(12)], eax
     test byte [rbx + N_FL], FL_UNS
     jz .m_signed
     ; a >= 0: kali tanpa tanda, geser sekalian
-    RRR 0x9BA07C00, X17, r14d, X17
+    RRR 0x9BA07C00, X17, r14d, r15d
     mov r8d, [L(8)]
     add r8d, 32
     mov edx, X17
-    mov ecx, X17
+    mov ecx, [L(12)]
     mov eax, 0xD340FC00
     call o_rrr
     jmp .m_have
 .m_signed:
-    RRR 0x9B207C00, X17, r14d, X17
+    RRR 0x9B207C00, X17, r14d, r15d
     mov eax, [L(4)]
     xor eax, edi
     test eax, eax
@@ -1665,21 +1714,20 @@ FUNC c_value, 16
 .m_sign:
     ; + bit tandanya
     mov eax, 0x0B400000 | (31 << 10)
-    RRR eax, X17, X17, X17
+    mov ecx, [L(12)]
+    RRR eax, ecx, X17, X17
 .m_have:
     cmp r13d, O_DIV
-    jne .m_mod
-    mov ecx, r12d
-    mov edx, X17
-    call mov_rr
-    jmp .store
-.m_mod:
+    je .store
     ; sisanya: a - q * d, d dimuat ke x8 terus tuker peran
     mov ecx, X8
     mov edx, edi
-    call mov_ri
-    mov r15d, X17
-    jmp .msub
+    call num_reg
+    mov edi, r14d
+    shl edi, 10
+    or edi, 0x1B008000
+    RRR edi, r12d, eax, X17
+    jmp .store
 
 .store:
     cmp dword [rbx + N_LOC], LOC_STACK
@@ -1775,19 +1823,319 @@ FUNC elem
     mov edx, X17
     call reg_of
     mov r13d, eax
-    lea edx, [r14d + r15d]
+    add r14d, r15d
+    ; tetangganya barusan dibuka? tinggal beda jaraknya
+    mov ecx, r14d
+    mov edx, r13d
+    mov r8d, edi
+    mov r9d, edi
+    call ea_hit
+    cmp eax, -1
+    jne .near
+    ; masih banyak temennya? sekalian disiapin
+    call ea_more
+    cmp eax, 2
+    jb .far
+    mov ecx, [rbx + N_C]
+    call var_va
+    mov r10d, eax
+    mov ecx, r14d
+    mov edx, r13d
+    mov r8d, edi
+    mov r9d, edi
+    call ea_get
+.near:
+    mov ecx, edi
+    shr eax, cl
+    shl eax, 10
+    or esi, eax
+    mov edx, [ea_reg]
+    RRR esi, r12d, edx, 0
+    jmp .r
+.far:
+    mov edx, r14d
+    call kr_addr
+    mov r15d, eax
+    cmp eax, -1
+    jne .base
+    mov edx, r14d
     mov ecx, X8
     call adr_to
-    ; bentuk register: [x8, w, uxtw #k]
+    mov r15d, X8
+.base:
+    ; bentuk register: [x, w, uxtw #k]
     sub esi, 0x39000000 - 0x38204800
     test edi, edi
     jz .go
     or esi, 0x1000
 .go:
-    mov eax, esi
-    RRR eax, r12d, X8, r13d
+    RRR esi, r12d, r15d, r13d
 .r:
     ENDF
+
+; alamat elemen yang masih ada di register. dipake lagi buat elemen tetangganya yang indexnya dari register
+; yang sama. biasanya di x8, tapi kalo loopnya gantian buka beberapa array tiap array dapet register sendiri
+%define EA_REG  0
+%define EA_POS  4               ; posisi instruksi yang ngitungnya, -1 = udah ga berlaku
+%define EA_END  8               ; yang udah diperiksa sampai sini
+%define EA_IDX  12              ; register indexnya
+%define EA_LOG  16              ; log2 ukuran elemennya
+%define EA_KEY  20              ; alamatnya kalo indexnya nol
+%define EA_SIZE 32
+%define EA_MAX  8
+BSS
+ea_tab  resb EA_SIZE * EA_MAX
+ea_n    resd 1
+ea_reg  resd 1                  ; hasil ea_hit / ea_get: registernya
+CODE
+
+; ecx = alamat elemen kalo indexnya nol, edx = register index, r8d = log2 ukuran elemen, r9d = log2 yang diakses
+; -> eax = jaraknya dari register ea_reg, -1 kalo ga ada yang pas
+FUNC ea_hit, 16
+    mov [L(0)], ecx
+    mov [L(4)], edx
+    mov r12d, r8d
+    mov r13d, r9d
+    lea rsi, [ea_tab]
+    mov edi, [ea_n]
+.l:
+    dec edi
+    js .no
+    cmp dword [rsi + EA_POS], -1
+    je .n
+    mov eax, [L(4)]
+    cmp [rsi + EA_IDX], eax
+    jne .n
+    cmp [rsi + EA_LOG], r12d
+    jne .n
+    mov r14d, [L(0)]
+    sub r14d, [rsi + EA_KEY]
+    js .n
+    mov ecx, r13d
+    mov eax, r14d
+    shr eax, cl
+    cmp eax, 4096
+    jae .n
+    shl eax, cl
+    cmp eax, r14d
+    jne .n
+    call .live
+    jz .n
+    mov eax, [rsi + EA_REG]
+    mov [ea_reg], eax
+    mov eax, r14d
+    jmp .r
+.n:
+    add rsi, EA_SIZE
+    jmp .l
+.no:
+    mov eax, -1
+.r:
+    ENDF
+; register catatan rsi belum berubah? nz kalo iya
+.live:
+    ; ada label di tengahnya? yang loncat ke situ isinya lain
+    mov eax, [rsi + EA_POS]
+    cmp eax, [fl_lab]
+    jb .dead
+    call o_pos
+    mov r15d, eax
+    mov ebx, [rsi + EA_END]
+.lv:
+    cmp ebx, r15d
+    jae .ok
+    mov rax, [o_base]
+    mov eax, [rax + rbx]
+    add ebx, 4
+    call .kills
+    jz .lv
+.dead:
+    mov dword [rsi + EA_POS], -1
+    xor eax, eax
+    test eax, eax
+    ret
+.ok:
+    mov [rsi + EA_END], r15d
+    mov eax, 1
+    test eax, eax
+    ret
+; instruksi eax mungkin ngubah register catatan rsi atau register indexnya? nz kalo iya
+.kills:
+    mov ecx, eax
+    shr ecx, 25
+    and ecx, 15
+    mov edx, ecx
+    and edx, 7
+    cmp edx, 7
+    je .simd
+    and edx, 5
+    cmp edx, 4
+    je .mem
+    and ecx, 14
+    cmp ecx, 10
+    jne .rd
+    ; lompatan aman, panggilan ngga
+    mov ecx, eax
+    shr ecx, 26
+    cmp ecx, 0x25
+    je .yes
+    cmp ecx, 0x34
+    jae .yes
+    jmp .safe
+.simd:
+    ; yang hasilnya ke register biasa: umov, smov, sama fmov / fcvt
+    mov ecx, eax
+    and ecx, 0xBFE02400
+    cmp ecx, 0x0E002400
+    je .rd
+    mov ecx, eax
+    and ecx, 0x7F20FC00
+    cmp ecx, 0x1E200000
+    je .rd
+    mov ecx, eax
+    and ecx, 0x7F200000
+    cmp ecx, 0x1E000000
+    je .rd
+    jmp .safe
+.mem:
+    mov ecx, eax
+    shr ecx, 27
+    and ecx, 7
+    cmp ecx, 7
+    jne .yes
+    test eax, 1 << 24
+    jnz .mem_rt
+    ; yang ngubah alamatnya sekalian dianggap ngerusak
+    mov ecx, eax
+    and ecx, 0x00200C00
+    cmp ecx, 0x00200800
+    jne .yes
+.mem_rt:
+    test eax, 1 << 26
+    jnz .safe
+    test eax, 3 << 22
+    jz .safe
+.rd:
+    and eax, 31
+    cmp eax, [rsi + EA_REG]
+    je .yes
+    cmp eax, [rsi + EA_IDX]
+    jne .safe
+.yes:
+    mov eax, 1
+    test eax, eax
+    ret
+.safe:
+    xor eax, eax
+    test eax, eax
+    ret
+
+; sama kayak ea_hit, tapi dihitung kalo belum ada. r10d = alamat arraynya
+FUNC ea_get
+    mov esi, ecx
+    mov edi, edx
+    mov r12d, r8d
+    mov r13d, r10d
+    call ea_hit
+    cmp eax, -1
+    jne .r
+    ; pangkalnya dibuletin ke bawah, biar elemen lain yang deket bisa nebeng
+    mov r14d, esi
+    sub r14d, r13d
+    add r14d, 16
+    and r14d, 0xFF0
+    sub esi, r14d
+    mov edx, esi
+    call kr_addr
+    mov ebx, eax
+    ; dihitung lagi di loop yang sama = ketimpa array lain: enaknya punya register sendiri
+    cmp dword [kr_use], 0
+    jne .ptr
+    cmp dword [kr_seen], 2
+    jb .own
+.ptr:
+    mov edx, esi
+    call kr_ptr
+    cmp eax, -1
+    jne .have
+.own:
+    mov eax, X8
+.have:
+    mov [ea_reg], eax
+    ; catatannya: yang registernya sama ditimpa
+    lea rdx, [ea_tab]
+    mov ecx, [ea_n]
+.f:
+    test ecx, ecx
+    jz .new
+    cmp [rdx + EA_REG], eax
+    je .slot
+    add rdx, EA_SIZE
+    dec ecx
+    jmp .f
+.new:
+    cmp dword [ea_n], EA_MAX
+    jb .add
+    ; penuh: yang terakhir ngalah
+    sub rdx, EA_SIZE
+    jmp .slot
+.add:
+    inc dword [ea_n]
+.slot:
+    mov r15, rdx
+    mov [r15 + EA_REG], eax
+    mov [r15 + EA_IDX], edi
+    mov [r15 + EA_LOG], r12d
+    mov [r15 + EA_KEY], esi
+    call o_pos
+    mov [r15 + EA_POS], eax
+    cmp ebx, -1
+    jne .base
+    mov ebx, [ea_reg]
+    mov ecx, ebx
+    mov edx, esi
+    call adr_to
+.base:
+    mov eax, r12d
+    shl eax, 10
+    or eax, 0x8B204000 | (2 << 13)
+    mov ecx, [ea_reg]
+    RRR eax, ecx, ebx, edi
+    call o_pos
+    mov [r15 + EA_END], eax
+    mov eax, r14d
+.r:
+    ENDF
+
+; sesudah node rbx, di blok yang sama: berapa lagi yang buka array itu pake index yang sama? -> eax
+ea_more:
+    mov r8, rbx
+    xor eax, eax
+    mov r9d, 48
+.l:
+    ND r8, [r8 + N_NEXT]
+    movzx ecx, byte [r8 + N_OP]
+    cmp ecx, O_LOAD
+    je .same
+    cmp ecx, O_STORE
+    je .same
+    cmp ecx, O_ARG
+    jb .n
+    cmp ecx, O_CHECK
+    je .n
+    ret
+.same:
+    mov ecx, [r8 + N_A]
+    cmp ecx, [rbx + N_A]
+    jne .n
+    mov ecx, [r8 + N_C]
+    cmp ecx, [rbx + N_C]
+    jne .n
+    inc eax
+.n:
+    dec r9d
+    jnz .l
+    ret
 
 ; ecx = variabel teks (di atas jumlah variabel = tempat sementara) -> eax = alamatnya
 str_va:
