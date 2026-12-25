@@ -77,6 +77,13 @@
 %define O_VSUM    34    ; jumlah semua lajur 32 bit a
 %define O_INPUT   35    ; d = baris. aux 2 + 256 * n: manggil fungsi d, n modal di a b c. aux 3: angka acak a..b
                         ; aux 4: yang dibaca pecahan
+                        ; aux IN_PART: langkah-langkah awal partisi array d (part.asm). a = i, b = j, c = pembandingnya,
+                        ; sisa aux-nya ujungnya (PQ_*), terus perbandingan kiri sama kanan (PO_*). hasilnya i.
+                        ; j-nya diambil node IN_PART_J (a = node partisinya) yang selalu persis di belakangnya
+%define IN_PART   5
+%define IN_PART_J 6
+%define PN_L      11
+%define PN_R      13
 %define O_STREQ   36    ; a,c = kiri, b,d = kanan (aux 1: kanan teks konstan d,w ; aux 2: kanan null)
                         ; aux 3 + 256 * kondisi (+ 2048: mundur): nyari index dari a + d yang isi array c-nya
                         ; <kondisi> b. ga ada yang kena: hasilnya index di luar array

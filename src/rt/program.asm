@@ -189,6 +189,7 @@ p_outcon equ PST(96)            ; bukan nol = langsung ke layar / dari keyboard,
 p_incon  equ PST(100)
 p_dec    equ PST(104)           ; huruf yang bytenya baru dateng sebagian + sisa bytenya
 p_need   equ PST(108)
+%define S_CALM 60               ; (ditulis kode yang dihasilin) partisi yang ga nuker apa-apa, berturut-turut
 %define S_SLIM 112              ; (ditulis kode yang dihasilin) rekursi: stack ga boleh lewat sini
 %define S_HASV 120              ; hasil ngecek avx2, buat fungsi yang ada simdnya
 %define S_LINE 52

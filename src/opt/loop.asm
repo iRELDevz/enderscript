@@ -2776,6 +2776,8 @@ FUNC carry, 48
     jne .s_3
     cmp byte [rbx + N_AUX], 2
     je .r
+    cmp byte [rbx + N_AUX], IN_PART
+    je .r
 .s_3:
     cmp eax, O_STORE
     jne .s
@@ -3070,6 +3072,8 @@ FUNC sel_load, 24
     cmp eax, O_INPUT
     jne .f_go
     cmp byte [rbx + N_AUX], 2
+    je .no
+    cmp byte [rbx + N_AUX], IN_PART
     je .no
 .f_go:
     cmp eax, O_LOAD

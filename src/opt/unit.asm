@@ -1046,6 +1046,10 @@ data_end:
     add eax, [pk_need]
     add eax, 16
 .no_pack:
+    cmp dword [pq_used], 0          ; partisi bacanya kelebihan
+    je .part
+    add eax, 512
+.part:
 %endif
 %ifdef OWN_STACK
     cmp dword [g_rec], 0
