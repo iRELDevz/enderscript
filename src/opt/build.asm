@@ -2332,6 +2332,7 @@ FUNC b_leaf, 32
     mov [L(4)], edx
     mov [L(8)], r8d
     or r8d, [g_ncalls]
+    test r8d, r8d
     jnz .str_left
 .str_right:
     mov ecx, edi
