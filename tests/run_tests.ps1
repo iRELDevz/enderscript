@@ -294,6 +294,21 @@ if (Test-Selected 'size_small') {
     )
 }
 
+# loop beratnya beneran dibagi ke beberapa inti? hasilnya sama aja kalo engga, jadi dicek dari import thread-nya
+# (yang milih loopnya sama di semua OS, cukup diliat di windows)
+if ($env:OS -eq 'Windows_NT' -and (Test-Selected 'parallel_used')) {
+    $dir = Join-Path $PSScriptRoot 'out'
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'run\parallel_matrix.es') (Join-Path $dir 'parallel_used.es') -Force
+    $r = Invoke-Native $compiler @('parallel_used.es') $dir
+    $file = Join-Path $dir '.ender\parallel_used.exe'
+    $used = (Test-Path -LiteralPath $file) -and [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($file)).Contains('CreateThread')
+    Write-Result 'run\parallel_used' ($r.ExitCode -eq 0 -and $used) @(
+        'expected: exit 0, the program can start threads',
+        ('actual: exit ' + $r.ExitCode + ', threads: ' + $used)
+    )
+}
+
 # nama file di luar codepage windows. ditulis pake kode huruf soalnya powershell 5.1 salah baca kalo langsung
 if (Test-Selected 'file_name') {
     $dir = Join-Path $PSScriptRoot 'out'
