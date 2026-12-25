@@ -14,11 +14,47 @@ av_note  resq 1         ; dicatatnya di sini
 av_seen  resq 1         ; per variabel: 0 = belum disentuh, 1 = nol awalnya bisa kebaca, lainnya = 2 + nomor
                         ; loop paling luar yang udah ngisi semuanya
 av_init  resq 1         ; jangkauan simpanan pertamanya
+av_par   resq 1         ; per variabel: 1 = modal angka punya fungsi yang dipanggil beneran. yang dikirim ke
+                        ; sana dicatat juga, sama kayak simpanan ke array. pecahan: AP_*
 b_top    resd 1         ; b_range berikutnya jalanin statement paling luar
 b_stmt   resd 1         ; statement paling luar yang lagi dibangun
 CODE
 
 FUNC arr_scan
+    mov ecx, dword [g_nvars]
+    add ecx, 16
+    call mem_alloc
+    mov [av_par], rax
+    mov r12, rax
+    xor esi, esi
+.p_fn:
+    cmp esi, dword [g_nfn]
+    jae .p_done
+    FNP rbx, esi
+    inc esi
+    mov eax, [rbx + FN_FLAG]
+    and eax, FF_REAL | FF_USED
+    cmp eax, FF_REAL | FF_USED
+    jne .p_fn
+    mov ecx, [rbx + FN_NPAR]
+    mov edx, [rbx + FN_PAR]
+    shl rdx, 4
+    add rdx, [g_pars]
+.p:
+    dec ecx
+    js .p_fn
+    mov eax, [rdx + PR_VAR]
+    cmp dword [rdx + PR_TYPE], TY_INT
+    lea rdx, [rdx + PR_SIZE]
+    je .p_int
+    cmp dword [rdx + PR_TYPE - PR_SIZE], TY_FLOAT
+    jne .p
+    mov byte [r12 + rax], AP_NEW
+    jmp .p
+.p_int:
+    mov byte [r12 + rax], 1
+    jmp .p
+.p_done:
     xor esi, esi
     xor edi, edi
 .v:
@@ -53,6 +89,17 @@ FUNC arr_scan
     inc ecx
     cmp ecx, dword [g_nvars]
     jb .v_init
+    ; modal ga punya nol awal
+    mov rdx, [av_par]
+    mov r8, [av_seen]
+    xor ecx, ecx
+.v_par:
+    movzx eax, byte [rdx + rcx]
+    add eax, eax
+    mov [r8 + rcx * 4], eax
+    inc ecx
+    cmp ecx, dword [g_nvars]
+    jb .v_par
     mov dword [sweep], 1
     mov dword [av_exact], 0
     mov rax, [av_range]
@@ -75,6 +122,11 @@ FUNC arr_scan
 .f:
     cmp esi, dword [g_nvars]
     jae .stable
+    mov rax, [av_par]
+    cmp byte [rax + rsi], AP_SAME
+    jne .f_int
+    mov byte [rax + rsi], AP_ANY
+.f_int:
     mov ecx, esi
     call .int_arr
     jne .f_n
@@ -190,11 +242,14 @@ FUNC arr_scan
     cmp word [rdx + VR_TYPE], TY_INT
     ret
 .ia_no:
+    ; modal ikut dihitung, tapi ga bisa dipersempit
+    mov rax, [av_par]
+    movzx eax, byte [rax + rcx]
     cmp eax, 1
     ret
 .ia_flat:
-    xor eax, eax
-    jmp .ia_no
+    cmp ecx, INT_MIN
+    ret
 ; isi awal semua variabel balik ke nol
 .zero:
     xor ecx, ecx
@@ -366,18 +421,92 @@ FUNC arr_note
     je .r
     mov ebx, esi
     add rbx, [ir]
+    movzx ecx, byte [rbx + N_OP]
     mov eax, [rbx + N_B]
-    cmp byte [rbx + N_OP], O_STORE
+    cmp ecx, O_STORE
     je .note
-    cmp byte [rbx + N_OP], O_FILL
-    jne .l
     mov eax, [rbx + N_A]
+    cmp ecx, O_FILL
+    je .note
+    cmp ecx, O_INPUT
+    je .call
+    cmp ecx, O_STOREV
+    jne .l
+    ; modal yang dititipin di memori
+    mov edi, eax
+    mov ecx, [rbx + N_C]
+    mov rdx, [av_par]
+    add rdx, rcx
+    movzx eax, byte [rdx]
+    test eax, eax
+    jz .l
+    cmp eax, AP_ANY
+    je .l
+    cmp eax, 1
+    jne .flt
+    call .one
+    jmp .l
+.flt:
+    ND rdi, edi
+    mov r8, [av_range]
+    lea r8, [r8 + rcx * 8]
+    cmp byte [rdi + N_OP], O_FCONST
+    jne .flt_any
+    mov ecx, [rdi + N_C]
+    mov r9d, [rdi + N_D]
+    cmp eax, AP_NEW
+    je .flt_new
+    cmp [r8], ecx
+    jne .flt_any
+    cmp [r8 + 4], r9d
+    je .l
+.flt_any:
+    mov byte [rdx], AP_ANY
+    mov dword [av_chg], 1
+    jmp .l
+.flt_new:
+    mov [r8], ecx
+    mov [r8 + 4], r9d
+    mov byte [rdx], AP_SAME
+    mov dword [av_chg], 1
+    jmp .l
 .note:
     mov edi, eax
     mov ecx, [rbx + N_C]
     VARP rdx, ecx
     cmp word [rdx + VR_TYPE], TY_INT
     jne .l
+    call .one
+    jmp .l
+.call:
+    ; modal yang lewat register
+    cmp byte [rbx + N_AUX], 2
+    jne .l
+    movzx r14d, word [rbx + N_AUX]
+    shr r14d, 8
+    FNP r12, [rbx + N_D]
+    mov r13d, [r12 + FN_PAR]
+    shl r13, 4
+    add r13, [g_pars]
+    xor r12d, r12d
+.c_par:
+    cmp r12d, r14d
+    jae .l
+    mov eax, [r13 + PR_TYPE]
+    mov ecx, [r13 + PR_VAR]
+    add r13, PR_SIZE
+    cmp eax, TY_STR
+    je .c_par
+    cmp eax, TY_FLOAT
+    je .c_par
+    mov edi, [rbx + r12 * 4 + N_A]
+    inc r12d
+    cmp eax, TY_INT
+    jne .c_par
+    call .one
+    jmp .c_par
+; node edi disimpan ke variabel ecx
+.one:
     ND rdi, edi
     mov rdx, [av_init]
     lea rdx, [rdx + rcx * 8]
@@ -419,7 +548,7 @@ FUNC arr_note
 .hi:
     mov eax, [rdi + N_HI]
     cmp eax, [rdx + 4]
-    jle .l
+    jle .o_r
     ; batas atas dicoba pas dulu, biar pengalian vektor tau angkanya kecil
     cmp dword [rdx + 4], 0
     je .hi_set
@@ -455,7 +584,8 @@ FUNC arr_note
 .hi_set:
     mov dword [av_chg], 1
     mov [rdx + 4], eax
-    jmp .l
+.o_r:
+    ret
 .exact:
     cmp eax, [rdx]
     jge .ex_hi
@@ -463,8 +593,8 @@ FUNC arr_note
 .ex_hi:
     mov eax, [rdi + N_HI]
     cmp eax, [rdx + 4]
-    jle .l
+    jle .o_r
     mov [rdx + 4], eax
-    jmp .l
+    ret
 .r:
     ENDF

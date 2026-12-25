@@ -1111,6 +1111,322 @@ FUNC ra_chain
 .l_r:
     ret
 
+%ifdef CPU_ARM64
+; kondisi ecx = a or b or .. / a and b and ..? cmp yang pertama, sisanya ccmp, jadi lompatannya cuma satu dan ga
+; ada yang dikumpulin di register. eax = 1 kalo jadi
+FUNC ra_flags
+    test ecx, ecx
+    jz .no
+    mov esi, ecx
+    xor edx, edx
+    xor r13d, r13d                  ; perbandingan keberapa
+    mov r12d, -1                    ; jenisnya: 1 = or
+    call .gate
+    jz .no
+    cmp r12d, -1
+    je .no
+    mov ecx, esi
+    call .walk
+    jnz .no
+    cmp r13d, 6
+    ja .no
+    xor r13d, r13d
+    mov ecx, esi
+    call .mark
+    mov eax, 1
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+; node ecx (edx = 1: dibalik) and / or yang jenisnya sama? nz kalo iya: rcx = nodenya, edx = dibalik apa ga
+.gate:
+    add rcx, [ir]
+    cmp dword [rcx + N_USE], 1
+    jne .g_no
+    test byte [rcx + N_FL], FL_VEC | FL_FUSE
+    jnz .g_no
+    movzx eax, byte [rcx + N_OP]
+    cmp eax, O_CMP
+    jne .g_op
+    ; (rantai) == 0
+    movzx eax, word [rcx + N_AUX]
+    cmp eax, C_NE
+    ja .g_no
+    xor eax, 1
+    xor edx, eax
+    ND r8, [rcx + N_B]
+    cmp byte [r8 + N_OP], O_CONST
+    jne .g_no
+    cmp dword [r8 + N_LO], 0
+    jne .g_no
+    mov ecx, [rcx + N_A]
+    jmp .gate
+.g_op:
+    sub eax, O_AND
+    cmp eax, 1
+    ja .g_no
+    xor eax, edx
+    cmp r12d, -1
+    je .g_new
+    cmp eax, r12d
+    jne .g_no
+.g_new:
+    mov r8, rcx
+    mov r9d, eax
+    mov eax, [r8 + N_A]
+    call .bool
+    jnz .g_bad
+    mov eax, [r8 + N_B]
+    call .bool
+    jnz .g_bad
+    mov r12d, r9d
+    mov rcx, r8
+    test rcx, rcx
+    ret
+.g_bad:
+    mov rcx, r8
+.g_no:
+    xor eax, eax
+    test eax, eax
+    ret
+.bool:
+    ND rcx, eax
+    mov eax, [rcx + N_LO]
+    cmp byte [rcx + N_OP], O_FCMP
+    je .b_r
+    cmp byte [rcx + N_OP], O_CONST
+    je .b_no
+    test byte [rcx + N_FL], FL_VEC
+    jnz .b_r
+    or eax, [rcx + N_HI]
+    cmp eax, 1
+.b_r:
+    ret
+.b_no:
+    test rcx, rcx
+    ret
+; semua ujung rantai ecx bisa? z kalo iya
+.walk:
+    push rcx
+    push rdx
+    call .gate
+    jz .w_leaf
+    pop rax
+    pop rax
+    push rcx
+    push rdx
+    mov ecx, [rcx + N_A]
+    call .walk
+    pop rdx
+    pop rcx
+    jnz .w_r
+    mov ecx, [rcx + N_B]
+    jmp .walk
+.w_leaf:
+    pop rdx
+    pop rcx
+    inc r13d
+    add rcx, [ir]
+    cmp byte [rcx + N_OP], O_FCMP
+    jne .w_yes
+    cmp r13d, 1                     ; pecahan cuma boleh yang paling depan
+    ret
+.w_yes:
+    cmp eax, eax
+.w_r:
+    ret
+.mark:
+    push rcx
+    push rdx
+    call .gate
+    jz .m_leaf
+    pop rax
+    pop rax
+    ; pembungkus (rantai) == 0 ikut ditandain
+.m_wrap:
+    add rax, [ir]
+    or byte [rax + N_FL], FL_FUSE
+    cmp rax, rcx
+    je .m_gate
+    mov eax, [rax + N_A]
+    jmp .m_wrap
+.m_gate:
+    mov word [rcx + N_AUX], CH_FLAG
+    push rcx
+    push rdx
+    mov ecx, [rcx + N_A]
+    call .mark
+    pop rdx
+    pop rcx
+    mov ecx, [rcx + N_B]
+    jmp .mark
+.m_leaf:
+    pop rdx
+    pop rcx
+    inc r13d
+    add rcx, [ir]
+    movzx eax, byte [rcx + N_OP]
+    cmp eax, O_FCMP
+    je .m_cmp
+    cmp eax, O_CMP
+    jne .m_r
+.m_cmp:
+    cmp r13d, 1
+    je .m_first
+    mov dword [rcx + N_C], 1        ; ccmp ga bisa ngetes bit
+.m_first:
+    inc dword [rcx + N_MAP]
+    mov eax, [rcx + N_MAP]
+    cmp eax, [rcx + N_USE]
+    jne .m_r
+    or byte [rcx + N_FL], FL_FUSE
+.m_r:
+    ret
+%endif
+
+; hasil block (fungsi yang ditempel) selalu angka pasti, terus cuma dipake if persis di belakangnya: yang keluar
+; dari block langsung lompat ke cabang yang bener, ga usah dititipin ke register terus dites lagi.
+; block c = if-nya, br sama endblk c = 1 (cabang benar) / 2 (cabang salah), kondisi if-nya jadi 0
+FUNC ra_thread, 8
+    mov esi, H_FIRST
+.l:
+    ND rbx, esi
+    mov esi, [rbx + N_NEXT]
+    cmp esi, H_LAST
+    je .r
+    ND rbx, esi
+    cmp byte [rbx + N_OP], O_ENDBLK
+    jne .l
+    mov edi, [rbx + N_NEXT]
+    ND r12, edi
+    cmp byte [r12 + N_OP], O_PHI
+    jne .l
+    cmp dword [r12 + N_USE], 1
+    jne .l
+    xor r13d, r13d
+    mov eax, [r12 + N_NEXT]
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_CMP
+    jne .if
+    ; if hasilnya <banding> angka
+    cmp [rcx + N_A], edi
+    jne .l
+    cmp dword [rcx + N_USE], 1
+    jne .l
+    ND rdx, [rcx + N_B]
+    cmp byte [rdx + N_OP], O_CONST
+    jne .l
+    mov r13, rcx
+    mov edi, eax
+    mov eax, [rcx + N_NEXT]
+    ND rcx, eax
+.if:
+    cmp byte [rcx + N_OP], O_IF
+    jne .l
+    cmp [rcx + N_A], edi
+    jne .l
+    mov r14d, eax
+    ; semua yang nyampe sini bawa angka?
+    xor r15d, r15d
+    mov edi, [r12 + N_A]
+.arg:
+    test edi, edi
+    jz .args
+    ND rdx, edi
+    mov edi, [rdx + N_C]
+    mov eax, [rdx + N_A]
+    call strip
+    cmp byte [rcx + N_OP], O_CONST
+    jne .l
+    call .jump
+    cmp rdx, rbx
+    je .arg
+    cmp byte [rdx + N_OP], O_BR
+    jne .l
+    mov eax, [rbx + N_B]
+    cmp [rdx + N_B], eax
+    jne .l
+    inc r15d
+    jmp .arg
+.args:
+    mov edi, [rbx + N_B]
+    mov eax, edi
+.br:
+    ND rcx, eax
+    mov eax, [rcx + N_NEXT]
+    cmp eax, esi
+    je .brs
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_BR
+    jne .br
+    cmp [rcx + N_B], edi
+    jne .br
+    dec r15d
+    jmp .br
+.brs:
+    test r15d, r15d
+    jnz .l
+    mov edi, [r12 + N_A]
+.set:
+    test edi, edi
+    jz .sets
+    ND rdx, edi
+    mov eax, [rdx + N_A]
+    call strip
+    mov eax, [rcx + N_LO]
+    test r13, r13
+    jz .bool
+    push rbx
+    push rsi
+    push rdi
+    push r12
+    mov rsi, rcx
+    ND rdi, [r13 + N_B]
+    movzx ebx, word [r13 + N_AUX]
+    mov r12d, O_CMP
+    call fold_const
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+.bool:
+    mov r8d, 1
+    test eax, eax
+    jnz .side
+    inc r8d
+.side:
+    ND rdx, edi
+    mov rcx, rdx
+    mov edi, [rdx + N_C]
+    call .jump
+    mov [rdx + N_C], r8d
+    call nd_unlink
+    jmp .set
+.sets:
+    mov rcx, r12
+    call nd_unlink
+    test r13, r13
+    jz .cond
+    mov rcx, r13
+    call nd_unlink
+.cond:
+    ND rcx, r14d
+    xor eax, eax
+    mov [rcx + N_A], eax
+    mov [rcx + N_AUX], ax
+    ND rcx, [rbx + N_B]
+    mov [rcx + N_C], r14d
+    jmp .l
+.r:
+    ENDF
+; salinan rdx punya siapa -> rdx = br / marker penutupnya
+.jump:
+    ND rdx, [rdx + N_NEXT]
+    cmp byte [rdx + N_OP], O_ARG
+    je .jump
+    ret
+
 ; buang yang ga kepake dari daftar, gabung perbandingan ke pemakainya, kasih nomor posisi
 FUNC ra_clean
     mov esi, H_FIRST
@@ -1142,6 +1458,7 @@ FUNC ra_clean
     mov esi, eax
     jmp .l
 .fuse:
+    call ra_thread
 %ifndef CPU_ARM64
     ; a[i] = a[i] + x: langsung di memorinya
     mov esi, H_FIRST
@@ -1289,6 +1606,12 @@ FUNC ra_clean
     je .c_chk
     cmp eax, O_SEL
     jne .c1
+%ifdef CPU_ARM64
+    mov ecx, [rbx + N_A]
+    call ra_flags
+    test eax, eax
+    jnz .c1
+%endif
     jmp .c_use
 .c_if:
     movzx edx, word [rbx + N_AUX]
@@ -1302,13 +1625,33 @@ FUNC ra_clean
     cmp byte [rcx + N_OP], O_BR
     je .c_exit
     cmp byte [rcx + N_OP], O_ARG
-    jne .c_use
+    jne .c_any
     mov ecx, [rcx + N_NEXT]
     jmp .c_br
 .c_exit:
     ND rcx, [rcx + N_B]
     cmp byte [rcx + N_OP], O_LOOP
-    jne .c_use
+    je .c_sure
+    ; return di dalem loop: keluarnya ke ujung block yang ada di luar loopnya
+    mov eax, [rbx + N_RG]
+.c_up:
+    cmp eax, [rcx + N_RG]
+    je .c_any
+    ND r8, eax
+    mov eax, [r8 + RG_PAR]
+    test eax, eax
+    jz .c_any
+    cmp dword [r8 + RG_LOOP], 0
+    je .c_up
+    jmp .c_sure
+.c_any:
+%ifdef CPU_ARM64
+    mov ecx, [rbx + N_A]
+    call ra_flags
+    test eax, eax
+    jnz .c1
+%endif
+    jmp .c_use
 .c_sure:
     and edx, 1
     mov ecx, [rbx + N_A]
@@ -1508,6 +1851,8 @@ FUNC ra_clean
     jne .c2
     cmp word [rbx + N_AUX], C_NE
     ja .c2
+    cmp dword [rbx + N_C], 0        ; bagian rantai ccmp
+    jne .c2
     mov ecx, [rbx + N_B]
     add rcx, [ir]
     cmp byte [rcx + N_OP], O_CONST

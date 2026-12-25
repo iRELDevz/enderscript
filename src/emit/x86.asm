@@ -2258,7 +2258,7 @@ FUNC c_value, 16
     mov edx, r15d
     mov r8d, r14d
     call sh_ri
-    jmp .store
+    jmp .flagged
 
 .cmp:
     ; kebalikan bool: x ^ 1

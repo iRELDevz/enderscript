@@ -1121,6 +1121,8 @@ FUNC tail_copy, 8
     jmp .go
     ; "if c: [salinan] keluar", [salinan], endloop
 .if:
+    cmp dword [rbx + N_A], 0
+    je .no
     mov edi, [rbx + N_B]
     mov ecx, [rbx + N_NEXT]
     call .args
@@ -1204,7 +1206,7 @@ FUNC emit_node, 32
     cmp eax, O_BLOCK
     je .block
     cmp eax, O_ENDBLK
-    je .label_c
+    je .endblk
     cmp eax, O_BR
     je .br
     mov rsi, rbx
@@ -1240,6 +1242,16 @@ FUNC emit_node, 32
     mov eax, [rbx + N_B]
     add rax, [ir]
     mov edx, [rax + N_B]
+    cmp dword [rbx + N_C], 0
+    je .br_look
+    ; langsung ke cabang if di belakang block-nya
+    cmp dword [rbx + N_C], 2
+    je .br_far
+    mov ecx, edx
+    add rcx, [ir]
+    cmp dword [rcx + N_C], 2
+    je .br_far
+.br_look:
     mov ecx, [rbx + N_NEXT]
 .br_near:
     cmp ecx, edx
@@ -1258,20 +1270,46 @@ FUNC emit_node, 32
     test r8d, r8d
     jnz .br_near
 .br_far:
+    mov rcx, rbx
     call .br_target
     call c_jmp
     jmp .self
-; rbx = br -> ecx = label
+; rcx = br -> ecx = label
 .br_target:
-    mov ecx, [rbx + N_B]
+    mov edx, [rcx + N_C]
+    mov ecx, [rcx + N_B]
     add rcx, [ir]
+    cmp edx, 2
+    jne .br_end
+    mov ecx, [rcx + N_C]
+    add rcx, [ir]
+    mov ecx, [rcx + N_HI]
+    ret
+.br_end:
     mov ecx, [rcx + N_W]
     ret
 
 .block:
     call new_label
     mov [rbx + N_W], eax
+    cmp dword [rbx + N_C], 0
+    je .self
+    ; label cabang salah if-nya disiapin dari sini
+    call new_label
+    mov ecx, [rbx + N_C]
+    add rcx, [ir]
+    mov [rcx + N_HI], eax
     jmp .self
+.endblk:
+    cmp dword [rbx + N_C], 2
+    jne .label_c
+    mov ecx, [rbx + N_B]
+    add rcx, [ir]
+    mov ecx, [rcx + N_C]
+    add rcx, [ir]
+    mov ecx, [rcx + N_HI]
+    call c_jmp
+    jmp .label_c
 .exit:
     mov ecx, [rbx + N_B]
     call kr_close
@@ -1365,6 +1403,8 @@ FUNC emit_node, 32
     je .l_if
     cmp byte [rdx + N_OP], O_IF
     jne .l_no
+    cmp dword [rdx + N_A], 0
+    je .l_no
     cmp [rdx + N_B], r8d
     jne .l_no
     mov ecx, eax
@@ -1387,7 +1427,16 @@ FUNC emit_node, 32
     call c_jmp
     jmp .self
 
+.if_open:
+    ; yang nyampe sini pasti cabang benar, yang lain udah lompat duluan (ra_thread)
+    mov eax, [rbx + N_HI]
+    mov [rbx + N_W], eax
+    call new_label
+    mov [rbx + N_LO], eax
+    jmp .if_in
 .if:
+    cmp dword [rbx + N_A], 0
+    je .if_open
     ; pola: if c: [salinan] keluar. langsung lompat bersyarat
     mov ecx, [rbx + N_NEXT]
     call gather
@@ -1407,9 +1456,8 @@ FUNC emit_node, 32
     cmp byte [r15 + N_OP], O_ENDIF
     jne .if_plain
     ; r13 = br, r14d = endif
-    mov ecx, [r13 + N_B]
-    add rcx, [ir]
-    mov ecx, [rcx + N_W]
+    mov rcx, r13
+    call .br_target
     mov [L(0)], ecx                 ; label tujuan
     ; buntut loop? endif langsung disusul [salinan] endloop
     mov ecx, [r15 + N_NEXT]
@@ -1552,6 +1600,7 @@ FUNC emit_node, 32
     mov ecx, [rbx + N_W]
     xor r8d, r8d
     call .branch
+.if_in:
     ; else sama endif perlu tau labelnya
     mov eax, [rbx + N_B]
     add rax, [ir]

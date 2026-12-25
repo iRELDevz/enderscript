@@ -304,6 +304,8 @@ wh_cond:
     mov [bl_line], eax
     and ecx, 0x7FFFFFFF
     call b_cond
+    mov ecx, eax
+    call cond_known
     test ebx, ebx
     jns .r
     mov ebx, eax
@@ -825,10 +827,34 @@ FUNC wh_index
     jne .phi
     ND rdx, [rcx + N_B]
     cmp byte [rdx + N_OP], O_CONST
-    jne .l
+    jne .phi
     mov eax, [rcx + N_A]
     call strip
 .phi:
+    ; bisa juga nilai tetap + counter, atau nilai tetap - counter
+    movzx edx, byte [rcx + N_OP]
+    cmp edx, O_SUB
+    je .minus
+    cmp edx, O_ADD
+    jne .one
+    mov edi, [rcx + N_B]
+    mov eax, [rcx + N_A]
+    call .still
+    jz .other
+    mov eax, edi
+    mov edi, [rcx + N_A]
+    call .still
+    jnz .l
+    jmp .other
+.minus:
+    mov edi, [rcx + N_B]
+    mov eax, [rcx + N_A]
+    call .still
+    jnz .l
+.other:
+    mov eax, edi
+    call strip
+.one:
     cmp byte [rcx + N_OP], O_PHI
     jne .l
     mov edi, eax
@@ -857,6 +883,13 @@ FUNC wh_index
     xor eax, eax
 .r:
     ENDF
+; node eax udah ada sebelum loopnya? z kalo iya
+.still:
+    push rbx
+    ND rbx, eax
+    call carry_in
+    pop rbx
+    ret
 
 ; ecx = kondisi, edx = 0: ngecek nilai awal putaran, 1: ngecek nilai buat putaran berikutnya.
 ; r8d = paling dikit berapa putaran. eax = 1 kalo sesudah segitu putaran kondisinya pasti bener (frame rbx)

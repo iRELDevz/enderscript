@@ -632,6 +632,20 @@ FUNC fn_body, 8
     jne .par
     cmp eax, 2
     je .str
+    mov edx, [rbx + PR_VAR]
+    mov rcx, [av_par]
+    cmp byte [rcx + rdx], AP_SAME
+    jne .load
+    ; semua pemanggilnya ngirim angka yang sama
+    mov rcx, [av_range]
+    lea rcx, [rcx + rdx * 8]
+    mov edx, [rcx + 4]
+    mov ecx, [rcx]
+    call mk_fconst
+    mov edx, eax
+    mov ecx, [rbx + PR_VAR]
+    jmp .set
+.load:
     mov ecx, O_LOADV
     call nd_new
     mov ecx, [rbx + PR_VAR]
@@ -649,6 +663,16 @@ FUNC fn_body, 8
     jne .no_flt
     or byte [rax + N_FL], FL_FLT
 .no_flt:
+    cmp dword [rbx + PR_TYPE], TY_INT
+    jne .no_int
+    ; semua yang pernah dikirim ke sini ada di antara ini (array.asm)
+    mov r8, [av_range]
+    lea r8, [r8 + rcx * 8]
+    mov r9d, [r8]
+    mov [rax + N_LO], r9d
+    mov r9d, [r8 + 4]
+    mov [rax + N_HI], r9d
+.no_int:
     cmp dword [rbx + PR_TYPE], TY_BOOL
     jne .set
     mov dword [rax + N_LO], 0
@@ -1078,6 +1102,12 @@ FUNC b_call, 80
     jmp .r_par
 .r_mem:
     mov r13d, [rcx + PR_VAR]
+    cmp dword [sweep], 0
+    jne .r_store
+    mov rcx, [av_par]
+    cmp byte [rcx + r13], AP_SAME
+    je .r_par
+.r_store:
     mov ecx, O_STOREV
     call nd_new
     mov [rax + N_A], edi

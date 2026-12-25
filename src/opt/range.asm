@@ -13,6 +13,7 @@
 %define PT_SIZE 32
 %define MAX_PT  8192
 %define MAX_RF  16384
+%define MAX_KC  256
 %define PT_HASH 1024
 %define NW_MAX  256
 %define WD_MAX  24
@@ -30,6 +31,9 @@ pl_good  resd 1         ; 1 = bangunan sebelumnya semua tebakannya bener
 bl_path  resd 1         ; pembeda salinan loop yang sama
 rf_tab   resq 1         ; tumpukan variabel yang lagi dipersempit: nomor, nilai lama, nilai baru
 rf_top   resd 1
+; kondisi if yang udah pasti di sini: nodenya, benar / salahnya
+kc_tab   resd MAX_KC * 2
+kc_top   resd 1
 dl_lo    resd 1
 dl_hi    resd 1
 dl_fuel  resd 1
@@ -846,6 +850,14 @@ FUNC refine
     mov eax, ecx
     call strip
     mov rbx, rcx
+    mov ecx, [kc_top]
+    cmp ecx, MAX_KC
+    jae .noted
+    inc dword [kc_top]
+    lea rdx, [kc_tab]
+    mov [rdx + rcx * 8], eax
+    mov [rdx + rcx * 8 + 4], r13d
+.noted:
     movzx eax, byte [rbx + N_OP]
     mov esi, [rbx + N_A]
     mov edi, [rbx + N_B]
@@ -950,6 +962,64 @@ FUNC refine
     cmp dword [rcx + N_HI], 1
 .ib_r:
     ret
+
+; kondisi ecx udah pasti gara-gara if di luarnya? -> eax = node 0 / 1. kalo ga: ecx lagi
+FUNC cond_known
+    mov ebx, ecx
+    ND rsi, ecx
+    cmp byte [rsi + N_OP], O_CONST
+    je .no
+    ; (x >> k) & m: sama kayak x & (m << k), sama-sama nol atau sama-sama bukan
+    cmp byte [rsi + N_OP], O_AND
+    jne .look
+    call bit_at
+    jz .look
+    mov edi, edx
+    mov ecx, eax
+    call mk_const
+    MK O_AND, edi, eax, 0
+    mov edi, eax
+    xor ecx, ecx
+    call mk_const
+    MK O_CMP, edi, eax, 0, C_NE
+    mov ebx, eax
+    ND rsi, eax
+.look:
+    mov edi, [kc_top]
+.l:
+    dec edi
+    js .no
+    lea rax, [kc_tab]
+    mov ecx, [rax + rdi * 8]
+    mov r12d, [rax + rdi * 8 + 4]
+    cmp ecx, ebx
+    je .hit
+    ; kebalikannya juga ketauan
+    cmp byte [rsi + N_OP], O_CMP
+    jne .l
+    ND rdx, ecx
+    cmp byte [rdx + N_OP], O_CMP
+    jne .l
+    movzx eax, word [rdx + N_AUX]
+    movzx ecx, word [rsi + N_AUX]
+    xor eax, 1
+    cmp eax, ecx
+    jne .l
+    mov eax, [rdx + N_A]
+    cmp eax, [rsi + N_A]
+    jne .l
+    mov eax, [rdx + N_B]
+    cmp eax, [rsi + N_B]
+    jne .l
+    xor r12d, 1
+.hit:
+    mov ecx, r12d
+    call mk_const
+    jmp .r
+.no:
+    mov eax, ebx
+.r:
+    ENDF
 
 ; ecx = node a, edx = kondisi, r8d = node b: a kondisi b pasti benar
 refine_val:
@@ -1269,6 +1339,8 @@ FUNC edge_keep
 
 ; balikin variabel yang dipersempit sejak frame rcx dibuka
 rf_restore:
+    mov eax, [rcx + CF_KC]
+    mov [kc_top], eax
     mov edx, [rcx + CF_RF]
 .l:
     mov eax, [rf_top]
