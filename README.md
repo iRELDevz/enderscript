@@ -58,7 +58,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Small
 
-- The compiler is a single file: 335 KB for Windows x64, 464 KB for x86, and 426 KB for ARM64.
+- The compiler is a single file: 343 KB for Windows x64, 475 KB for x86, and 436 KB for ARM64.
 - The program `print>>"halo"` becomes a 4 KB exe.
 
 ### Easy to remember
@@ -333,6 +333,39 @@ This prints `b`, `i`, and `idub`.
 - It also works on array elements and function results: `kota[2][1]`, `sapa("budi")[1]`.
 - Letters can only be read. To change a text, build a new one in a loop as above.
 - A number outside the text stops the program with `runtime error: text index out of range on line N` and exit code 1.
+
+### Cutting and finding text
+
+```
+declare.pesan = str
+declare.mulai = int
+pesan = "requestedName|budi;tankIDName|agus;protocol|209"
+
+print>>cut("Selamat pagi", 1, 7)
+print>>cut("Selamat pagi", 9)
+print>>find("Selamat pagi", "pagi")
+
+def nilai(teks, kunci):
+  mulai = find(teks, kunci)
+  if mulai is 0:
+    return ""
+  mulai += kunci.len
+  return cut(teks, mulai, find(teks + ";", ";", mulai) - mulai)
+
+print>>nilai(pesan, "tankIDName|")
+print>>int(nilai(pesan, "protocol|")) + 1
+```
+
+This prints `Selamat`, `pagi`, `9`, `agus`, and `210`.
+
+- `cut(text, start, count)` is the part of a text that begins at letter `start` and is `count` letters long. Without `count`, or with a negative one, it goes on to the end.
+- `cut` never stops the program. Whatever lies outside the text is left out, so `cut("budi", 3, 100)` is `"di"` and `cut("budi", 9)` is `""`.
+- `find(text, word)` is the number of the letter where `word` first begins, or 0 if it is not there. `find(text, word, start)` begins looking at letter `start`.
+- The numbers count letters, just like `nama[1]` and `.len`. `cutbyte` and `findbyte` do the same with bytes, for binary data such as network packets. They fit together with `byte` and `.size`.
+- On text with only one-byte letters both kinds are almost equally fast. On long text with other letters, such as Japanese, `cutbyte` and `findbyte` are faster because no letters have to be counted.
+- To check how a text begins, compare the piece directly: `if cut(pesan, 1, 5) is "token":`. Nothing is copied for that.
+- `cut` on `null` gives `null`, and `find` on `null` gives 0. A `start` of 0 written as a number is a compile error, because the first letter is number 1.
+- A function of your own named `cut` or `find` is used instead of the built-in one.
 
 ### Converting types
 
@@ -812,7 +845,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### kecil
 
-- compilernya cuma satu file: 335 KB buat windows x64, 464 KB buat x86, 426 KB buat arm64.
+- compilernya cuma satu file: 343 KB buat windows x64, 475 KB buat x86, 436 KB buat arm64.
 - program `print>>"halo"` jadinya exe 4 KB.
 
 ### gampang diinget
@@ -1087,6 +1120,39 @@ Hasilnya `b`, `i`, dan `idub`.
 - Elemen array dan hasil fungsi juga bisa: `kota[2][1]`, `sapa("budi")[1]`.
 - Huruf hanya bisa dibaca. Untuk mengubah teks, susun teks baru di dalam loop seperti di atas.
 - Nomor di luar teks menghentikan program dengan `runtime error: text index out of range on line N` dan exit code 1.
+
+### Memotong dan mencari teks
+
+```
+declare.pesan = str
+declare.mulai = int
+pesan = "requestedName|budi;tankIDName|agus;protocol|209"
+
+print>>cut("Selamat pagi", 1, 7)
+print>>cut("Selamat pagi", 9)
+print>>find("Selamat pagi", "pagi")
+
+def nilai(teks, kunci):
+  mulai = find(teks, kunci)
+  if mulai is 0:
+    return ""
+  mulai += kunci.len
+  return cut(teks, mulai, find(teks + ";", ";", mulai) - mulai)
+
+print>>nilai(pesan, "tankIDName|")
+print>>int(nilai(pesan, "protocol|")) + 1
+```
+
+Hasilnya `Selamat`, `pagi`, `9`, `agus`, dan `210`.
+
+- `cut(teks, mulai, banyak)` adalah potongan teks yang dimulai dari huruf nomor `mulai` sepanjang `banyak` huruf. Tanpa `banyak`, atau kalau nilainya negatif, potongannya sampai ujung teks.
+- `cut` tidak pernah menghentikan program. Bagian yang berada di luar teks tidak ikut, jadi `cut("budi", 3, 100)` adalah `"di"` dan `cut("budi", 9)` adalah `""`.
+- `find(teks, kata)` adalah nomor huruf tempat `kata` pertama kali muncul, atau 0 kalau tidak ada. `find(teks, kata, mulai)` mencari mulai dari huruf nomor `mulai`.
+- Nomornya menghitung huruf, sama seperti `nama[1]` dan `.len`. `cutbyte` dan `findbyte` sama, tetapi menghitung byte, untuk data biner seperti paket jaringan. Keduanya cocok dengan `byte` dan `.size`.
+- Pada teks yang semua hurufnya satu byte, kecepatan keduanya hampir sama. Pada teks panjang dengan huruf lain, misalnya Jepang, `cutbyte` dan `findbyte` lebih cepat karena hurufnya tidak perlu dihitung.
+- Untuk mengecek awal teks, bandingkan potongannya langsung: `if cut(pesan, 1, 5) is "token":`. Tidak ada yang disalin untuk itu.
+- `cut` pada `null` menghasilkan `null`, dan `find` pada `null` menghasilkan 0. Angka `mulai` yang ditulis 0 adalah error saat compile, karena huruf pertama nomornya 1.
+- Fungsi buatan sendiri yang bernama `cut` atau `find` dipakai menggantikan fungsi bawaan.
 
 ### Mengubah tipe
 
@@ -1566,7 +1632,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 335 KB、x86 版 464 KB、ARM64 版 426 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 343 KB、x86 版 475 KB、ARM64 版 436 KB。
 - `print>>"halo"` のプログラムは 4 KB の exe になります。
 
 ### 覚えやすい構文
@@ -1841,6 +1907,39 @@ print>>balik
 - 配列の要素や関数の結果にも使えます: `kota[2][1]`、`sapa("budi")[1]`。
 - 文字は読み取り専用です。文字列を変えるには、上のようにループで新しい文字列を作ります。
 - 文字列の範囲外の番号を使うと、プログラムは `runtime error: text index out of range on line N` を表示して終了コード 1 で終了します。
+
+### 文字列の切り出しと検索
+
+```
+declare.pesan = str
+declare.mulai = int
+pesan = "requestedName|budi;tankIDName|agus;protocol|209"
+
+print>>cut("Selamat pagi", 1, 7)
+print>>cut("Selamat pagi", 9)
+print>>find("Selamat pagi", "pagi")
+
+def nilai(teks, kunci):
+  mulai = find(teks, kunci)
+  if mulai is 0:
+    return ""
+  mulai += kunci.len
+  return cut(teks, mulai, find(teks + ";", ";", mulai) - mulai)
+
+print>>nilai(pesan, "tankIDName|")
+print>>int(nilai(pesan, "protocol|")) + 1
+```
+
+`Selamat`、`pagi`、`9`、`agus`、`210` と表示されます。
+
+- `cut(文字列, 開始, 個数)` は、`開始` 番目の文字から `個数` 文字分を取り出します。`個数` を省略するか負の数にすると、最後まで取り出します。
+- `cut` でプログラムが止まることはありません。範囲外の部分は含まれないだけなので、`cut("budi", 3, 100)` は `"di"`、`cut("budi", 9)` は `""` です。
+- `find(文字列, 語)` は `語` が最初に現れる文字の番号です。見つからなければ 0 です。`find(文字列, 語, 開始)` は `開始` 番目の文字から探します。
+- 番号は `nama[1]` や `.len` と同じく文字で数えます。`cutbyte` と `findbyte` はバイトで数えるもので、ネットワークのパケットなどのバイナリデータに使います。`byte` や `.size` と組み合わせられます。
+- すべて 1 バイト文字の文字列では、どちらもほぼ同じ速さです。日本語などを含む長い文字列では、文字を数えなくてよい `cutbyte` と `findbyte` のほうが速くなります。
+- 文字列の先頭を調べるには、切り出した部分をそのまま比較します: `if cut(pesan, 1, 5) is "token":`。このときコピーは行われません。
+- `null` に対する `cut` は `null`、`find` は 0 です。`開始` に数字の 0 を直接書くとコンパイルエラーになります。最初の文字は 1 番だからです。
+- `cut` や `find` という名前の関数を自分で作ると、組み込みの関数の代わりに使われます。
 
 ### 型の変換
 
@@ -2320,7 +2419,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 335 KB，x86 版 464 KB，ARM64 版 426 KB。
+- 编译器只有一个文件: Windows x64 版 343 KB，x86 版 475 KB，ARM64 版 436 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 4 KB。
 
 ### 语法好记
@@ -2595,6 +2694,39 @@ print>>balik
 - 也可用于数组元素和函数结果: `kota[2][1]`、`sapa("budi")[1]`。
 - 字符只能读取。要修改文本，请像上面那样在循环中生成新的文本。
 - 序号超出文本范围时，程序会输出 `runtime error: text index out of range on line N` 并以退出码 1 结束。
+
+### 截取和查找文本
+
+```
+declare.pesan = str
+declare.mulai = int
+pesan = "requestedName|budi;tankIDName|agus;protocol|209"
+
+print>>cut("Selamat pagi", 1, 7)
+print>>cut("Selamat pagi", 9)
+print>>find("Selamat pagi", "pagi")
+
+def nilai(teks, kunci):
+  mulai = find(teks, kunci)
+  if mulai is 0:
+    return ""
+  mulai += kunci.len
+  return cut(teks, mulai, find(teks + ";", ";", mulai) - mulai)
+
+print>>nilai(pesan, "tankIDName|")
+print>>int(nilai(pesan, "protocol|")) + 1
+```
+
+依次输出 `Selamat`、`pagi`、`9`、`agus` 和 `210`。
+
+- `cut(文本, 起始, 个数)` 从第 `起始` 个字符开始截取 `个数` 个字符。省略 `个数` 或写成负数时，一直截取到末尾。
+- `cut` 不会让程序停止。超出文本的部分会被忽略，所以 `cut("budi", 3, 100)` 是 `"di"`，`cut("budi", 9)` 是 `""`。
+- `find(文本, 词)` 是 `词` 第一次出现时的字符序号，找不到则为 0。`find(文本, 词, 起始)` 从第 `起始` 个字符开始查找。
+- 序号按字符计数，与 `nama[1]` 和 `.len` 相同。`cutbyte` 和 `findbyte` 按字节计数，用于网络数据包等二进制数据，可与 `byte` 和 `.size` 配合使用。
+- 如果文本全是单字节字符，两者速度几乎相同。对于包含日文等字符的长文本，`cutbyte` 和 `findbyte` 更快，因为不需要数字符。
+- 要检查文本的开头，直接比较截取的部分即可: `if cut(pesan, 1, 5) is "token":`。这时不会复制任何内容。
+- 对 `null` 使用 `cut` 得到 `null`，使用 `find` 得到 0。`起始` 直接写成数字 0 是编译错误，因为第一个字符的序号是 1。
+- 如果自己定义了名为 `cut` 或 `find` 的函数，就会使用自己的函数，而不是内置函数。
 
 ### 转换类型
 
