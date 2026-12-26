@@ -77,6 +77,55 @@ el_size:
     mov eax, [rax + rcx * 4]
     ret
 
+BSS
+at_no   resd 1                  ; label SQ_AT: beda
+at_go   resd 1
+CODE
+
+; node rbx mau ngisi teks yang punya catatan di rt/cut.asm (atau ngambil isinya)? nz kalo iya
+tc_forget:
+    cmp dword [g_cut], 0
+    je .no
+    movzx eax, byte [rbx + N_OP]
+    mov ecx, [rbx + N_C]
+    cmp eax, O_STRSET
+    je .check
+    cmp eax, O_INSTR
+    je .check
+    cmp eax, O_STRREP
+    je .check
+    cmp eax, O_STRCPY
+    je .copy
+    cmp eax, O_STRADD
+    jne .no
+    ; satu huruf di belakang: yang di depannya masih sama
+    cmp word [rbx + N_AUX], SA_CHAR
+    jne .check
+.no:
+    xor eax, eax
+.r:
+    test eax, eax
+    ret
+.copy:
+    cmp word [rbx + N_AUX], 1
+    jne .check
+    push rcx
+    mov ecx, [rbx + N_D]
+    call .check
+    pop rcx
+    jnz .r
+.check:
+    xor eax, eax
+    cmp ecx, dword [g_nvars]
+    jae .r
+    ; yang cuma minjem isinya ga berubah
+    mov rax, [tb_par]
+    cmp byte [rax + rcx], 0
+    jne .no
+    mov rax, [tc_var]
+    movzx eax, byte [rax + rcx]
+    jmp .r
+
 ; al = satu byte
 o1:
     mov rdx, [o_ptr]

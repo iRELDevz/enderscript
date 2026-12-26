@@ -3,8 +3,9 @@
 ; luar harus dicatet: XCALL, XJMP, XDATA. yang butuh float ga usah, soalnya floatnya pasti ikut
 
 %assign XRN 0
+%define XR_BASE tf_end
 %macro XREF 1                       ; alamatnya ada di 4 byte yang mulai %1 byte sebelum sini
-..@xr_%[XRN] equ $ - %1 - tf_end
+..@xr_%[XRN] equ $ - %1 - XR_BASE
 %assign XRN XRN + 1
 %endmacro
 %macro XCALL 1

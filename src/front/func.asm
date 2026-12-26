@@ -533,6 +533,10 @@ FUNC fn_guess
     cmp ecx, OP_TOFLT
     je .r                           ; (eax masih TY_FLOAT)
     mov eax, TY_STR
+    cmp ecx, OP_CUT
+    je .r
+    cmp ecx, OP_CUTB
+    je .r
     cmp ecx, OP_BYTE
     jae .int
     cmp ecx, OP_TOSTR

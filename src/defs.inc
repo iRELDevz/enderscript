@@ -269,7 +269,7 @@
 %define OP_RANGE    7         ; banyak putaran range(a, b, c): kiri a, kanan OP_PAIR
 %define OP_PAIR     8         ; b, c
 %define OP_JOIN     9         ; + antar teks: disambung. dibikin sema dari OP_ADD
-; dari sini operand kanannya kosong (angka 0), kecuali OP_RAND, OP_CHAR, OP_BYTE, sama yang per bit
+; dari sini operand kanannya kosong (angka 0), kecuali OP_RAND, OP_CHAR, OP_BYTE, sama OP_CUT ke bawah
 %define OP_TOINT    10        ; int(x)
 %define OP_TOFLT    11        ; float(x)
 %define OP_SLEN     12        ; banyak huruf teks
@@ -279,11 +279,15 @@
                               ; kalo teksnya VK_NULL: char(n), teks satu byte
 %define OP_BYTE     16        ; byte(teks, n)
 %define OP_SIZE     17        ; teks.size, banyak byte teks
-%define OP_BAND     18        ; int doang: & | ^ << >>. ~x itu x ^ -1
-%define OP_BOR      19
-%define OP_BXOR     20
-%define OP_BSHL     21        ; geserannya diambil 5 bit terbawah
-%define OP_BSHR     22        ; tandanya ikut
+%define OP_CUT      18        ; cut(teks, mulai, banyak): kiri teksnya, kanan OP_PAIR
+%define OP_CUTB     19        ; cutbyte: sama, yang diitung byte
+%define OP_FIND     20        ; find(teks, kata, mulai): kiri teksnya, kanan OP_PAIR
+%define OP_FINDB    21        ; findbyte
+%define OP_BAND     22        ; int doang: & | ^ << >>. ~x itu x ^ -1
+%define OP_BOR      23
+%define OP_BXOR     24
+%define OP_BSHL     25        ; geserannya diambil 5 bit terbawah
+%define OP_BSHR     26        ; tandanya ikut
 
 %define NO_TOKEN    0xFFFFFFFF
 %define NO_EXPR     0xFFFFFFFF

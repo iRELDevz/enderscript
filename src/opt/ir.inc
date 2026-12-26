@@ -103,6 +103,15 @@
 %define SQ_ONE 9        ; panjangnya kalo hurufnya satu byte semua, selain itu 0
 %define SQ_FLAT 10      ; sama, sekalian isinya disalin ke array d
 %define SQ_BLEN 11      ; panjangnya, dalam byte
+%define SQ_FIND 12      ; letak kata di teks c, 0 kalo ga ada. a = mulai dari mana, d = teks katanya, atau tempat
+                        ; posisi pool sama panjangnya dari [ir] (SF_LIT). aux + 256 * SF_*
+%define SF_LIT  1       ; urutannya sama kayak CF_* di rt/cut.asm
+%define SF_BYTE 2       ; yang diitung byte
+%define SF_NEAR 4       ; teksnya punya catatan (tc_var)
+%define SQ_AT   13      ; di teks c mulai dari a ada kata d (kayak SF_LIT, 1 sampai 16 byte)? aux + 256 * AT_*
+%define AT_BYTE 1       ; yang diitung byte
+%define AT_HOME 2       ; yang diitung huruf, b = SQ_ONE teksnya. katanya ascii semua
+%define AT_NEAR 3       ; sama, tapi SQ_ONE-nya ga ada. dua-duanya teksnya punya catatan (tc_var)
 %define FIND_BACK 0x800
 ; efek
 %define O_VLAST   37    ; lajur terakhir a, aux 1: lajur pertama. kalo a isinya double: aux = lajur keberapa
@@ -154,6 +163,10 @@
 %define SA_SET  8
 %define SA_PILE 9       ; b huruf pertama dari array d (pile.asm)
 %define O_STRREP  69    ; a = berapa kali, c = teks yang ditambahin, d = tambahannya (aux 1: konstan d,w), hi = baris
+%define O_CUT     70    ; w = potongan teks d (VW_*, belum disalin), a = mulai dari mana, b = banyaknya
+                        ; aux 0: per byte, 1: per huruf, 2: sama, tapi c = SQ_ONE teksnya, 3: teksnya punya
+                        ; catatan (tc_var). yang 2 juga punya
+%define VW_BASE 0x1000000       ; nomor variabel potongan: segini di atas banyak variabel
 %define O_END     127
 
 ; kondisi. xor 1 = kebalikannya

@@ -603,6 +603,9 @@ FUNC fn_body, 8
     mov eax, [fu_id]
     mov [b_fn], eax
     dec eax
+    mov rcx, [in_stk]
+    mov [rcx], eax
+    mov dword [in_n], 1
     FNP r12, eax
     xor eax, eax
     mov [b_top], eax
@@ -831,6 +834,7 @@ FUNC fn_inner
 .done:
     ENDF
 
+%define ARG_ALIAS 0x40000000    ; modalnya dituker (tb_alias)
 ; ecx = node panggilan -> eax = nilai hasilnya. kalo teks: ada di variabel FN_OUT
 FUNC b_call, 80
     PART rbx, ecx
@@ -866,6 +870,11 @@ FUNC b_call, 80
     call fit_var
     jmp .arg_put
 .arg_str:
+    ; minjem doang: belakangan, sesudah semua modalnya dihitung
+    mov eax, [r13 + PR_VAR]
+    mov rcx, [tb_par]
+    cmp byte [rcx + rax], 0
+    jne .direct_later
     ; modal sesudahnya manggil fungsi lagi? bisa jadi fungsi yang ini, jadi dititipin dulu
     mov edi, r14d
 .later:
@@ -921,16 +930,27 @@ FUNC b_call, 80
     jne .move
     test ebx, ebx
     jz .move
-    js .move_lit
+    js .move_later
     mov ecx, O_STRCPY
     call nd_new
     mov [rax + N_C], edi
     mov [rax + N_D], ebx
     mov word [rax + N_AUX], 1
     jmp .move
-.move_lit:
+.move_later:
     neg ebx
-    lea r8d, [ebx - 1]
+    dec ebx
+    test dword [r12 + FN_FLAG], FF_REAL
+    jnz .move_lit
+    mov ecx, edi
+    mov edx, ebx
+    call tb_alias
+    jz .move_lit
+    mov rax, [L(8)]
+    mov dword [rax + rsi * 4 - 4], ARG_ALIAS
+    jmp .move
+.move_lit:
+    mov r8d, ebx
     xor ecx, ecx
     mov edx, edi
     call b_strset
@@ -991,9 +1011,33 @@ FUNC b_call, 80
     mov rax, r12
     sub rax, [g_fns]
     shr rax, 7
+    mov rcx, [in_stk]
+    mov edx, [in_n]
+    mov [rcx + rdx * 4], eax
+    inc dword [in_n]
     inc eax
     mov [b_fn], eax
     call fn_inner
+    dec dword [in_n]
+    xor esi, esi
+.back:
+    cmp esi, [r12 + FN_NPAR]
+    jae .backed
+    mov ecx, [r12 + FN_PAR]
+    add ecx, esi
+    shl rcx, 4
+    add rcx, [g_pars]
+    mov rax, [L(8)]
+    mov eax, [rax + rsi * 4]
+    inc esi
+    cmp dword [rcx + PR_TYPE], TY_STR
+    jne .back
+    cmp eax, ARG_ALIAS
+    jne .back
+    mov ecx, [rcx + PR_VAR]
+    call tb_back
+    jmp .back
+.backed:
     xor ebx, ebx
     mov ecx, [r12 + FN_RVAR]
     cmp ecx, -1

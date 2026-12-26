@@ -1033,6 +1033,8 @@ FUNC b_expr, 16
     je .rand
     cmp r12d, OP_BYTE
     je .byte
+    cmp r12d, OP_FIND
+    jae .find
     PART rax, esi
     cmp byte [rax + V_TYPE], TY_STR
     je .text
@@ -1090,6 +1092,33 @@ FUNC b_expr, 16
     call to_flt
     jmp .r
 .text_go:
+    cmp byte [rax + V_KIND], VK_STR
+    jne .text_mem
+    cmp r12d, OP_SLEN
+    je .lit_len
+    cmp r12d, OP_SIZE
+    jne .text_mem
+    mov ecx, [rax + V_DATA + 4]
+    call mk_const
+    jmp .r
+.lit_len:
+    mov edx, [rax + V_DATA + 4]
+    mov eax, [rax + V_DATA]
+    add rax, [g_pool]
+    xor ecx, ecx
+.lit_l:
+    dec edx
+    js .lit_put
+    movzx r8d, byte [rax + rdx]
+    and r8d, 0xC0
+    cmp r8d, 0x80
+    je .lit_l
+    inc ecx
+    jmp .lit_l
+.lit_put:
+    call mk_const
+    jmp .r
+.text_mem:
     mov r15d, [tmp_str]
     mov ecx, esi
     call b_str
@@ -1132,6 +1161,12 @@ FUNC b_expr, 16
     sub rcx, [g_parts]
     shr ecx, 4
     call b_byte
+    jmp .r
+.find:
+    mov rcx, rbx
+    sub rcx, [g_parts]
+    shr ecx, 4
+    call b_find
     jmp .r
 .rand:
     mov ecx, esi
@@ -1696,6 +1731,286 @@ FUNC b_byte, 16
     mov eax, edx
     ENDF
 
+BSS
+vw_max  resd 1                  ; banyak tempat potongan teks. dipake muter: yang masih kepake pasti yang barusan
+vw_next resd 1
+vw_va   resd 1
+CODE
+; tempat potongan teks -> eax = nomor variabelnya
+vw_new:
+    mov eax, [vw_next]
+    lea ecx, [rax + 1]
+    cmp ecx, [vw_max]
+    jb .r
+    xor ecx, ecx
+.r:
+    mov [vw_next], ecx
+    add eax, dword [g_nvars]
+    add eax, VW_BASE
+    ret
+
+; node teks ecx mau dibaca di tempat -> eax = variabelnya (bukan elemen). node edx dihitung sesudahnya, isi
+; teksnya harus tetep yang sekarang
+FUNC b_view
+    PART rbx, ecx
+    mov r12d, ecx
+    mov r13d, edx
+    call b_str
+    mov esi, eax
+    mov edi, edx
+    test r8d, r8d
+    jnz .const
+    cmp byte [rbx + V_KIND], VK_VAR
+    je .r
+    PART rcx, r13d
+    call has_call
+    jnz .keep
+    test esi, esi
+    jz .r
+    ; elemen: alamat isinya aja yang disalin
+    call vw_new
+    mov ebx, eax
+    mov ecx, O_STRCPY
+    call nd_new
+    mov [rax + N_B], esi
+    mov [rax + N_C], ebx
+    mov [rax + N_D], edi
+    mov edi, ebx
+    jmp .r
+.keep:
+    mov ecx, esi
+    mov edx, edi
+    call b_keep
+    mov edi, eax
+    jmp .r
+.const:
+    mov ebx, r8d
+    call vw_new
+    mov r12d, eax
+    mov ecx, O_STRSET
+    call nd_new
+    mov [rax + N_C], r12d
+    dec ebx
+    mov [rax + N_AUX], bx
+    mov [rax + N_D], esi
+    mov [rax + N_W], edi
+    mov edi, r12d
+.r:
+    mov eax, edi
+    ENDF
+
+; teks ecx punya catatan di rt/cut.asm? nz kalo iya
+tc_marked:
+    xor eax, eax
+    cmp ecx, dword [g_nvars]
+    jae .r
+    mov rax, [tc_var]
+    movzx eax, byte [rax + rcx]
+.r:
+    test eax, eax
+    ret
+
+; SQ_ONE teks ecx kalo isinya ga berubah di dalam loop -> eax, 0 = berubah
+b_one:
+    push rcx
+    push rcx
+    call tx_home
+    pop r9
+    pop r9
+    test eax, eax
+    jz .r
+    mov ecx, eax
+    mov edx, SQ_ONE
+    xor r8d, r8d
+    call tx_read
+.r:
+    ret
+
+; node cut ecx -> edx = variabel potongannya
+FUNC b_cut
+    PART rbx, ecx
+    mov eax, [tmp_str]
+    mov r15d, eax
+    mov ecx, [rbx + V_DATA]
+    mov edx, [rbx + V_DATA + 4]
+    call b_view
+    mov edi, eax
+    PART rsi, [rbx + V_DATA + 4]
+    mov ecx, [rsi + V_DATA]
+    call b_expr
+    mov r12d, eax
+    mov ecx, [rsi + V_DATA + 4]
+    call b_expr
+    mov r13d, eax
+    mov [tmp_str], r15d
+    xor esi, esi
+    xor r14d, r14d
+    cmp byte [rbx + V_NEG], OP_CUTB
+    je .make
+    inc r14d
+    mov ecx, edi
+    call tc_marked
+    jz .make
+    mov r14d, 3
+    mov ecx, edi
+    call b_one
+    mov esi, eax
+    test eax, eax
+    jz .make
+    dec r14d
+.make:
+    call vw_new
+    mov ebx, eax
+    mov ecx, O_CUT
+    call nd_new
+    mov [rax + N_A], r12d
+    mov [rax + N_B], r13d
+    mov [rax + N_C], esi
+    mov [rax + N_D], edi
+    mov [rax + N_W], ebx
+    mov [rax + N_AUX], r14w
+    mov edx, ebx
+    ENDF
+
+; cut(teks, a, n) is "kata" yang katanya n huruf: ga usah dipotong dulu. ecx = node cut, edx = node katanya
+; -> eax = node 0/1, 0 = ga bisa
+FUNC b_at
+    PART rbx, ecx
+    PART rsi, edx
+    cmp byte [rbx + V_KIND], VK_EXPR
+    jne .no
+    movzx r14d, byte [rbx + V_NEG]
+    sub r14d, OP_CUT
+    cmp r14d, 1
+    ja .no
+    cmp byte [rsi + V_KIND], VK_STR
+    jne .no
+    mov r15d, [rsi + V_DATA]
+    mov r12d, [rsi + V_DATA + 4]
+    lea eax, [r12d - 1]
+    cmp eax, 16
+    jae .no
+    PART rdi, [rbx + V_DATA + 4]
+    PART rax, [rdi + V_DATA + 4]
+    cmp word [rax + V_KIND], VK_INT
+    jne .no
+    cmp [rax + V_DATA], r12d
+    jne .no
+    PART rcx, [rbx + V_DATA]
+    cmp byte [rcx + V_KIND], VK_VAR
+    jne .no
+    mov r13d, [rcx + V_DATA]
+    PART rcx, [rdi + V_DATA]
+    call has_call
+    jnz .no
+    test r14d, r14d
+    jnz .make
+    mov ecx, r13d
+    call tc_marked
+    jz .no
+    mov rdx, [g_pool]
+    add rdx, r15
+    mov ecx, r12d
+.ascii:
+    dec ecx
+    js .make
+    cmp byte [rdx + rcx], 0x80
+    jb .ascii
+.no:
+    xor eax, eax
+    jmp .r
+.make:
+    mov ecx, [rdi + V_DATA]
+    call b_expr
+    mov esi, eax
+    xor edi, edi
+    test r14d, r14d
+    jnz .node
+    mov ecx, r13d
+    call b_one
+    mov edi, eax
+    mov r14d, AT_NEAR
+    test eax, eax
+    jz .node
+    mov r14d, AT_HOME
+.node:
+    mov ecx, 8
+    call ir_bytes
+    mov [rax], r15d
+    mov [rax + 4], r12d
+    sub rax, [ir]
+    mov r12d, eax
+    shl r14d, 8
+    or r14d, SQ_AT
+    mov ecx, O_STREQ
+    call nd_new
+    mov [rax + N_A], esi
+    mov [rax + N_B], edi
+    mov [rax + N_C], r13d
+    mov [rax + N_D], r12d
+    mov [rax + N_AUX], r14w
+    mov dword [rax + N_LO], 0
+    mov dword [rax + N_HI], 1
+    mov eax, edx
+.r:
+    ENDF
+
+; node find ecx -> eax = letaknya
+FUNC b_find
+    PART rbx, ecx
+    mov eax, [tmp_str]
+    mov r15d, eax
+    mov ecx, [rbx + V_DATA]
+    mov edx, [rbx + V_DATA + 4]
+    call b_view
+    mov edi, eax
+    PART rsi, [rbx + V_DATA + 4]
+    mov r14d, SQ_FIND | SF_LIT << 8
+    mov r12d, [rsi + V_DATA]
+    PART rax, r12d
+    cmp byte [rax + V_KIND], VK_STR
+    jne .word
+    mov r12d, [rax + V_DATA]
+    mov r13d, [rax + V_DATA + 4]
+    mov ecx, 8
+    call ir_bytes
+    mov [rax], r12d
+    mov [rax + 4], r13d
+    sub rax, [ir]
+    mov r12d, eax
+    jmp .from
+.word:
+    mov r14d, SQ_FIND
+    mov ecx, r12d
+    mov edx, [rsi + V_DATA + 4]
+    call b_view
+    mov r12d, eax
+.from:
+    mov ecx, [rsi + V_DATA + 4]
+    call b_expr
+    mov r13d, eax
+    mov [tmp_str], r15d
+    cmp byte [rbx + V_NEG], OP_FINDB
+    jne .letters
+    or r14d, SF_BYTE << 8
+    jmp .make
+.letters:
+    mov ecx, edi
+    call tc_marked
+    jz .make
+    or r14d, SF_NEAR << 8
+.make:
+    mov ecx, O_STREQ
+    call nd_new
+    mov [rax + N_A], r13d
+    mov [rax + N_C], edi
+    mov [rax + N_D], r12d
+    mov [rax + N_AUX], r14w
+    mov dword [rax + N_LO], 0
+    mov dword [rax + N_HI], TX_MAX + 1
+    mov eax, edx
+    ENDF
+
 ; node ecx teks konstan satu huruf -> eax = kodenya, -1 kalo ga pas satu huruf
 char_code:
     push rbx
@@ -1798,6 +2113,8 @@ b_str:
     ; sambungan, str(x), teks[n]: disusun di tempat sementara
 .join:
     movzx eax, byte [rbx + V_NEG]
+    cmp eax, OP_CUT
+    jae .cut
     mov ebx, ecx
     push rax
     push rax
@@ -1813,6 +2130,12 @@ b_str:
     mov r9d, SA_SET
     call b_txnum
     jmp .made
+.cut:
+    call b_cut
+    xor eax, eax
+    xor r8d, r8d
+    pop rbx
+    ret
 .joined:
     call b_join
 .made:
@@ -1898,6 +2221,9 @@ is_num_text:
 BSS
 tw_head resq 1                  ; per variabel teks: pengisi terakhirnya (1 + statement). -1 = diisi dari fungsi juga
 tw_next resq 1                  ; per statement: pengisi sebelumnya
+tb_par  resq 1                  ; per variabel: 1 = modal teks yang cuma minjem isi yang dikirim ke sana
+tc_var  resq 1                  ; per variabel: 1 = teksnya dipotong / dicari per huruf, jadi rt/cut.asm boleh
+                                ; nyatet letaknya. tiap diisi catatannya dikosongin (tc_forget)
 CODE
 
 ; catet statement mana aja yang ngisi tiap variabel teks
@@ -1964,6 +2290,310 @@ FUNC tx_scan
 .r:
     ENDF
 
+; modal teks yang isinya ga usah disalin: ga pernah diisi di fungsinya, terus yang dikirim ke sana selalu teks
+; konstan atau variabel yang ga mungkin berubah selama fungsinya jalan
+FUNC tx_borrow
+    mov ecx, dword [g_nvars]
+    add ecx, 16
+    call mem_alloc
+    mov [tb_par], rax
+    mov r12, rax
+    xor esi, esi
+.fn:
+    cmp esi, dword [g_nfn]
+    jae .calls
+    FNP rbx, esi
+    inc esi
+    test dword [rbx + FN_FLAG], FF_REC
+    jnz .fn
+    mov edi, [rbx + FN_NPAR]
+    mov edx, [rbx + FN_PAR]
+    shl rdx, 4
+    add rdx, [g_pars]
+.p:
+    dec edi
+    js .fn
+    mov eax, [rdx + PR_VAR]
+    mov ecx, [rdx + PR_TYPE]
+    add rdx, PR_SIZE
+    cmp ecx, TY_STR
+    jne .p
+    mov r8, [tw_head]
+    cmp dword [r8 + rax * 4], 0
+    jne .p
+    mov byte [r12 + rax], 1
+    jmp .p
+.calls:
+    xor esi, esi
+.n:
+    cmp esi, dword [g_nparts]
+    jae .r
+    PART rbx, esi
+    inc esi
+    cmp byte [rbx + V_KIND], VK_CALL
+    jne .n
+    FNP rdi, [rbx + V_DATA]
+    mov r13d, [rdi + FN_PAR]
+    shl r13, 4
+    add r13, [g_pars]
+    mov r14d, [rdi + FN_NPAR]
+    mov r15d, [rbx + V_DATA + 4]
+.arg:
+    dec r14d
+    js .n
+    mov eax, [r13 + PR_DEF]
+    cmp r15d, NO_EXPR
+    je .have
+    PART rcx, r15d
+    mov eax, [rcx + V_DATA]
+    mov r15d, [rcx + V_DATA + 4]
+.have:
+    mov edi, [r13 + PR_VAR]
+    mov ecx, [r13 + PR_TYPE]
+    add r13, PR_SIZE
+    cmp ecx, TY_STR
+    jne .arg
+    cmp eax, NO_EXPR
+    je .no
+    PART rdx, eax
+    movzx ecx, byte [rdx + V_KIND]
+    cmp ecx, VK_VAR
+    jb .arg
+    ja .no
+    mov eax, [rdx + V_DATA]
+    mov r8, [tw_head]
+    cmp dword [r8 + rax * 4], -1
+    jne .arg
+.no:
+    mov byte [r12 + rdi], 0
+    jmp .arg
+.r:
+    ENDF
+
+; fungsi ditempel: modal yang cuma minjem itu sama aja kayak yang dikirim, jadi selama badannya dibangun semua
+; node yang nyebut modalnya dituker jadi yang dikirim. ga ada yang disalin, yang konstan ketauan isinya
+BSS
+tb_use  resq 1                  ; per modal: node pertama yang nyebut dia + 1
+tb_next resq 1                  ; per node: node berikutnya + 1, terus V_DATA + 4 aslinya
+tb_bad  resq 1                  ; per modal: 1 = ga bisa dituker, 2 = ga bisa dituker sama yang konstan
+in_stk  resq 1                  ; fungsi yang lagi ditempel, dari yang paling luar
+in_n    resd 1
+CODE
+FUNC tx_uses
+    mov ecx, dword [g_nvars]
+    lea ecx, [rcx + rcx * 4 + 16]
+    call mem_alloc
+    mov [tb_use], rax
+    mov r12, rax
+    mov ecx, dword [g_nvars]
+    lea r13, [rax + rcx * 4]
+    mov [tb_bad], r13
+    mov ecx, dword [g_nparts]
+    lea ecx, [rcx * 8 + 16]
+    call mem_alloc
+    mov [tb_next], rax
+    mov r14, rax
+    mov ecx, dword [g_nfn]
+    lea ecx, [rcx * 4 + 16]
+    call mem_alloc
+    mov [in_stk], rax
+    mov r15, [tb_par]
+    xor esi, esi
+.n:
+    cmp esi, dword [g_nparts]
+    jae .pieces
+    PART rbx, esi
+    inc esi
+    movzx eax, byte [rbx + V_KIND]
+    cmp eax, VK_EXPR
+    je .base
+    cmp eax, VK_VAR
+    jne .n
+    mov eax, [rbx + V_DATA]
+    cmp byte [r15 + rax], 0
+    je .n
+    mov ecx, [r12 + rax * 4]
+    mov [r14 + rsi * 8 - 8], ecx
+    mov ecx, [rbx + V_DATA + 4]
+    mov [r14 + rsi * 8 - 4], ecx
+    mov [r12 + rax * 4], esi
+    jmp .n
+    ; diambil hurufnya, dipotong, dicari isinya, dijadiin angka: yang konstan malah harus ditaruh dulu tiap kali
+.base:
+    movzx eax, byte [rbx + V_NEG]
+    cmp eax, OP_TOINT
+    jb .n
+    cmp eax, OP_FINDB
+    ja .n
+    cmp eax, OP_SLEN
+    je .n
+    cmp eax, OP_SIZE
+    je .n
+    PART rcx, [rbx + V_DATA]
+    cmp byte [rcx + V_KIND], VK_VAR
+    jne .n
+    mov eax, [rcx + V_DATA]
+    or byte [r13 + rax], 2
+    jmp .n
+.pieces:
+    xor esi, esi
+.p:
+    cmp esi, dword [g_npieces]
+    jae .r
+    mov ebx, esi
+    shl rbx, 4
+    add rbx, [g_pieces]
+    inc esi
+    cmp dword [rbx + P_KIND], PK_STR
+    jne .p
+    mov eax, [rbx + P_A]
+    or byte [r13 + rax], 1
+    jmp .p
+.r:
+    ENDF
+
+; modal ecx dituker sama node edx. nz kalo bisa
+FUNC tb_alias
+    mov esi, ecx
+    PART rbx, edx
+    mov rax, [tb_par]
+    cmp byte [rax + rsi], 0
+    je .no
+    mov rax, [tb_bad]
+    movzx edx, byte [rax + rsi]
+    test edx, 1
+    jnz .no
+    ; yang punya salinan huruf (flat_vars) tetep pake punyanya sendiri
+    mov rax, [flat_of]
+    test rax, rax
+    jz .kind
+    cmp dword [rax + rsi * 4], 0
+    jne .no
+.kind:
+    movzx edi, byte [rbx + V_KIND]
+    cmp edi, VK_VAR
+    je .go
+    cmp edi, VK_STR
+    jne .no
+    test edx, edx
+    jnz .no
+.go:
+    mov r12d, [rbx + V_DATA]
+    mov r13d, [rbx + V_DATA + 4]
+    mov rax, [tb_use]
+    mov ecx, [rax + rsi * 4]
+    mov r8, [tb_next]
+.l:
+    test ecx, ecx
+    jz .yes
+    dec ecx
+    PART rax, ecx
+    mov edx, edi
+    mov [rax + V_KIND], dl
+    mov [rax + V_DATA], r12d
+    mov [rax + V_DATA + 4], r13d
+    mov ecx, [r8 + rcx * 8]
+    jmp .l
+.yes:
+    mov eax, 1
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    test eax, eax
+    ENDF
+
+; dibalikin lagi
+FUNC tb_back
+    mov esi, ecx
+    mov rax, [tb_use]
+    mov ecx, [rax + rsi * 4]
+    mov r8, [tb_next]
+.l:
+    test ecx, ecx
+    jz .r
+    dec ecx
+    PART rax, ecx
+    mov byte [rax + V_KIND], VK_VAR
+    mov [rax + V_DATA], esi
+    mov edx, [r8 + rcx * 8 + 4]
+    mov [rax + V_DATA + 4], edx
+    mov ecx, [r8 + rcx * 8]
+    jmp .l
+.r:
+    ENDF
+
+; isi tc_var. teks yang dipinjem modal yang ditandain ikut ditandain: isinya sama
+FUNC tx_marks
+    mov ecx, dword [g_nvars]
+    add ecx, 16
+    call mem_alloc
+    mov [tc_var], rax
+    cmp dword [g_cut], 0
+    je .r
+    mov r12, rax
+    xor esi, esi
+.n:
+    cmp esi, dword [g_nparts]
+    jae .more
+    PART rbx, esi
+    inc esi
+    cmp byte [rbx + V_KIND], VK_EXPR
+    jne .n
+    movzx eax, byte [rbx + V_NEG]
+    cmp eax, OP_CUT
+    je .op
+    cmp eax, OP_FIND
+    jne .n
+.op:
+    PART rcx, [rbx + V_DATA]
+    cmp byte [rcx + V_KIND], VK_VAR
+    jne .n
+    mov eax, [rcx + V_DATA]
+    mov byte [r12 + rax], 1
+    jmp .n
+.more:
+    xor esi, esi
+    xor r13d, r13d
+.c:
+    cmp esi, dword [g_nparts]
+    jae .round
+    PART rbx, esi
+    inc esi
+    cmp byte [rbx + V_KIND], VK_CALL
+    jne .c
+    FNP rdi, [rbx + V_DATA]
+    mov r14d, [rdi + FN_PAR]
+    shl r14, 4
+    add r14, [g_pars]
+    mov r15d, [rbx + V_DATA + 4]
+.arg:
+    cmp r15d, NO_EXPR
+    je .c
+    PART rcx, r15d
+    mov r15d, [rcx + V_DATA + 4]
+    PART rdx, [rcx + V_DATA]
+    mov eax, [r14 + PR_VAR]
+    add r14, PR_SIZE
+    cmp byte [rdx + V_KIND], VK_VAR
+    jne .arg
+    mov rcx, [tb_par]
+    cmp byte [rcx + rax], 0
+    je .arg
+    cmp byte [r12 + rax], 0
+    je .arg
+    mov eax, [rdx + V_DATA]
+    cmp byte [r12 + rax], 0
+    jne .arg
+    mov byte [r12 + rax], 1
+    inc r13d
+    jmp .arg
+.round:
+    test r13d, r13d
+    jnz .more
+.r:
+    ENDF
+
 ; teks ecx dibaca di sini: marker loop paling luar yang ga ngubah isinya -> eax, 0 = ga ada
 FUNC tx_home
     xor r12d, r12d
@@ -1987,13 +2617,31 @@ FUNC tx_home
     test eax, eax
     jz .list
     dec eax
+    mov r9d, eax
     FNP rax, eax
     mov eax, [rax + FN_STMT]
     cmp ecx, eax
-    jbe .r
+    jbe .out
     STMT rax, eax
     cmp ecx, [rax + S_PIECES]
-    jae .r
+    jb .list
+    ; kecuali loop punya fungsi yang lagi ditempel di dalemnya (tb_alias)
+.out:
+    mov r8d, [in_n]
+.in:
+    dec r8d
+    js .r
+    mov rax, [in_stk]
+    mov eax, [rax + r8 * 4]
+    cmp eax, r9d
+    je .r
+    FNP rax, eax
+    mov eax, [rax + FN_STMT]
+    cmp ecx, eax
+    jbe .in
+    STMT rax, eax
+    cmp ecx, [rax + S_PIECES]
+    jae .in
 .list:
     mov eax, r13d
 .w:
@@ -2247,9 +2895,10 @@ FUNC b_strset, 16
     mov [rax + N_D], r13d
     ; hasil sambungan, hasil fungsi, sama variabel fungsi yang di-return ga dibaca lagi abis ini:
     ; tukeran aja
+    ; (potongan teks itu bukan salinan)
     PART rcx, ebx
     cmp byte [rcx + V_KIND], VK_EXPR
-    je .move
+    je .move_expr
     cmp byte [rcx + V_KIND], VK_CALL
     je .move
     cmp byte [rcx + V_KIND], VK_VAR
@@ -2262,10 +2911,16 @@ FUNC b_strset, 16
     VARP rdx, r13d
     cmp [rdx + VR_FN], ecx
     jne .dst
+    mov rdx, [tb_par]
+    cmp byte [rdx + r13], 0
+    jne .dst
     dec ecx
     FNP rcx, ecx
     cmp [rcx + FN_RVAR], edi
     jne .dst
+.move_expr:
+    cmp byte [rcx + V_NEG], OP_CUT
+    jae .dst
 .move:
     mov word [rax + N_AUX], 1
     jmp .dst
@@ -2441,6 +3096,14 @@ FUNC b_leaf, 32
     cmp word [rax + V_KIND], VK_EXPR | OP_CHAR << 8
     ret
 .plain:
+    cmp dword [g_cut], 0
+    je .plain_go
+    mov ecx, esi
+    mov edx, edi
+    call b_at
+    test eax, eax
+    jnz .sense
+.plain_go:
     ; yang di memori ditaruh di kiri
     mov eax, [tmp_str]
     mov [L(12)], eax
@@ -2564,6 +3227,10 @@ is_str:
     cmp edx, OP_TOSTR
     je .yes
     cmp edx, OP_CHAR
+    je .yes
+    cmp edx, OP_CUT
+    je .yes
+    cmp edx, OP_CUTB
     je .yes
     jmp .no
 .call:
