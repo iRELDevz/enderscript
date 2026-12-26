@@ -1,0 +1,1 @@
+asm_many.es:1:5: semantic error: an asm function can take at most 8 values, text and arrays count as two and a text result as one

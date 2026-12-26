@@ -1,0 +1,1 @@
+bit_flip.es:2:8: type error: operator '~' needs int operands, got str

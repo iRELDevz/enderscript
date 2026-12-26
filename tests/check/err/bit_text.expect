@@ -1,0 +1,1 @@
+bit_text.es:2:10: type error: operator '<<' needs int operands, got str
