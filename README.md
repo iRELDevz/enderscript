@@ -58,7 +58,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Small
 
-- The compiler is a single file: 319 KB for Windows x64, 443 KB for x86, and 404 KB for ARM64.
+- The compiler is a single file: 333 KB for Windows x64, 461 KB for x86, and 422 KB for ARM64.
 - The program `print>>"halo"` becomes a 4 KB exe.
 
 ### Easy to remember
@@ -80,7 +80,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Not available yet
 
-Reading and writing files.
+Reading and writing files, and looking up host names (DNS).
 
 ## Target
 
@@ -244,6 +244,30 @@ a %= 5
 - `a += 10` is short for `a = a + 10`. `-=`, `*=`, `/=`, and `%=` work the same way. They also change array elements, such as `nilai[2] += 5`.
 - With `int`, `/` and `%` truncate toward zero: `-10 / 3` is `-3` and `-10 % 3` is `-1`.
 - Division by zero found at compile time is an error. If it happens while the program runs, the program prints `runtime error: division by zero on line N` and exits with code 1.
+
+### Bits and bytes
+
+```
+warna.int = 0xFF8000
+merah.int = warna >> 16 & 0xFF
+print>>merah
+saklar.int = 0b0101
+saklar |= 0b1000
+saklar &= ~1
+print>>saklar
+
+paket.str = char(4) + "halo"
+print>>paket.size
+for i in range(1, paket.size):
+  print>>byte(paket, i)
+```
+
+- `&` keeps the bits that are on in both numbers, `|` the bits that are on in either one, and `^` the bits that differ. `~a` flips every bit.
+- `a << 3` shifts the bits to the left and `a >> 3` to the right. `>>` keeps the sign. Only the lowest 5 bits of the second number are used, so `a << 32` is the same as `a << 0`.
+- They need `int` on both sides and are evaluated after `+ -`, in the order `<< >>`, `&`, `^`, `|`. `&=`, `|=`, `^=`, `<<=`, and `>>=` also work.
+- `0xFF` is a hexadecimal number and `0b1010` a binary one. They can use all 32 bits, so `0xFFFFFFFF` is `-1`.
+- `char(65)` makes a text of one byte. `byte(teks, 1)` reads the first byte as a number from 0 to 255, and `teks.size` is the number of bytes. `teks.len` counts characters instead, so `"é"` has `.len` 1 and `.size` 2.
+- A text can hold any bytes, including 0, so it can also be used for binary data such as network packets.
 
 ### Decimal numbers
 
@@ -581,6 +605,83 @@ print>>nilai[1]
 - The compiler makes a separate version of the function for every array it is given, so using `a[i]` is exactly as fast as using `nilai[i]` directly.
 - An array created inside a function can be given to other functions too. `return` cannot send back a whole array. Let the function fill an array that it receives instead.
 
+### Network
+
+A UDP server that answers every message:
+
+```
+server.int = udp(17091)
+if server is 0:
+  print>>"port 17091 sudah dipakai"
+
+declare.pesan = str
+while server isnot 0:
+  pesan = recv(server)
+  print>>{sender()}" : "{pesan}
+  send(server, "kamu bilang " + pesan, sender())
+```
+
+A small web server over TCP, open `http://localhost:8080` to see it:
+
+```
+web.int = tcp(8080)
+isi.str = "halo dari EnderScript"
+baris.str = char(13) + char(10)
+declare.tamu = int
+declare.minta = str
+while web isnot 0:
+  tamu = accept(web)
+  minta = recv(tamu, 5000)
+  if minta isnot null:
+    send(tamu, "HTTP/1.1 200 OK" + baris + "Content-Length: " + str(isi.size) + baris + baris + isi)
+  close(tamu)
+```
+
+| Function | Result |
+|---|---|
+| `udp(port)` | opens a UDP socket. `udp(0)` lets the system choose the port, which is enough for a client |
+| `tcp(port)` | opens a TCP port and listens for connections |
+| `accept(socket, ms)` | the socket of the next visitor, 0 if nobody came in time |
+| `connect("127.0.0.1:8080", ms)` | connects to a TCP server, 0 if it fails. The time is 10000 when it is left out |
+| `recv(socket, ms)` | the data that arrived as a `str`, `null` if nothing came in time, `""` if a TCP connection was closed |
+| `send(socket, data, address)` | `true` if everything was sent. The address is only for UDP |
+| `sender()` | the address of the last packet or visitor, like `"127.0.0.1:52148"` |
+| `close(socket)` | closes the socket |
+| `time()` | milliseconds since the program started |
+| `sleep(ms)` | waits |
+
+- A socket is an `int`, and 0 means that it could not be opened, for example because the port is already used.
+- `ms` is how long to wait, in milliseconds. Without it `accept` and `recv` wait until something arrives, and 0 does not wait at all. That way one loop can serve many sockets: `recv(server, 0)`, `accept(web, 0)`, then `sleep(1)`.
+- UDP keeps every packet whole. TCP is a stream, so one `recv` can return only a part of what was sent, or two messages joined together. One `recv` returns at most 65535 bytes.
+- An address is an IPv4 address or `localhost`, followed by the port. Names such as `example.com` are not looked up.
+- These names are not keywords. A function of your own with the same name is used instead.
+
+### Connecting assembly
+
+```
+; tambah.asm
+global tambah
+section .text
+tambah:
+    lea eax, [rcx + rdx]
+    ret
+```
+
+```
+def tambah.int(a.int, b.int):
+  asm>>"tambah.asm"
+
+print>>tambah(3, 4)
+```
+
+- A function whose only line is `asm>>"file"` runs code from that file. The function in the file has the same name. The path starts from the folder of the program.
+- `.asm` is built with [NASM](https://www.nasm.us), which has to be installed. `.obj` and `.o` are object files from any compiler, such as `gcc -c`. Any other extension, such as `.bin`, is raw machine code that is run from its first byte.
+- Every parameter needs a type, and the values are passed the way C does it. The example above is for 64-bit Windows (`rcx`, `rdx`, `r8`, `r9`). 64-bit Linux uses `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, x86 uses the stack, and ARM64 uses `x0` to `x7`.
+- `int` is 32 bits and `float` is a C `double`. A `str` becomes two values: the address and the number of bytes. An array also becomes two: the address of its first element and the number of elements.
+- For a `str` result, one more value comes last: the address where the text must be written, with room for 65535 bytes. The function returns how many bytes it wrote.
+- At most 8 values can be passed. The file has to be complete by itself, so it cannot call `printf` or other libraries.
+- NASM has no ARM64, so give an object file there.
+
 ### General rules
 
 - One statement per line. Empty lines are ignored.
@@ -666,7 +767,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### kecil
 
-- compilernya cuma satu file: 319 KB buat windows x64, 443 KB buat x86, 404 KB buat arm64.
+- compilernya cuma satu file: 333 KB buat windows x64, 461 KB buat x86, 422 KB buat arm64.
 - program `print>>"halo"` jadinya exe 4 KB.
 
 ### gampang diinget
@@ -688,7 +789,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### yang belom ada
 
-baca sama nulis file.
+baca sama nulis file, sama nyari alamat dari nama host (DNS).
 
 ## target
 
@@ -852,6 +953,30 @@ a %= 5
 - `a += 10` itu singkatan dari `a = a + 10`. `-=`, `*=`, `/=`, dan `%=` juga sama. Elemen array juga bisa, misalnya `nilai[2] += 5`.
 - Pada `int`, `/` dan `%` memotong ke arah nol: `-10 / 3` adalah `-3` dan `-10 % 3` adalah `-1`.
 - Pembagian dengan nol yang ketahuan saat compile adalah error. Kalau terjadi saat program jalan, program mencetak `runtime error: division by zero on line N` lalu keluar dengan exit code 1.
+
+### Bit dan byte
+
+```
+warna.int = 0xFF8000
+merah.int = warna >> 16 & 0xFF
+print>>merah
+saklar.int = 0b0101
+saklar |= 0b1000
+saklar &= ~1
+print>>saklar
+
+paket.str = char(4) + "halo"
+print>>paket.size
+for i in range(1, paket.size):
+  print>>byte(paket, i)
+```
+
+- `&` menyisakan bit yang menyala di kedua angka, `|` bit yang menyala di salah satunya, dan `^` bit yang berbeda. `~a` membalik semua bit.
+- `a << 3` menggeser bit ke kiri dan `a >> 3` ke kanan. `>>` mempertahankan tanda minus. Yang dipakai hanya 5 bit terbawah dari angka kedua, jadi `a << 32` sama dengan `a << 0`.
+- Kedua sisinya harus `int`, dan dihitung sesudah `+ -` dengan urutan `<< >>`, `&`, `^`, `|`. `&=`, `|=`, `^=`, `<<=`, dan `>>=` juga bisa.
+- `0xFF` adalah angka heksadesimal dan `0b1010` angka biner. Keduanya boleh memakai semua 32 bit, jadi `0xFFFFFFFF` adalah `-1`.
+- `char(65)` membuat teks berisi satu byte. `byte(teks, 1)` membaca byte pertama sebagai angka 0 sampai 255, dan `teks.size` adalah jumlah byte-nya. `teks.len` menghitung huruf, jadi `"é"` punya `.len` 1 dan `.size` 2.
+- Teks boleh berisi byte apa saja, termasuk 0, jadi bisa juga dipakai untuk data biner seperti paket jaringan.
 
 ### Bilangan pecahan
 
@@ -1189,6 +1314,83 @@ print>>nilai[1]
 - Compiler membuat versi khusus fungsi itu untuk setiap array yang diberikan, jadi `a[i]` sama persis cepatnya dengan memakai `nilai[i]` langsung.
 - Array yang dibuat di dalam fungsi juga bisa diberikan ke fungsi lain. `return` tidak bisa mengembalikan satu array utuh. Sebagai gantinya, biarkan fungsi mengisi array yang diterimanya.
 
+### Jaringan
+
+Server UDP yang membalas setiap pesan:
+
+```
+server.int = udp(17091)
+if server is 0:
+  print>>"port 17091 sudah dipakai"
+
+declare.pesan = str
+while server isnot 0:
+  pesan = recv(server)
+  print>>{sender()}" : "{pesan}
+  send(server, "kamu bilang " + pesan, sender())
+```
+
+Server web kecil lewat TCP, buka `http://localhost:8080` untuk melihatnya:
+
+```
+web.int = tcp(8080)
+isi.str = "halo dari EnderScript"
+baris.str = char(13) + char(10)
+declare.tamu = int
+declare.minta = str
+while web isnot 0:
+  tamu = accept(web)
+  minta = recv(tamu, 5000)
+  if minta isnot null:
+    send(tamu, "HTTP/1.1 200 OK" + baris + "Content-Length: " + str(isi.size) + baris + baris + isi)
+  close(tamu)
+```
+
+| Fungsi | Hasil |
+|---|---|
+| `udp(port)` | membuka socket UDP. `udp(0)` membiarkan sistem memilih port, cukup untuk client |
+| `tcp(port)` | membuka port TCP dan menunggu sambungan |
+| `accept(socket, ms)` | socket tamu berikutnya, 0 kalau tidak ada yang datang |
+| `connect("127.0.0.1:8080", ms)` | menyambung ke server TCP, 0 kalau gagal. Waktunya 10000 kalau tidak ditulis |
+| `recv(socket, ms)` | data yang datang sebagai `str`, `null` kalau tidak ada yang datang, `""` kalau sambungan TCP ditutup |
+| `send(socket, data, alamat)` | `true` kalau semuanya terkirim. Alamat hanya untuk UDP |
+| `sender()` | alamat paket atau tamu terakhir, misalnya `"127.0.0.1:52148"` |
+| `close(socket)` | menutup socket |
+| `time()` | milidetik sejak program mulai |
+| `sleep(ms)` | menunggu |
+
+- Socket adalah `int`, dan 0 artinya gagal dibuka, misalnya karena port-nya sudah dipakai.
+- `ms` adalah lama menunggu dalam milidetik. Kalau tidak ditulis, `accept` dan `recv` menunggu sampai ada yang datang, sedangkan 0 tidak menunggu sama sekali. Dengan begitu satu loop bisa melayani banyak socket: `recv(server, 0)`, `accept(web, 0)`, lalu `sleep(1)`.
+- UDP menjaga setiap paket tetap utuh. TCP berupa aliran data, jadi satu `recv` bisa berisi sebagian kiriman saja, atau dua pesan yang menyambung. Satu `recv` menghasilkan paling banyak 65535 byte.
+- Alamat ditulis sebagai alamat IPv4 atau `localhost`, diikuti port. Nama seperti `example.com` belum bisa dicari alamatnya.
+- Nama-nama ini bukan keyword. Kalau kamu membuat fungsi dengan nama yang sama, fungsimu yang dipakai.
+
+### Menyambung ke assembly
+
+```
+; tambah.asm
+global tambah
+section .text
+tambah:
+    lea eax, [rcx + rdx]
+    ret
+```
+
+```
+def tambah.int(a.int, b.int):
+  asm>>"tambah.asm"
+
+print>>tambah(3, 4)
+```
+
+- Fungsi yang isinya hanya `asm>>"berkas"` menjalankan kode dari berkas itu. Nama fungsi di dalam berkasnya harus sama. Letak berkas dihitung dari folder programnya.
+- `.asm` dibangun dengan [NASM](https://www.nasm.us), jadi NASM harus terpasang. `.obj` dan `.o` adalah object file dari compiler apa pun, misalnya `gcc -c`. Akhiran lain, misalnya `.bin`, dianggap kode mesin mentah yang dijalankan dari byte pertamanya.
+- Setiap modal harus ditulis tipenya, dan nilainya dikirim dengan cara yang sama seperti C. Contoh di atas untuk Windows 64-bit (`rcx`, `rdx`, `r8`, `r9`). Linux 64-bit memakai `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, x86 memakai stack, dan ARM64 memakai `x0` sampai `x7`.
+- `int` berukuran 32 bit dan `float` sama dengan `double` di C. `str` menjadi dua nilai: alamat dan jumlah byte. Array juga menjadi dua: alamat elemen pertama dan jumlah elemennya.
+- Untuk hasil `str`, ada satu nilai lagi di urutan terakhir: alamat tempat menulis teksnya, cukup untuk 65535 byte. Fungsinya mengembalikan jumlah byte yang ditulis.
+- Paling banyak 8 nilai yang bisa dikirim. Berkasnya harus lengkap sendiri, jadi tidak bisa memanggil `printf` atau library lain.
+- NASM tidak mendukung ARM64, jadi di sana berikan object file.
+
 ### Aturan umum
 
 - Satu statement per baris. Baris kosong diabaikan.
@@ -1274,7 +1476,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 319 KB、x86 版 443 KB、ARM64 版 404 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 333 KB、x86 版 461 KB、ARM64 版 422 KB。
 - `print>>"halo"` のプログラムは 4 KB の exe になります。
 
 ### 覚えやすい構文
@@ -1296,7 +1498,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### まだないもの
 
-ファイルの読み書き。
+ファイルの読み書きと、ホスト名の解決 (DNS)。
 
 ## ターゲット
 
@@ -1460,6 +1662,30 @@ a %= 5
 - `a += 10` は `a = a + 10` の短い書き方です。`-=`、`*=`、`/=`、`%=` も同じです。`nilai[2] += 5` のように配列の要素にも使えます。
 - `int` では `/` と `%` はゼロ方向に切り捨てます: `-10 / 3` は `-3`、`-10 % 3` は `-1` です。
 - コンパイル時に判明したゼロ除算はエラーです。実行中に発生した場合、プログラムは `runtime error: division by zero on line N` を表示して終了コード 1 で終了します。
+
+### ビットとバイト
+
+```
+warna.int = 0xFF8000
+merah.int = warna >> 16 & 0xFF
+print>>merah
+saklar.int = 0b0101
+saklar |= 0b1000
+saklar &= ~1
+print>>saklar
+
+paket.str = char(4) + "halo"
+print>>paket.size
+for i in range(1, paket.size):
+  print>>byte(paket, i)
+```
+
+- `&` は両方の数で立っているビット、`|` はどちらかで立っているビット、`^` は異なるビットを残します。`~a` はすべてのビットを反転します。
+- `a << 3` はビットを左に、`a >> 3` は右にずらします。`>>` は符号を保ちます。2 つ目の数は下位 5 ビットだけが使われるので、`a << 32` は `a << 0` と同じです。
+- 両側とも `int` でなければなりません。`+ -` の後に、`<< >>`、`&`、`^`、`|` の順で計算されます。`&=`、`|=`、`^=`、`<<=`、`>>=` も使えます。
+- `0xFF` は 16 進数、`0b1010` は 2 進数です。32 ビットすべてを使えるので、`0xFFFFFFFF` は `-1` です。
+- `char(65)` は 1 バイトの文字列を作ります。`byte(teks, 1)` は最初のバイトを 0 から 255 の数として読み、`teks.size` はバイト数です。`teks.len` は文字数なので、`"é"` の `.len` は 1、`.size` は 2 です。
+- 文字列には 0 を含むどんなバイトも入れられるので、ネットワークのパケットのようなバイナリデータにも使えます。
 
 ### 小数
 
@@ -1797,6 +2023,83 @@ print>>nilai[1]
 - コンパイラは渡された配列ごとに専用の関数を作るので、`a[i]` は `nilai[i]` を直接使うのとまったく同じ速さです。
 - 関数の中で作った配列も別の関数に渡せます。`return` で配列全体を返すことはできません。代わりに、受け取った配列に関数が値を入れるようにします。
 
+### ネットワーク
+
+すべてのメッセージに返事をする UDP サーバー:
+
+```
+server.int = udp(17091)
+if server is 0:
+  print>>"port 17091 sudah dipakai"
+
+declare.pesan = str
+while server isnot 0:
+  pesan = recv(server)
+  print>>{sender()}" : "{pesan}
+  send(server, "kamu bilang " + pesan, sender())
+```
+
+TCP の小さな Web サーバー。`http://localhost:8080` を開くと表示されます:
+
+```
+web.int = tcp(8080)
+isi.str = "halo dari EnderScript"
+baris.str = char(13) + char(10)
+declare.tamu = int
+declare.minta = str
+while web isnot 0:
+  tamu = accept(web)
+  minta = recv(tamu, 5000)
+  if minta isnot null:
+    send(tamu, "HTTP/1.1 200 OK" + baris + "Content-Length: " + str(isi.size) + baris + baris + isi)
+  close(tamu)
+```
+
+| 関数 | 結果 |
+|---|---|
+| `udp(port)` | UDP ソケットを開きます。`udp(0)` はポートをシステムに任せます。クライアントにはこれで十分です |
+| `tcp(port)` | TCP ポートを開いて接続を待ち受けます |
+| `accept(socket, ms)` | 次の接続のソケット。時間内に来なければ 0 |
+| `connect("127.0.0.1:8080", ms)` | TCP サーバーに接続します。失敗すると 0。時間を省略すると 10000 です |
+| `recv(socket, ms)` | 届いたデータを `str` で返します。時間内に何も来なければ `null`、TCP 接続が閉じられたら `""` |
+| `send(socket, data, address)` | すべて送れたら `true`。アドレスは UDP だけで使います |
+| `sender()` | 最後のパケットまたは接続のアドレス。例: `"127.0.0.1:52148"` |
+| `close(socket)` | ソケットを閉じます |
+| `time()` | プログラム開始からのミリ秒 |
+| `sleep(ms)` | 待ちます |
+
+- ソケットは `int` です。0 は開けなかったことを意味します。たとえばポートがすでに使われている場合です。
+- `ms` は待つ時間 (ミリ秒) です。省略すると `accept` と `recv` は何か届くまで待ち、0 ならまったく待ちません。そのため、1 つのループで多くのソケットを扱えます: `recv(server, 0)`、`accept(web, 0)`、そして `sleep(1)`。
+- UDP では各パケットがそのまま届きます。TCP はデータの流れなので、1 回の `recv` で送信内容の一部だけが届いたり、2 つのメッセージがつながって届いたりします。1 回の `recv` は最大 65535 バイトです。
+- アドレスは IPv4 アドレスまたは `localhost` の後にポートを書きます。`example.com` のような名前は解決できません。
+- これらの名前はキーワードではありません。同じ名前の関数を自分で作ると、そちらが使われます。
+
+### アセンブリとの接続
+
+```
+; tambah.asm
+global tambah
+section .text
+tambah:
+    lea eax, [rcx + rdx]
+    ret
+```
+
+```
+def tambah.int(a.int, b.int):
+  asm>>"tambah.asm"
+
+print>>tambah(3, 4)
+```
+
+- 本体が `asm>>"ファイル"` の 1 行だけの関数は、そのファイルのコードを実行します。ファイルの中の関数も同じ名前にします。パスはプログラムのフォルダーが基準です。
+- `.asm` は [NASM](https://www.nasm.us) でビルドされるので、NASM のインストールが必要です。`.obj` と `.o` は `gcc -c` など、どのコンパイラのオブジェクトファイルでも使えます。`.bin` などその他の拡張子は、先頭のバイトから実行される生の機械語として扱われます。
+- すべての引数に型が必要で、値は C と同じ方法で渡されます。上の例は 64 ビット Windows 用です (`rcx`、`rdx`、`r8`、`r9`)。64 ビット Linux は `rdi`、`rsi`、`rdx`、`rcx`、`r8`、`r9`、x86 はスタック、ARM64 は `x0` から `x7` を使います。
+- `int` は 32 ビット、`float` は C の `double` です。`str` はアドレスとバイト数の 2 つの値になります。配列も最初の要素のアドレスと要素数の 2 つになります。
+- 結果が `str` の場合は、最後にもう 1 つ値が渡されます。文字列を書き込むアドレスで、65535 バイト分の場所があります。関数は書き込んだバイト数を返します。
+- 渡せる値は最大 8 個です。ファイルはそれだけで完結している必要があるため、`printf` などのライブラリは呼び出せません。
+- NASM は ARM64 に対応していないので、ARM64 ではオブジェクトファイルを使ってください。
+
 ### 一般的なルール
 
 - 1 行に 1 文です。空行は無視されます。
@@ -1882,7 +2185,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 319 KB，x86 版 443 KB，ARM64 版 404 KB。
+- 编译器只有一个文件: Windows x64 版 333 KB，x86 版 461 KB，ARM64 版 422 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 4 KB。
 
 ### 语法好记
@@ -1904,7 +2207,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 尚未支持
 
-读写文件。
+读写文件，以及解析主机名 (DNS)。
 
 ## 目标平台
 
@@ -2068,6 +2371,30 @@ a %= 5
 - `a += 10` 是 `a = a + 10` 的简写，`-=`、`*=`、`/=` 和 `%=` 同理。也可用于数组元素，例如 `nilai[2] += 5`。
 - 对于 `int`，`/` 和 `%` 向零截断: `-10 / 3` 为 `-3`，`-10 % 3` 为 `-1`。
 - 编译时发现的除以零是错误。如果在程序运行时发生，程序会输出 `runtime error: division by zero on line N` 并以退出码 1 结束。
+
+### 位与字节
+
+```
+warna.int = 0xFF8000
+merah.int = warna >> 16 & 0xFF
+print>>merah
+saklar.int = 0b0101
+saklar |= 0b1000
+saklar &= ~1
+print>>saklar
+
+paket.str = char(4) + "halo"
+print>>paket.size
+for i in range(1, paket.size):
+  print>>byte(paket, i)
+```
+
+- `&` 保留两个数都为 1 的位，`|` 保留任意一个为 1 的位，`^` 保留不同的位。`~a` 反转所有位。
+- `a << 3` 把位向左移，`a >> 3` 向右移。`>>` 会保留符号。第二个数只使用最低 5 位，所以 `a << 32` 与 `a << 0` 相同。
+- 两边都必须是 `int`，在 `+ -` 之后按 `<< >>`、`&`、`^`、`|` 的顺序计算。也可以用 `&=`、`|=`、`^=`、`<<=` 和 `>>=`。
+- `0xFF` 是十六进制数，`0b1010` 是二进制数。它们可以使用全部 32 位，所以 `0xFFFFFFFF` 是 `-1`。
+- `char(65)` 生成一个字节的文本。`byte(teks, 1)` 把第一个字节读成 0 到 255 的数字，`teks.size` 是字节数。`teks.len` 计算的是字符数，所以 `"é"` 的 `.len` 是 1，`.size` 是 2。
+- 文本可以包含任何字节，包括 0，因此也可以用来存放网络数据包等二进制数据。
 
 ### 小数
 
@@ -2404,6 +2731,83 @@ print>>nilai[1]
 - 只要函数体适合该类型，同一个函数可以用于不同大小和类型的数组: 上面的 `terbesar` 可以用于 `int` 和 `float`。也可以用空方括号固定类型，例如 `def tukar(a.int[], i, j):`。
 - 编译器会为每个传入的数组生成专用版本的函数，所以使用 `a[i]` 与直接使用 `nilai[i]` 完全一样快。
 - 在函数内创建的数组也可以传给其他函数。`return` 不能返回整个数组。可以改为让函数填写它收到的数组。
+
+### 网络
+
+回复每条消息的 UDP 服务器:
+
+```
+server.int = udp(17091)
+if server is 0:
+  print>>"port 17091 sudah dipakai"
+
+declare.pesan = str
+while server isnot 0:
+  pesan = recv(server)
+  print>>{sender()}" : "{pesan}
+  send(server, "kamu bilang " + pesan, sender())
+```
+
+基于 TCP 的小型网页服务器，打开 `http://localhost:8080` 即可查看:
+
+```
+web.int = tcp(8080)
+isi.str = "halo dari EnderScript"
+baris.str = char(13) + char(10)
+declare.tamu = int
+declare.minta = str
+while web isnot 0:
+  tamu = accept(web)
+  minta = recv(tamu, 5000)
+  if minta isnot null:
+    send(tamu, "HTTP/1.1 200 OK" + baris + "Content-Length: " + str(isi.size) + baris + baris + isi)
+  close(tamu)
+```
+
+| 函数 | 结果 |
+|---|---|
+| `udp(port)` | 打开 UDP 套接字。`udp(0)` 由系统选择端口，对客户端来说足够了 |
+| `tcp(port)` | 打开 TCP 端口并等待连接 |
+| `accept(socket, ms)` | 下一位访客的套接字，如果没有人来则为 0 |
+| `connect("127.0.0.1:8080", ms)` | 连接 TCP 服务器，失败则为 0。省略时间时为 10000 |
+| `recv(socket, ms)` | 以 `str` 返回收到的数据，没有收到则为 `null`，TCP 连接已关闭则为 `""` |
+| `send(socket, data, address)` | 全部发送成功则为 `true`。地址只用于 UDP |
+| `sender()` | 最后一个数据包或访客的地址，例如 `"127.0.0.1:52148"` |
+| `close(socket)` | 关闭套接字 |
+| `time()` | 程序启动以来的毫秒数 |
+| `sleep(ms)` | 等待 |
+
+- 套接字是 `int`，0 表示无法打开，例如端口已被占用。
+- `ms` 是等待的毫秒数。省略时 `accept` 和 `recv` 会一直等到有数据，0 则完全不等待。这样一个循环就能处理多个套接字: `recv(server, 0)`、`accept(web, 0)`，然后 `sleep(1)`。
+- UDP 会保持每个数据包完整。TCP 是数据流，所以一次 `recv` 可能只收到一部分内容，也可能收到连在一起的两条消息。一次 `recv` 最多返回 65535 字节。
+- 地址由 IPv4 地址或 `localhost` 加上端口组成。无法解析 `example.com` 这样的名称。
+- 这些名称不是关键字。如果你定义了同名函数，就会使用你的函数。
+
+### 连接汇编
+
+```
+; tambah.asm
+global tambah
+section .text
+tambah:
+    lea eax, [rcx + rdx]
+    ret
+```
+
+```
+def tambah.int(a.int, b.int):
+  asm>>"tambah.asm"
+
+print>>tambah(3, 4)
+```
+
+- 只有一行 `asm>>"文件"` 的函数会运行该文件中的代码。文件中的函数必须同名。路径从程序所在的文件夹开始计算。
+- `.asm` 使用 [NASM](https://www.nasm.us) 构建，因此需要先安装 NASM。`.obj` 和 `.o` 是任意编译器生成的目标文件，例如 `gcc -c`。其他扩展名 (例如 `.bin`) 会被当作原始机器码，从第一个字节开始运行。
+- 每个参数都必须写类型，值的传递方式与 C 相同。上面的示例适用于 64 位 Windows (`rcx`、`rdx`、`r8`、`r9`)。64 位 Linux 使用 `rdi`、`rsi`、`rdx`、`rcx`、`r8`、`r9`，x86 使用栈，ARM64 使用 `x0` 到 `x7`。
+- `int` 是 32 位，`float` 就是 C 的 `double`。`str` 会变成两个值: 地址和字节数。数组也会变成两个值: 第一个元素的地址和元素个数。
+- 如果结果是 `str`，最后还会多一个值: 写入文本的地址，可容纳 65535 字节。函数返回写入的字节数。
+- 最多可以传递 8 个值。文件必须是完整独立的，因此不能调用 `printf` 或其他库。
+- NASM 不支持 ARM64，在那里请提供目标文件。
 
 ### 通用规则
 
