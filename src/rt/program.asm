@@ -1579,6 +1579,11 @@ tf_end:
     align 16, db 0
 %endif
 tx_end:
+%include "rt/file.asm"
+%ifdef CPU_ARM64
+    align 16, db 0
+%endif
+fl_end:
 %include "rt/net.asm"
 %ifdef CPU_ARM64
     align 16, db 0
