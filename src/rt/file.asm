@@ -497,9 +497,10 @@ PNF fl_ren
     test eax, eax
     jz .r
 %else
-    lea rbx, [p_buf]
-    lea rsi, [p_buf + 0x8000]
-    SYS renameat, -100, rbx, -100, rsi
+    ; di x64 modal kedua masuk ke rsi duluan, jadi nama barunya jangan ditaruh di situ
+    lea rsi, [p_buf]
+    lea rbx, [p_buf + 0x8000]
+    SYS renameat, -100, rsi, -100, rbx
     test eax, eax
     jnz fl_no
 %endif
