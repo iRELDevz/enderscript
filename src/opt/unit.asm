@@ -7,6 +7,8 @@ BSS
 tp_len       resd 1             ; panjang cetakan yang kepake: bagian floatnya cuma kalo perlu
 tp_base      resd 1             ; sama, tanpa rt/extra.asm
 tx_move      resd 1             ; rt/extra.asm maju segini dari tempat aslinya
+tc_move      resd 1             ; rt/cut.asm juga
+tp_mid       resd 1             ; panjang cetakan sebelum rt/cut.asm
 g_image      resq 1
 g_image_size resq 1
 v_base   resq 1
@@ -527,10 +529,10 @@ FUNC codegen, 16
     mov ecx, eax
     call mem_alloc
     mov [ir], rax
-    cmp dword [g_extra], 0
-    je .no_text
     call tx_scan
-.no_text:
+    call tx_borrow
+    call tx_marks
+    call tx_uses
     call arr_scan
 %ifdef PAR
     call par_scan
@@ -581,6 +583,15 @@ FUNC codegen, 16
     je .tp_go
     add eax, tx_end - tf_end
 .tp_go:
+    mov [tp_mid], eax
+    mov dword [tc_move], 0
+    cmp dword [g_cut], 0
+    je .no_cut
+    mov edx, tn_end - tp_start
+    sub edx, eax
+    mov [tc_move], edx
+    add eax, tc_end - tn_end
+.no_cut:
     mov [tp_len], eax
     mov rcx, [g_pool_len]
     lea edi, [rcx + 31]
@@ -621,6 +632,16 @@ FUNC codegen, 16
     mov [vs_va], eax
     add eax, VS_MAX * 32
 %endif
+    mov edx, [g_cut]
+    test edx, edx
+    jz .no_view
+    ; satu cut / find paling banyak megang tiga potongan
+    lea edx, [rdx + rdx * 2 + 64]
+    mov [vw_max], edx
+    mov [vw_va], eax
+    shl edx, 4
+    add eax, edx
+.no_view:
     mov [tmp_va], eax
     call pk_place
     mov eax, [tp_len]
@@ -630,7 +651,7 @@ FUNC codegen, 16
     lea rdx, [tp_start]
     mov r8d, [tp_base]
     call mem_copy
-    mov ecx, [tp_len]
+    mov ecx, [tp_mid]
     cmp ecx, [tp_base]
     je .tp_done
     mov rcx, rax
@@ -643,43 +664,34 @@ FUNC codegen, 16
     pop rcx
     push rax
     push rax
-    ; yang nunjuk ke luar jadi lebih jauh
     mov r9d, [tx_move]
     lea rdx, [xr_tab]
-    mov r10d, XRN
-.xr:
-    movzx eax, word [rdx]
-    add rdx, 2
-    add rax, rcx
-%ifdef CPU_ARM64
-    mov r8d, [rax]
-    mov r11d, r8d
-    and r11d, 0x7C000000
-    cmp r11d, 0x14000000
-    mov r11d, r9d
-    je .xr_b
-    ; adr
-    shl r11d, 3
-    add r8d, r11d
-    jmp .xr_put
-    ; b, bl
-.xr_b:
-    shr r11d, 2
-    mov ebx, r8d
-    and ebx, 0xFC000000
-    add r8d, r11d
-    and r8d, 0x03FFFFFF
-    or r8d, ebx
-.xr_put:
-    mov [rax], r8d
-%else
-    add [rax], r9d
-%endif
-    dec r10d
-    jnz .xr
+    mov r10d, XRN_X
+    call xr_fix
     pop rax
     pop rax
 .tp_done:
+    cmp dword [g_cut], 0
+    je .cut_done
+    mov rcx, rax
+    lea rdx, [tn_end]
+    mov r8d, tc_end - tn_end
+    push rax
+    push rax
+    call mem_copy
+    pop rcx
+    pop rcx
+%if XRN > XRN_X                     ; di x86 ga ada
+    push rax
+    push rax
+    mov r9d, [tc_move]
+    lea rdx, [xr_tab + XRN_X * 2]
+    mov r10d, XRN - XRN_X
+    call xr_fix
+    pop rax
+    pop rax
+%endif
+.cut_done:
     mov rcx, rax
     mov rdx, [g_pool]
     mov r8, [g_pool_len]
@@ -726,6 +738,43 @@ FUNC codegen, 16
 %endif
     call finish_image
     ENDF
+
+; bagian cetakan yang dipindah: yang nunjuk ke luar jadi lebih jauh. rcx = tempatnya, rdx = daftar letaknya
+; (r10d biji), r9d = majunya
+xr_fix:
+    push rbx
+.xr:
+    movzx eax, word [rdx]
+    add rdx, 2
+    add rax, rcx
+%ifdef CPU_ARM64
+    mov r8d, [rax]
+    mov r11d, r8d
+    and r11d, 0x7C000000
+    cmp r11d, 0x14000000
+    mov r11d, r9d
+    je .xr_b
+    ; adr
+    shl r11d, 3
+    add r8d, r11d
+    jmp .xr_put
+    ; b, bl
+.xr_b:
+    shr r11d, 2
+    mov ebx, r8d
+    and ebx, 0xFC000000
+    add r8d, r11d
+    and r8d, 0x03FFFFFF
+    or r8d, ebx
+.xr_put:
+    mov [rax], r8d
+%else
+    add [rax], r9d
+%endif
+    dec r10d
+    jnz .xr
+    pop rbx
+    ret
 
 ; unit demi unit
 run_units:

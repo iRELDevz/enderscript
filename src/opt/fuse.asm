@@ -305,7 +305,7 @@ FUNC fs_node
     je .two
     cmp eax, OP_BYTE
     je .two
-    cmp eax, OP_BAND
+    cmp eax, OP_CUT
     jae .two
 .left:
     mov ecx, [rsi + V_DATA]
@@ -1311,7 +1311,7 @@ FUNC fs_wnode
     jb .two
     cmp eax, OP_MOD
     jbe .divide
-    cmp eax, OP_BAND
+    cmp eax, OP_CUT
     jae .two
     cmp eax, OP_RANGE
     je .maybe

@@ -208,6 +208,8 @@ p_rd     equ PST(0x10200)
 p_wide   equ PST(0x20300)       ; teks utf-16 buat konsol windows
 %define S_BUF 0x36000            ; (sebelumnya punya par.asm)
 p_buf    equ PST(S_BUF)            ; teks dari kode luar, sebelum disalin (64 KB)
+%define S_TC  0x460C0            ; punya cut.asm
+p_tc     equ PST(S_TC)
 %define S_NET 0x46100            ; punya net.asm
 p_stack  equ PST(STK_TOP)
 %ifdef CPU_X86
@@ -1271,6 +1273,10 @@ p_room:
     mov rdi, rax
     mov rdx, [rbx]
     mov ecx, [rbx + TX_LEN]
+    ; (isi yang bukan miliknya ga ke mana-mana, jadi rsi-nya biarin. tambahannya bisa lebih panjang dari isi
+    ; lamanya kalo dua-duanya potongan teks yang sama)
+    cmp dword [rbx + TX_OWN], 0
+    je .copy
     mov rax, rsi
     sub rax, rdx
     cmp rax, rcx
@@ -1373,6 +1379,18 @@ p_take:
 p_own.copy:
     cmp rcx, rdx
     je p_drop.r
+    mov eax, [rdx + TX_LEN]
+    cmp eax, 16
+    ja .long
+    cmp dword [rcx + TX_OWN], 0
+    je .long
+    ; pendek: muat di tempat yang udah ada
+    mov [rcx + TX_LEN], eax
+    mov rdx, [rdx]
+    mov rcx, [rcx]
+    COPY16 rcx, rdx
+    ret
+.long:
     mov dword [rcx + TX_LEN], 0
 ; rcx = teks yang ditambahin, rdx = tambahannya
 p_join_var:
@@ -1589,7 +1607,12 @@ fl_end:
     align 16, db 0
 %endif
 tn_end:
-xr_tab:                         ; (ga ikut disalin) yang harus dibetulin kalo rt/extra.asm maju
+%include "rt/cut.asm"
+%ifdef CPU_ARM64
+    align 16, db 0
+%endif
+tc_end:
+xr_tab:                         ; (ga ikut disalin) yang harus dibetulin kalo rt/extra.asm maju, terus rt/cut.asm
 %assign XI 0
 %rep XRN
     dw ..@xr_%[XI]

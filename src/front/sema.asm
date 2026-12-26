@@ -74,6 +74,11 @@ s_size_type  db "'.size' needs a str, got ", 0
 s_byte_type  db "'byte' needs a str and an int, got ", 0
 s_char_type  db "'char' needs an int, got ", 0
 s_byte_two   db "'byte' needs two values, like 'byte(text, 1)'", 0
+s_cut_two    db "' needs two or three values, like '", 0
+s_cut_like   db "(text, 1, 5)'", 0
+s_find_like  db '(text, "a")', "'", 0
+s_cut_type   db "' needs a str and int values, got ", 0
+s_find_type  db "' needs two str values and maybe an int, got ", 0
 s_char_one   db "'char' needs one value, like 'char(65)'", 0
 s_lone1      db "the result of '", 0
 s_lone2      db "' is not used", 0
@@ -81,6 +86,11 @@ s_lone2      db "' is not used", 0
 w_ops        db "random  ", 6, 2, OP_RAND, 0
              db "byte    ", 4, 2, OP_BYTE, 0
              db "char    ", 4, 1, OP_CHAR, 0
+             db "cut     ", 3, 3, OP_CUT, 0
+             db "cutbyte ", 7, 3, OP_CUTB, 0
+             db "find    ", 4, 3, OP_FIND, 0
+             db "findbyte", 8, 3, OP_FINDB, 0
+W_OPS equ ($ - w_ops) / 12
 s_arr_q      db "array '", 0
 s_need_idx   db "' needs an index, like ", 0
 s_idx_one    db "[1]", 0
@@ -110,6 +120,7 @@ cj_and    resd 1
 flt_work  resb F_WORK
 g_fltio   resd 1                ; 1 = ada float yang dicetak atau dibaca
 g_extra   resd 1                ; 1 = ada yang butuh rt/extra.asm
+g_cut     resd 1                ; banyak cut sama find
 cj_or     resd 1
 cj_orn    resd 1
 cj_pend   resd 1
@@ -230,7 +241,7 @@ copy_node:
 
 ; int(x), float(x), str(x), teks.len, random(a, b), teks[n], operasi per bit, .. di node rcx -> eax = jenis
 ; hasilnya
-FUNC check_conv
+FUNC check_conv, 16
     mov rbx, rcx
     movzx r12d, byte [rbx + V_NEG]
     PART r13, [rbx + V_DATA]
@@ -248,6 +259,8 @@ FUNC check_conv
     je .size
     cmp r12d, OP_RAND
     je .rand
+    cmp r12d, OP_CUT
+    jae .cut
     cmp r12d, OP_SLEN
     je .len
     cmp r12d, OP_CHAR
@@ -394,6 +407,7 @@ FUNC check_conv
 ; operand kanan dicek -> r15 = nodenya, r14d = jenisnya
 .right:
     PART r15, [rbx + V_DATA + 4]
+.right_go:
     push r12
     push r12
     mov rcx, r15
@@ -418,6 +432,55 @@ FUNC check_conv
     cmp dword [r15 + V_DATA], 1
     jl .char_low
     jmp .text
+    ; cut(teks, angka, angka), find(teks, teks, angka)
+.cut:
+    inc dword [g_cut]
+    lea rsi, [s_cut_type]
+    mov edi, TY_INT
+    cmp r12d, OP_FIND
+    jb .cut_go
+    lea rsi, [s_find_type]
+    mov edi, TY_STR
+.cut_go:
+    cmp r14d, TY_STR
+    jne .bad_call
+    PART rax, [rbx + V_DATA + 4]
+    mov byte [rax + V_TYPE], TY_INT
+    mov byte [rax + V_BAD], VB_FAIL
+    mov [L(0)], rax
+    PART r15, [rax + V_DATA]
+    call .right_go
+    cmp r14d, edi
+    jne .bad_call
+    cmp edi, TY_INT
+    jne .cut_last
+    cmp byte [r15 + V_KIND], VK_INT
+    jne .cut_last
+    cmp dword [r15 + V_DATA], 1
+    jl .char_low
+.cut_last:
+    mov rax, [L(0)]
+    PART r15, [rax + V_DATA + 4]
+    call .right_go
+    cmp r14d, TY_INT
+    jne .bad_call
+    cmp r12d, OP_FIND
+    jb .str
+    cmp byte [r15 + V_KIND], VK_INT
+    jne .int
+    cmp dword [r15 + V_DATA], 1
+    jl .char_low
+    jmp .int
+.bad_call:
+    call msg_reset
+    mov cl, "'"
+    call msg_addc
+    mov ecx, [rbx + V_TOK]
+    call msg_tok
+    mov rcx, rsi
+    call msg_addz
+    mov ecx, r14d
+    jmp .bad_name
 .size:
     lea rsi, [s_size_type]
     cmp r14d, TY_STR
@@ -533,14 +596,21 @@ FUNC check_conv
     mov edx, [rbx + V_TOK]
     call diag_error_tok
 
-; panggilan random(a, b), byte(teks, n), sama char(n) dijadiin operasi biasa, kecuali programnya punya fungsi
-; itu sendiri
+; panggilan random(a, b), byte(teks, n), char(n), cut, sama find dijadiin operasi biasa, kecuali programnya
+; punya fungsi itu sendiri
 rand_prep:
+    push rbx
+    xor ebx, ebx
+.l:
+    lea eax, [rbx + rbx * 2]
     lea rcx, [w_ops]
+    lea rcx, [rcx + rax * 4]
     call op_prep
-    lea rcx, [w_ops + 12]
-    call op_prep
-    lea rcx, [w_ops + 24]
+    inc ebx
+    cmp ebx, W_OPS
+    jb .l
+    pop rbx
+    ret
 ; rcx = satu baris w_ops
 FUNC op_prep
     mov r13, rcx
@@ -578,6 +648,8 @@ FUNC op_prep
     cmp ecx, NO_EXPR
     je .count
     PART r12, ecx
+    cmp byte [r13 + 9], 3
+    je .three
     cmp dword [r12 + V_DATA + 4], NO_EXPR
     jne .count
     mov al, [r13 + 10]
@@ -587,6 +659,45 @@ FUNC op_prep
     mov [rbx + V_DATA], eax
     mov eax, [r12 + V_DATA]
     mov [rbx + V_DATA + 4], eax
+    jmp .l
+    ; cut(teks, a, b) = OP_CUT(teks, OP_PAIR(a, b)). modal ketiganya boleh ga ditulis: cut sampai ujung (-1),
+    ; find dari depan (1). node barunya pake node modal
+.three:
+    mov r8d, [r12 + V_DATA + 4]
+    cmp r8d, NO_EXPR
+    je .short
+    PART r9, r8d
+    cmp dword [r9 + V_DATA + 4], NO_EXPR
+    jne .count
+    mov r8d, [r9 + V_DATA]
+    jmp .pair
+.short:
+    mov r8d, ecx
+.pair:
+    mov al, [r13 + 10]
+    mov byte [rbx + V_KIND], VK_EXPR
+    mov [rbx + V_NEG], al
+    mov eax, [rdi + V_DATA]
+    mov [rbx + V_DATA], eax
+    mov [rbx + V_DATA + 4], r14d
+    mov eax, [rbx + V_TOK]
+    mov [rdi + V_TOK], eax
+    mov dword [rdi], VK_EXPR | OP_PAIR << 8 | TY_INT << 16
+    mov eax, [r12 + V_DATA]
+    mov [rdi + V_DATA], eax
+    mov [rdi + V_DATA + 4], r8d
+    cmp r8d, ecx
+    jne .l
+    mov eax, [rbx + V_TOK]
+    mov [r12 + V_TOK], eax
+    mov dword [r12], VK_INT | TY_INT << 16
+    mov dword [r12 + V_DATA + 4], 0
+    mov eax, -1
+    cmp byte [r13 + 10], OP_FIND
+    jb .last
+    mov eax, 1
+.last:
+    mov [r12 + V_DATA], eax
     jmp .l
     ; char(n) = huruf dari null: node modalnya dipake buat null-nya
 .one:
@@ -602,6 +713,8 @@ FUNC op_prep
     jmp .l
 .count:
     call msg_reset
+    cmp byte [r13 + 9], 3
+    je .count_cut
     lea rcx, [s_rnd_two]
     cmp byte [r13 + 10], OP_RAND
     je .say
@@ -611,9 +724,26 @@ FUNC op_prep
     lea rcx, [s_char_one]
 .say:
     call msg_addz
+.said:
     lea rcx, [s_semantic]
     mov edx, [rbx + V_TOK]
     call diag_error_tok
+.count_cut:
+    mov cl, "'"
+    call msg_addc
+    mov ecx, [rbx + V_TOK]
+    call msg_tok
+    lea rcx, [s_cut_two]
+    call msg_addz
+    mov ecx, [rbx + V_TOK]
+    call msg_tok
+    lea rcx, [s_cut_like]
+    cmp byte [r13 + 10], OP_FIND
+    jb .like
+    lea rcx, [s_find_like]
+.like:
+    call msg_addz
+    jmp .said
 .r:
     ENDF
 .is_rand:

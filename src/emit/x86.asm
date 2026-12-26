@@ -701,6 +701,11 @@ c_extra:
     mov eax, [tx_move]
     sub rcx, rax
     jmp c_call
+; sama, yang di rt/cut.asm
+c_cutrt:
+    mov eax, [tc_move]
+    sub rcx, rax
+    jmp c_call
 ; ini yang ga nyentuh register simd, jadi ga usah vzeroupper
 c_light:
     mov dword [fl_node], 0
@@ -1326,6 +1331,11 @@ cpu_info:
     jb .r
     cmp eax, O_DEEP
     je .r
+    cmp eax, O_CUT
+    jne .not_cut
+    mov dword [ci_first], R_ACD     ; nilainya langsung disusun di situ
+    jmp .call
+.not_cut:
     cmp eax, O_STRADD
     jne .call
     mov dword [ci_first], R_A       ; nilainya diambil duluan
@@ -1363,6 +1373,9 @@ cpu_info:
     cmp byte [rbx + N_AUX], SQ_CHAR
     jb .input
     mov dword [ci_out], 0
+    mov dword [ci_first], R_ACD
+    cmp byte [rbx + N_AUX], SQ_FIND
+    jae .call
     mov dword [ci_late], R_ACD
     mov dword [ci_first], R_C
     cmp byte [rbx + N_AUX], SQ_CHARF
@@ -1507,12 +1520,18 @@ cpu_info:
     ret
 .strset:
     cmp dword [g_join], 0
-    jne .call
+    je .set_here
+    call is_view
+    jb .call
+.set_here:
     mov dword [ci_late], R_A
     ret
 .strcpy:
     cmp dword [g_join], 0
-    jne .call
+    je .copy_here
+    call is_view
+    jb .call
+.copy_here:
     mov dword [ci_late], R_C | R_D
     ret
 
@@ -2701,6 +2720,10 @@ FUNC c_value, 16
     jmp .store
 .streq_one:
     movzx eax, word [rbx + N_AUX]
+    cmp al, SQ_FIND
+    je .find
+    cmp al, SQ_AT
+    je .at
     cmp eax, SQ_CHAR
     je .chr
     cmp eax, SQ_CHARF
@@ -2712,7 +2735,7 @@ FUNC c_value, 16
     movzx eax, word [rbx + N_AUX]
     lea rcx, [p_str_one]
     cmp eax, SQ_ONE
-    je .streq_rt
+    je .one
     cmp eax, SQ_FLAT
     je .flat
     cmp eax, SQ_BLEN
@@ -2755,6 +2778,239 @@ FUNC c_value, 16
 .streq_rt:
     call c_extra
     jmp .from_eax
+.one:
+    cmp dword [g_extra], 0
+    jne .streq_rt
+    lea rcx, [p_cut_one]
+    call c_cutrt
+    jmp .from_eax
+.find:
+    movzx r14d, byte [rbx + N_AUX + 1]
+    mov ecx, STATE_VA + S_COUNT
+    call rm_abs
+    mov edx, r14d
+    shl edx, 16
+    mov r15d, [rbx + N_D]
+    test r14d, SF_LIT
+    jz .find_word
+    add r15, [ir]
+    or edx, [r15 + 4]
+    mov r15d, [r15]
+    add r15d, [pool_va]
+    call mov_mi
+    jmp .find_args
+.find_word:
+    call mov_mi
+    mov ecx, r15d
+    call str_va
+    mov r15d, eax
+.find_args:
+    mov ecx, 2
+    mov edx, r15d
+    call mov_ri
+    xor ecx, ecx
+    mov edx, esi
+    call mov_rn
+    mov ecx, [rbx + N_C]
+    call str_va
+    mov ecx, 1
+    mov edx, eax
+    call mov_ri
+    lea rcx, [p_find]
+    call c_cutrt
+    jmp .from_eax
+.at:
+    cmp dword [v_avx], 0
+    je .at_x
+    call v_done
+.at_x:
+    mov dword [fl_node], 0
+    mov dword [fl_val], 0
+    movzx r14d, byte [rbx + N_AUX + 1]
+    mov r15d, [rbx + N_D]
+    add r15, [ir]
+    xor ecx, ecx
+    mov edx, esi
+    call mov_rn
+    cmp r14d, AT_NEAR
+    je .at_call
+    call new_label
+    mov [at_no], eax
+    cmp r14d, AT_HOME
+    jne .at_here
+    ; satu huruf satu byte?
+    mov ecx, 1
+    mov edx, edi
+    call mov_rn
+    call new_label
+    mov [at_go], eax
+    mov eax, 0x85
+    call o1
+    mov eax, 0xC9                   ; test ecx, ecx
+    call o1
+    mov ecx, [at_go]
+    mov eax, C_NE
+    call c_jcc
+    call .at_rt
+    mov eax, 0x83
+    call o1
+    mov eax, 0xF8
+    call o1
+    mov eax, 1                      ; cmp eax, 1
+    call o1
+    mov ecx, [at_no]
+    call c_jmp
+    mov ecx, [at_go]
+    call put_label
+.at_here:
+    mov eax, 0xFF
+    call o1
+    mov eax, 0xC8                   ; dec eax
+    call o1
+    mov ecx, [rbx + N_C]
+    call str_va
+    lea ecx, [rax + TX_LEN]
+    call rm_abs
+    mov edx, 2
+    mov ecx, 0x8B
+    call ins
+    mov eax, 0x83
+    call o1
+    mov eax, 0xEA                   ; sub edx, panjangnya
+    call o1
+    mov eax, [r15 + 4]
+    call o1
+    mov ecx, [at_no]
+    mov eax, C_ULT
+    call c_jcc
+    mov eax, 0x39
+    call o1
+    mov eax, 0xD0                   ; cmp eax, edx
+    call o1
+    mov ecx, [at_no]
+    mov eax, C_UGT
+    call c_jcc
+    mov ecx, [rbx + N_C]
+    call str_va
+    mov ecx, eax
+    call rm_abs
+    mov edx, 1
+    mov ecx, 0x8B | XW
+    call ins
+    ; isinya di [rcx + rax]
+    mov r14d, [r15 + 4]
+    mov r15d, [r15]
+    cmp r14d, 4
+    ja .at_long
+    add r15, [g_pool]
+    mov r15d, [r15]
+    cmp r14d, 2
+    jb .at_1
+    je .at_2
+    cmp r14d, 4
+    je .at_4
+    mov eax, 0xC1010C8B             ; mov ecx, [rcx + rax] / shl ecx, 8
+    call o4
+    mov eax, 0xE1
+    call o1
+    mov eax, 8
+    call o1
+    mov eax, 0x81
+    call o1
+    mov eax, 0xF9                   ; cmp ecx, isinya << 8
+    call o1
+    mov eax, r15d
+    shl eax, 8
+    call o4
+    jmp .at_done
+.at_1:
+    mov eax, 0x80
+    call o1
+    mov eax, 0x3C
+    call o1
+    mov eax, 0x01                   ; cmp byte [rcx + rax], isinya
+    call o1
+    mov eax, r15d
+    call o1
+    jmp .at_done
+.at_2:
+    mov eax, 0x013C8166             ; cmp word [rcx + rax], isinya
+    call o4
+    mov eax, r15d
+    call o1
+    mov eax, r15d
+    shr eax, 8
+    call o1
+    jmp .at_done
+.at_4:
+    mov eax, 0x81
+    call o1
+    mov eax, 0x3C
+    call o1
+    mov eax, 0x01                   ; cmp dword [rcx + rax], isinya
+    call o1
+    mov eax, r15d
+    call o4
+    jmp .at_done
+.at_long:
+    mov eax, 0x0104100F             ; movups xmm0, [rcx + rax]
+    call o4
+    add r15d, [pool_va]
+    mov ecx, r15d
+    call rm_abs
+    mov edx, 1
+    mov ecx, 0x10 | X0F             ; movups xmm1, katanya
+    call ins
+    mov eax, 0xC1740F66             ; pcmpeqb xmm0, xmm1
+    call o4
+    mov eax, 0xC8D70F66             ; pmovmskb ecx, xmm0
+    call o4
+    mov eax, 0xC1
+    call o1
+    mov eax, 0xE1                   ; shl ecx, 32 - panjangnya
+    call o1
+    mov eax, 32
+    sub eax, r14d
+    call o1
+    mov eax, 0x81
+    call o1
+    mov eax, 0xF9                   ; cmp ecx, nyala semua
+    call o1
+    mov ecx, 32
+    sub ecx, r14d
+    mov eax, -1
+    shl eax, cl
+    call o4
+.at_done:
+    ; yang lompat ke sini dari cek panjang: ga mungkin sama
+    mov ecx, [at_no]
+    call put_label
+    mov eax, 0x0FC0940F             ; sete al / movzx eax, al
+    call o4
+    mov eax, 0xB6
+    call o1
+    mov eax, 0xC0
+    call o1
+    jmp .from_eax
+.at_call:
+    call .at_rt
+    jmp .from_eax
+.at_rt:
+    mov ecx, STATE_VA + S_COUNT
+    call rm_abs
+    mov edx, [r15 + 4]
+    call mov_mi
+    mov ecx, 2
+    mov edx, [r15]
+    add edx, [pool_va]
+    call mov_ri
+    mov ecx, [rbx + N_C]
+    call str_va
+    mov ecx, 1
+    mov edx, eax
+    call mov_ri
+    lea rcx, [p_at]
+    jmp c_cutrt
 .streq_null:
     xor ecx, ecx
     xor edx, edx
@@ -2926,15 +3182,35 @@ str_addr:
     pop rbx
     jmp mov_ri
 
-; ecx = variabel teks (di atas jumlah variabel = tempat sementara) -> eax = alamatnya
+; ecx = variabel teks (di atas jumlah variabel = tempat sementara, terus potongan teks) -> eax = alamatnya
 str_va:
     mov eax, dword [g_nvars]
     cmp ecx, eax
     jb var_va
     sub ecx, eax
+    cmp ecx, VW_BASE
+    jae .cut
     mov eax, ecx
     shl eax, 4
     add eax, [tmp_va]
+    ret
+.cut:
+    lea eax, [rcx - VW_BASE]
+    shl eax, 4
+    add eax, [vw_va]
+    ret
+; variabel tujuan node rbx itu tempat potongan teks atau modal yang minjem? nc kalo iya: ga pernah punya isi
+; sendiri. rax rcx rusak
+is_view:
+    mov ecx, [rbx + N_C]
+    cmp ecx, dword [g_nvars]
+    jae .far
+    mov rax, [tb_par]
+    cmp byte [rax + rcx], 1
+    ret
+.far:
+    sub ecx, dword [g_nvars]
+    cmp ecx, VW_BASE
     ret
 
 ; node rbx: alamat teks (a, c) ke ecx, (b, d) ke edx
@@ -3464,6 +3740,14 @@ FUNC c_gcd
 ; ---- efek
 
 FUNC c_effect, 16
+    call tc_forget
+    jz .known
+    mov ecx, STATE_VA + S_TC
+    call rm_abs
+    xor edx, edx
+    mov ecx, 0xC7 | XW
+    call mov_mi.op
+.known:
     movzx eax, byte [rbx + N_OP]
     mov esi, [rbx + N_A]
     mov edi, [rbx + N_B]
@@ -3495,6 +3779,8 @@ FUNC c_effect, 16
     je .stradd
     cmp eax, O_STRREP
     je .strrep
+    cmp eax, O_CUT
+    je .cut
     cmp eax, O_RET
     je .ret
     cmp eax, O_FLUSH
@@ -4239,9 +4525,138 @@ FUNC c_effect, 16
     RT p_swap
     jmp .r
 
+    ; potongan teks: yang dicatet cuma letaknya
+.cut:
+    cmp dword [v_avx], 0
+    je .cut_x
+    call v_done
+.cut_x:
+    mov dword [fl_node], 0
+    mov dword [fl_val], 0
+    xor ecx, ecx
+    mov edx, esi
+    call mov_rn
+    mov ecx, 2
+    mov edx, edi
+    call mov_rn
+    mov ecx, [rbx + N_D]
+    call str_va
+    mov r12d, eax
+    movzx eax, word [rbx + N_AUX]
+    test eax, eax
+    jz .cut_here
+    cmp eax, 2
+    jne .cut_call
+    ; satu huruf satu byte?
+    mov ecx, 1
+    mov edx, [rbx + N_C]
+    call mov_rn
+    call new_label
+    mov r13d, eax
+    call new_label
+    mov r14d, eax
+    mov eax, 0x85
+    call o1
+    mov eax, 0xC9                   ; test ecx, ecx
+    call o1
+    mov ecx, r13d
+    mov eax, C_EQ
+    call c_jcc
+.cut_here:
+    ; sama kayak p_cut_byte
+    mov eax, 0xFF
+    call o1
+    mov eax, 0xC8                   ; dec eax
+    call o1
+    lea ecx, [r12d + TX_LEN]
+    call rm_abs
+    mov edx, 1
+    mov ecx, 0x8B
+    call ins
+    mov eax, 0x470FC839             ; cmp eax, ecx
+    call o4
+    mov eax, 0x39C129C1             ; cmova eax, ecx / sub ecx, eax
+    call o4
+    mov eax, 0xD1470FCA             ; cmp edx, ecx / cmova edx, ecx
+    call o4
+    mov ecx, r12d
+    call rm_abs
+    xor edx, edx
+    mov ecx, 0x03 | XW
+    call ins
+    lea ecx, [r12d + TX_OWN]
+    call rm_abs
+    mov edx, 1
+    mov ecx, 0x8B
+    call ins
+    cmp word [rbx + N_AUX], 0
+    je .cut_put
+    mov ecx, r14d
+    call c_jmp
+    mov ecx, r13d
+    call put_label
+    mov ecx, 1
+    mov edx, r12d
+    call mov_ri
+    lea rcx, [p_cut_near]
+    call c_cutrt
+    mov ecx, r14d
+    call put_label
+    jmp .cut_put
+.cut_call:
+    mov ecx, 1
+    mov edx, r12d
+    call mov_ri
+    lea rcx, [p_cut]
+    cmp word [rbx + N_AUX], 1
+    je .cut_far
+    lea rcx, [p_cut_near]
+.cut_far:
+    call c_cutrt
+.cut_put:
+    mov ecx, [rbx + N_W]
+    call str_va
+    mov r12d, eax
+    mov ecx, eax
+    call rm_abs
+    xor edx, edx
+    mov ecx, 0x89 | XW
+    call ins
+%ifdef CPU_X86
+    lea ecx, [r12d + TX_LEN]
+    call rm_abs
+    mov edx, 2
+    mov ecx, 0x89
+    call ins
+    lea ecx, [r12d + TX_OWN]
+    call rm_abs
+    mov edx, 1
+    mov ecx, 0x89
+    call ins
+%else
+    ; ditulis sekali: nanti dibaca sekalian juga
+    mov eax, 0x20E1C148             ; shl rcx, 32
+    call o4
+    mov eax, 0x48
+    call o1
+    mov eax, 0x09
+    call o1
+    mov eax, 0xD1                   ; or rcx, rdx
+    call o1
+    lea ecx, [r12d + TX_LEN]
+    call rm_abs
+    mov edx, 1
+    mov ecx, 0x89 | XW
+    call ins
+%endif
+    jmp .r
+
 .strset:
+    call is_view
+    jae .ss_plain
     cmp dword [g_join], 0
     jne .own_set
+.ss_plain:
     ; alamat tujuan tetap: langsung, selain itu lewat eax
     xor r13d, r13d
     mov ecx, [rbx + N_C]
@@ -4289,6 +4704,12 @@ FUNC c_effect, 16
     xor edx, edx
 .ss_len:
     call mov_mi
+    call is_view
+    jb .r
+    lea ecx, [r12d + 4]
+    call rm_abs
+    xor edx, edx
+    call mov_mi
     jmp .r
 .ss_rm:
     mov ecx, r12d
@@ -4299,8 +4720,46 @@ FUNC c_effect, 16
     jmp rm_base
 
 .strcpy:
+    call is_view
+    jae .sc_plain
     cmp dword [g_join], 0
     jne .own_copy
+.sc_plain:
+    ; letak potongan yang barusan ditulis: dibaca pake ukuran yang sama kayak nulisnya, kalo digabung nunggu lama
+    mov eax, esi
+    or eax, edi
+    test eax, eax
+    jnz .sc_two
+    mov ecx, [rbx + N_D]
+    mov eax, ecx
+    sub eax, dword [g_nvars]
+    jb .sc_two
+    cmp eax, VW_BASE
+    jb .sc_two
+    call str_va
+    mov r12d, eax
+    mov ecx, [rbx + N_C]
+    call str_va
+    mov r13d, eax
+%macro VW_MOVE 1
+    lea ecx, [r12d + %1]
+    call rm_abs
+    mov edx, 1
+    mov ecx, 0x8B | XW
+    call ins
+    lea ecx, [r13d + %1]
+    call rm_abs
+    mov edx, 1
+    mov ecx, 0x89 | XW
+    call ins
+%endmacro
+    VW_MOVE 0
+    VW_MOVE TX_LEN
+%ifdef CPU_X86
+    VW_MOVE TX_OWN
+%endif
+    jmp .r
+.sc_two:
     ; dua-duanya alamat tetap ga butuh register, tapi biar gampang lewat ecx edx
     call two_addr
     mov ecx, 2
