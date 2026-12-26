@@ -551,12 +551,16 @@ FUNC codegen, 16
     shl eax, 6
     add eax, 0x100000
     mov esi, eax                    ; paling banyak segini kodenya
-    ; ada fungsi bawaan (rt/net.asm): semuanya ikut
+    ; ada fungsi bawaan (rt/net.asm, rt/file.asm): semua yang di depannya ikut
     mov eax, tn_end - tp_start
     mov dword [tx_move], 0
     mov [tp_base], eax
     test dword [g_net], 1
     jnz .tp_go
+    mov eax, fl_end - tp_start
+    mov [tp_base], eax
+    cmp dword [g_net], 0
+    jne .tp_go
     ; bagian teks sambungan paling ujung: ga ikut kalo ga ada yang butuh
     mov eax, tp_end - tp_start
     mov ecx, [g_join]

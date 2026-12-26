@@ -3,16 +3,10 @@
 ; jadi alamatnya ga pernah geser. dipanggil lewat c_ext (emit/): modalnya udah ada di nw_arg, tiap modal 8
 ; byte, teks makan dua (alamat, panjang). hasilnya eax. kalo hasilnya teks: isinya di p_buf, eax = panjangnya
 ; atau minus kalo null. semua register boleh rusak.
+; macro sama nw_arg-nya ada di rt/file.asm
 ;
 ; semua socketnya ga pernah macet sendiri, nunggunya selalu lewat nw_wait
 
-%ifdef CPU_X86
-%define PN 4
-%else
-%define PN 8
-%endif
-%define PNS(x) PST(S_NET + (x))
-nw_arg   equ PNS(0)
 nw_s     equ PNS(64)            ; socket yang lagi dikerjain
 nw_kind  equ PNS(72)            ; 1 = tcp, 2 = udp
 nw_t0    equ PNS(80)
@@ -51,7 +45,6 @@ nw_sal   equ PNS(208)
 %define NR_ppoll 271
 %define NR_accept4 288
 %define NR_nanosleep 35
-%define NR_clock_gettime 228
 %elifdef CPU_ARM64
 %define NR_socket 198
 %define NR_connect 203
@@ -64,7 +57,6 @@ nw_sal   equ PNS(208)
 %define NR_ppoll 73
 %define NR_accept4 242
 %define NR_nanosleep 101
-%define NR_clock_gettime 113
 %else
 %define NR_socket 359
 %define NR_connect 362
@@ -77,32 +69,12 @@ nw_sal   equ PNS(208)
 %define NR_ppoll 309
 %define NR_accept4 364
 %define NR_nanosleep 162
-%define NR_clock_gettime 265
 %endif
 %endif
 
 %ifdef OS_WINDOWS
-%macro PN_CALLS 1-*
-%rep %0
-%ifdef CPU_X86
-iatp_%1 equ PVA(pr_%1)
-%else
-%define iatp_%1 pr_%1
-%endif
-%rotate 1
-%endrep
-%endmacro
     PN_CALLS Sleep, timeBeginPeriod, timeGetTime, WSAStartup, WSAGetLastError, WSAIoctl, socket, bind, listen, accept, connect, recvfrom, sendto, select, ioctlsocket, setsockopt, getsockopt, closesocket
 %endif
-
-%macro PNF 1                    ; stacknya jadi rata 16, sama ada tempat buat modal os-nya
-%1:
-    sub rsp, 88
-%endmacro
-%macro PNR 0
-    add rsp, 88
-    ret
-%endmacro
 
 ; awal program: jamnya mulai dari nol
 PNF nw_start
@@ -142,6 +114,9 @@ PNF nw_time
 
 PNF nw_sleep
     call p_flush
+%ifdef OS_WINDOWS
+    call fl_shut                    ; lihat fl_rest
+%endif
     mov eax, [nw_arg]
     cmp eax, 0
     jge .go
@@ -179,6 +154,9 @@ PNF nw_wait
     mov [nw_ms], ecx
     mov [nw_w], edx
     call p_flush
+%ifdef OS_WINDOWS
+    call fl_shut
+%endif
     xor ebx, ebx
     mov eax, [nw_ms]
     cmp eax, 0
@@ -756,28 +734,6 @@ PNF nw_send
 %macro PN_WS 1
     %1 WSAStartup, WSAGetLastError, WSAIoctl, socket, bind, listen, accept, connect, recvfrom, sendto, select, ioctlsocket, setsockopt, getsockopt, closesocket
 %endmacro
-%macro PN_WORD 1
-%ifdef CPU_X86
-    dd %1
-%else
-    dq %1
-%endif
-%endmacro
-%macro PN_ILT 1-*
-%rep %0
-    PN_WORD PRVA(p_imp_%1)
-%rotate 1
-%endrep
-    PN_WORD 0
-%endmacro
-%macro PN_IAT 1-*
-%rep %0
-pr_%1:
-    PN_WORD PRVA(p_imp_%1)
-%rotate 1
-%endrep
-    PN_WORD 0
-%endmacro
     align 8, db 0
 nw_iat_k:
     PN_K32 PN_IAT
@@ -794,6 +750,7 @@ nw_ilt_w:
     PN_WS PN_ILT
 nw_dir:
     dd PRVA(p_ilt), 0, 0, PRVA(p_dll), PRVA(p_iat)
+    dd PRVA(fl_ilt), 0, 0, PRVA(p_dll), PRVA(fl_iat)
     dd PRVA(nw_ilt_k), 0, 0, PRVA(p_dll), PRVA(nw_iat_k)
     dd PRVA(nw_ilt_m), 0, 0, PRVA(nw_dll_m), PRVA(nw_iat_m)
 nw_dir_w:
@@ -803,14 +760,6 @@ nw_dir_w:
 nw_dir_end:
 nw_dll_m db "winmm.dll", 0
 nw_dll_w db "ws2_32.dll", 0
-%macro PN_NAME 1-*
-%rep %0
-    align 2, db 0
-p_imp_%1: dw 0
-    db %str(%1), 0
-%rotate 1
-%endrep
-%endmacro
     PN_K32 PN_NAME
     PN_MM PN_NAME
     PN_WS PN_NAME

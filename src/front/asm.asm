@@ -61,11 +61,12 @@ xa_asm   resd 1                 ; token 'asm' yang lagi diterusin
 xa_def   resd 1                 ; def terakhir
 xa_type  resd 1                 ; jenis hasilnya, 0 = ga ada
 xa_n     resd 1                 ; nilai yang dikirim
-g_net    resd 1                 ; ada fungsi bawaan yang kepake: 1 = rt/net.asm ikut, + 2 = socketnya juga
+g_net    resd 1                 ; ada fungsi bawaan yang kepake: 1 = rt/net.asm ikut, + 2 = socketnya juga,
+                                ; 4 = rt/file.asm ikut
 CODE
 
 ; ---- fungsi bawaan. cuma tulisan def yang ditempel di belakang programnya kalo dipanggil, badannya
-; asm>>nama: kodenya ada di rt/net.asm
+; asm>>nama: kodenya ada di rt/net.asm sama rt/file.asm
 
 %macro BI_ALL 1                 ; nama, pintu masuknya, isi g_net, kepalanya
     %1 udp, nw_udp, 3, "def udp.int(port.int):"
@@ -78,6 +79,13 @@ CODE
     %1 close, nw_close, 3, "def close(socket.int):"
     %1 time, nw_time, 1, "def time.int():"
     %1 sleep, nw_sleep, 1, "def sleep(ms.int):"
+    %1 readfile, fl_read, 4, "def readfile.str(name.str, start.int = 1, size.int = -1):"
+    %1 writefile, fl_write, 4, "def writefile.bool(name.str, data.str, start.int = -1):"
+    %1 addfile, fl_add, 4, "def addfile.bool(name.str, data.str):"
+    %1 filesize, fl_size, 4, "def filesize.int(name.str):"
+    %1 deletefile, fl_del, 4, "def deletefile.bool(name.str):"
+    %1 renamefile, fl_ren, 4, "def renamefile.bool(name.str, new.str):"
+    %1 makefolder, fl_dir, 4, "def makefolder.bool(name.str):"
 %endmacro
 %macro BI_TEXT 4
 bn_%1 db %str(%1), 0

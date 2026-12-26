@@ -1375,9 +1375,31 @@ xt_va:
 %ifdef OS_WINDOWS
 ; program yang make rt/net.asm: daftar importnya yang di sana
 FUNC net_finish
-    test dword [g_net], 1
-    jz .r
+    cmp dword [g_net], 0
+    je .r
     mov rbx, [g_image]
+    ; sebelum nunggu input lewat fl_rest dulu
+    mov eax, fl_rest - p_refill
+%ifdef CPU_ARM64
+    sub eax, P_CALL
+    sar eax, 2
+    or eax, 0x94000000
+    HPUT p_refill + P_CALL, eax
+%else
+    sub eax, P_CALL + 5
+    HPUT p_refill + P_CALL + 1, eax
+%endif
+    test dword [g_net], 1
+    jnz .net
+    ; cuma file
+    mov eax, PRVA(fl_imp)
+    HPUT tp_imports, eax
+    mov eax, fl_imp_end - fl_imp
+    HPUT tp_imports + 4, eax
+    mov eax, fl_iat_end - p_iat
+    HPUT tp_iat + 4, eax
+    jmp .r
+.net:
     mov eax, PRVA(nw_dir)
     HPUT tp_imports, eax
     mov eax, nw_dir_end - nw_dir
