@@ -980,6 +980,8 @@ FUNC gv_put, 16
     je .edge
     movzx r14d, word [r12 - 2 * T_SIZE + T_KIND]
 .edge:
+    cmp r13d, TK_DEF                ; def nama( atau def nama.jenis(
+    je .def
     movzx eax, word [r12 + T_SIZE + T_KIND]
     cmp eax, TK_LPAREN
     je .paren
@@ -1035,8 +1037,6 @@ FUNC gv_put, 16
     call .rename
     jmp .l
 .paren:
-    cmp r13d, TK_DEF
-    je .def
     mov ecx, esi
     mov edx, [L(4)]
     call gv_call
