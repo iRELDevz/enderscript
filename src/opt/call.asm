@@ -287,6 +287,12 @@ FUNC fn_unit, 16
     mov rax, [o_ptr]
     sub rax, [o_base]
     mov [rbx + FN_AT], eax
+    ; kodenya dari luar: badan tiruannya ga dipake
+    cmp dword [rbx + FN_EXT], 0
+    je .go
+    mov rcx, rbx
+    call c_ext
+    jmp .done
 .go:
     mov edi, [rbx + FN_STMT]
     mov ecx, esi
@@ -306,6 +312,7 @@ FUNC fn_unit, 16
 .own:
     xor ecx, ecx
     call gm_go
+.done:
     mov eax, [tmp_max]
     cmp eax, [rbx + FN_COST]
     ja too_large

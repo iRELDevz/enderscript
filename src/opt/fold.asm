@@ -534,6 +534,11 @@ FUNC lf_class
 .div:
     cmp ecx, OP_DIV
     jb .two
+    cmp ecx, OP_BAND
+    jae .two
+    mov esi, LC_RISK
+    cmp ecx, OP_BYTE
+    je .both
     PART rdx, [rbx + V_DATA + 4]
     mov esi, LC_RISK
     cmp byte [rdx + V_KIND], VK_INT

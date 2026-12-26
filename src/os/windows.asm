@@ -300,7 +300,7 @@ FUNC make_dir
 %define SI_SIZE 104
 %define PI_THREAD 8
 %endif
-FUNC run_process, 176
+FUNC run_process
     mov r12, rcx
     call zlen
     mov r13, rax
@@ -315,6 +315,11 @@ FUNC run_process, 176
     mov byte [rax], '"'
     mov byte [rax + 1], 0
     mov rcx, r14
+    call run_line
+    ENDF
+
+; rcx = perintah lengkap. balik eax = exit code, atau -1 kalo ga bisa dijalanin
+FUNC run_line, 176
     call wide
     mov r14, rax
     lea rcx, [L(16)]
@@ -336,6 +341,67 @@ FUNC run_process, 176
 .fail:
     mov eax, -1
     ENDF
+
+%ifndef CPU_ARM64
+; berkas rcx dirakit nasm jadi rdx, %include-nya dicari di folder r8. balik eax = exit code, atau -1 kalo
+; nasm-nya ga ada
+RODATA
+s_nasm_1 db "nasm -f ", NASM_FORM, " -o ", '"', 0
+s_nasm_2 db '" -i "', 0
+s_nasm_3 db '" "', 0
+s_nasm_4 db '"', 0
+CODE_AFTER_RODATA
+FUNC run_nasm, 64
+    mov [L(16)], rcx
+    mov [L(8)], rdx
+    mov [L(0)], r8
+    lea rax, [s_nasm_1]
+    mov [L(32)], rax
+    lea rax, [s_nasm_2]
+    mov [L(40)], rax
+    lea rax, [s_nasm_3]
+    mov [L(48)], rax
+    call zlen
+    lea rbx, [rax * 2 + 64]
+    mov rcx, [L(8)]
+    call zlen
+    lea rcx, [rax + rbx]
+    call mem_alloc
+    mov r12, rax
+    mov rdi, rax
+    xor esi, esi
+.part:
+    ; pembuka, hasilnya, folder, berkasnya
+    lea rax, [L(0)]
+    mov rcx, [rax + rsi * 8 + 32]
+    call .put
+    mov eax, 1
+    sub eax, esi
+    jns .which
+    mov eax, 2
+.which:
+    lea rcx, [L(0)]
+    mov rcx, [rcx + rax * 8]
+    call .put
+    inc esi
+    cmp esi, 3
+    jb .part
+    lea rcx, [s_nasm_4]
+    call .put
+    mov rcx, r12
+    call run_line
+    ENDF
+.put:
+    mov al, [rcx]
+    inc rcx
+    test al, al
+    jz .put_r
+    mov [rdi], al
+    inc rdi
+    jmp .put
+.put_r:
+    ret
+%endif
 
 ; pecah command line jadi argv
 FUNC parse_args

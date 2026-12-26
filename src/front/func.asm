@@ -533,6 +533,8 @@ FUNC fn_guess
     cmp ecx, OP_TOFLT
     je .r                           ; (eax masih TY_FLOAT)
     mov eax, TY_STR
+    cmp ecx, OP_BYTE
+    jae .int
     cmp ecx, OP_TOSTR
     jae .r
     cmp ecx, OP_TOINT
@@ -1360,6 +1362,13 @@ FUNC fn_graph
     inc ebx
     test dword [r12 + FN_FLAG], FF_CALLED | FF_COPY
     jnz .idle
+    ; fungsi bawaan dipanggilnya dari fungsi yang ga pernah dipanggil
+    mov ecx, [r12 + FN_TOK]
+    shl rcx, 4
+    add rcx, [g_tokens]
+    mov ecx, [rcx + T_OFF]
+    cmp ecx, [g_usr]
+    jae .idle
     call msg_reset
     lea rcx, [s_fn_twice]
     mov edx, [r12 + FN_TOK]
@@ -1907,6 +1916,8 @@ FUNC fn_weigh
 .weighed:
     mov [rbx + FN_COST], r12d
     mov [rbx + FN_DEEP], r13d
+    cmp dword [rbx + FN_EXT], 0
+    jne .real
     test dword [rbx + FN_FLAG], FF_REAL
     jnz .r
     cmp r12d, BIG_FN

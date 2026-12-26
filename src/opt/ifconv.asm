@@ -61,6 +61,8 @@ FUNC if_cheap
     jmp .r
 .expr:
     movzx eax, byte [rbx + V_NEG]
+    cmp eax, OP_BAND
+    jae .two
     cmp eax, OP_ADD
     je .two
     cmp eax, OP_SUB

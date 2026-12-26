@@ -70,8 +70,17 @@ s_chr_set    db "letters of text '", 0
 s_chr_set2   db "' can only be read, not changed", 0
 s_rnd_type   db "'random' needs int values, got ", 0
 s_rnd_two    db "'random' needs two values, like 'random(1, 6)'", 0
-s_rnd_lone   db "the result of 'random' is not used", 0
-w_random     db "random"
+s_size_type  db "'.size' needs a str, got ", 0
+s_byte_type  db "'byte' needs a str and an int, got ", 0
+s_char_type  db "'char' needs an int, got ", 0
+s_byte_two   db "'byte' needs two values, like 'byte(text, 1)'", 0
+s_char_one   db "'char' needs one value, like 'char(65)'", 0
+s_lone1      db "the result of '", 0
+s_lone2      db "' is not used", 0
+; fungsi yang sebenernya operasi: nama, panjangnya, banyak modalnya, operasinya
+w_ops        db "random  ", 6, 2, OP_RAND, 0
+             db "byte    ", 4, 2, OP_BYTE, 0
+             db "char    ", 4, 1, OP_CHAR, 0
 s_arr_q      db "array '", 0
 s_need_idx   db "' needs an index, like ", 0
 s_idx_one    db "[1]", 0
@@ -173,8 +182,11 @@ value_pos:
     jne .leaf
     cmp byte [rcx + V_NEG], OP_NEG
     je .neg
+    cmp byte [rcx + V_NEG], OP_BAND
+    jae .left
     cmp byte [rcx + V_NEG], OP_TOINT
     jae .neg
+.left:
     mov eax, [rcx + V_DATA]
     shl rax, 4
     add rax, [g_parts]
@@ -216,7 +228,8 @@ copy_node:
     mov [rbx + 12], eax
     ret
 
-; int(x), float(x), str(x), teks.len, random(a, b), atau teks[n] di node rcx -> eax = jenis hasilnya
+; int(x), float(x), str(x), teks.len, random(a, b), teks[n], operasi per bit, .. di node rcx -> eax = jenis
+; hasilnya
 FUNC check_conv
     mov rbx, rcx
     movzx r12d, byte [rbx + V_NEG]
@@ -226,7 +239,13 @@ FUNC check_conv
     mov r14d, eax
     mov rcx, r13
     call value_finish
+    cmp r12d, OP_BAND
+    jae .bits
     mov byte [rbx + V_BAD], VB_FAIL ; jangan digeser, jangan dibuang
+    cmp r12d, OP_BYTE
+    je .byte
+    cmp r12d, OP_SIZE
+    je .size
     cmp r12d, OP_RAND
     je .rand
     cmp r12d, OP_SLEN
@@ -324,16 +343,105 @@ FUNC check_conv
     mov [rbx + V_DATA + 4], eax
     jmp .str
 
-.char:
-    cmp r14d, TY_STR
-    lea rsi, [s_chr_type]
-    jne .bad_type
+    ; per bit: int doang
+.bits:
+    cmp r14d, TY_INT
+    jne .bad_bits
+    call .right
+    cmp r14d, TY_INT
+    jne .bad_bits
+    mov al, [r13 + V_BAD]
+    or al, [r15 + V_BAD]
+    mov [rbx + V_BAD], al
+    cmp byte [r13 + V_KIND], VK_INT
+    jne .int
+    cmp byte [r15 + V_KIND], VK_INT
+    jne .int
+    mov r10d, [r13 + V_DATA]
+    mov ecx, [r15 + V_DATA]
+    cmp r12d, OP_BOR
+    jb .b_and
+    je .b_or
+    cmp r12d, OP_BSHL
+    jb .b_xor
+    je .b_shl
+    sar r10d, cl
+    jmp .b_put
+.b_and:
+    and r10d, ecx
+    jmp .b_put
+.b_or:
+    or r10d, ecx
+    jmp .b_put
+.b_xor:
+    xor r10d, ecx
+    jmp .b_put
+.b_shl:
+    shl r10d, cl
+.b_put:
+    call set_const
+    jmp .int
+.bad_bits:
+    call msg_reset
+    lea rcx, [s_operator]
+    call msg_addz
+    mov ecx, [rbx + V_TOK]
+    call msg_tok
+    lea rcx, [s_needs_bin]
+    call msg_addz
+    mov ecx, r14d
+    jmp .bad_name
+; operand kanan dicek -> r15 = nodenya, r14d = jenisnya
+.right:
     PART r15, [rbx + V_DATA + 4]
+    push r12
+    push r12
     mov rcx, r15
     call check_value
     mov r14d, eax
     mov rcx, r15
     call value_finish
+    pop r12
+    pop r12
+    ret
+
+.byte:
+    lea rsi, [s_byte_type]
+    cmp r14d, TY_STR
+    jne .bad_type
+    call .right
+    lea rsi, [s_byte_type]
+    cmp r14d, TY_INT
+    jne .bad_type
+    cmp byte [r15 + V_KIND], VK_INT
+    jne .text
+    cmp dword [r15 + V_DATA], 1
+    jl .char_low
+    jmp .text
+.size:
+    lea rsi, [s_size_type]
+    cmp r14d, TY_STR
+    jne .bad_type
+    jmp .int
+    ; char(n): yang angkanya udah ketauan jadi teks konstan
+.make:
+    call .right
+    lea rsi, [s_char_type]
+    cmp r14d, TY_INT
+    jne .bad_type
+    cmp byte [r15 + V_KIND], VK_INT
+    jne .char_ok
+    mov rsi, [g_pool_len]
+    lea rcx, [r15 + V_DATA]
+    mov edx, 1
+    jmp .str_add
+.char:
+    cmp byte [r13 + V_KIND], VK_NULL
+    je .make
+    cmp r14d, TY_STR
+    lea rsi, [s_chr_type]
+    jne .bad_type
+    call .right
     cmp r14d, TY_INT
     jne .char_idx
     cmp byte [r15 + V_KIND], VK_INT
@@ -425,8 +533,17 @@ FUNC check_conv
     mov edx, [rbx + V_TOK]
     call diag_error_tok
 
-; panggilan random(a, b) dijadiin operasi biasa, kecuali programnya punya fungsi random sendiri
-FUNC rand_prep
+; panggilan random(a, b), byte(teks, n), sama char(n) dijadiin operasi biasa, kecuali programnya punya fungsi
+; itu sendiri
+rand_prep:
+    lea rcx, [w_ops]
+    call op_prep
+    lea rcx, [w_ops + 12]
+    call op_prep
+    lea rcx, [w_ops + 24]
+; rcx = satu baris w_ops
+FUNC op_prep
+    mov r13, rcx
     cmp dword [g_ncall], 0
     je .r
     xor esi, esi
@@ -451,26 +568,48 @@ FUNC rand_prep
     mov ecx, [rbx + V_TOK]
     call .is_rand
     jne .l
-    mov ecx, [rbx + V_DATA + 4]
-    cmp ecx, NO_EXPR
+    mov r14d, [rbx + V_DATA + 4]
+    cmp r14d, NO_EXPR
     je .count
-    PART rdi, ecx
+    PART rdi, r14d
     mov ecx, [rdi + V_DATA + 4]
+    cmp byte [r13 + 9], 1
+    je .one
     cmp ecx, NO_EXPR
     je .count
     PART r12, ecx
     cmp dword [r12 + V_DATA + 4], NO_EXPR
     jne .count
+    mov al, [r13 + 10]
     mov byte [rbx + V_KIND], VK_EXPR
-    mov byte [rbx + V_NEG], OP_RAND
+    mov [rbx + V_NEG], al
     mov eax, [rdi + V_DATA]
     mov [rbx + V_DATA], eax
     mov eax, [r12 + V_DATA]
     mov [rbx + V_DATA + 4], eax
     jmp .l
+    ; char(n) = huruf dari null: node modalnya dipake buat null-nya
+.one:
+    cmp ecx, NO_EXPR
+    jne .count
+    mov word [rbx + V_KIND], VK_EXPR | OP_CHAR << 8
+    mov eax, [rdi + V_DATA]
+    mov [rbx + V_DATA + 4], eax
+    mov [rbx + V_DATA], r14d
+    mov dword [rdi], VK_NULL | TY_NULL << 16
+    mov dword [rdi + V_DATA], 0
+    mov dword [rdi + V_DATA + 4], 0
+    jmp .l
 .count:
     call msg_reset
     lea rcx, [s_rnd_two]
+    cmp byte [r13 + 10], OP_RAND
+    je .say
+    lea rcx, [s_byte_two]
+    cmp byte [r13 + 10], OP_BYTE
+    je .say
+    lea rcx, [s_char_one]
+.say:
     call msg_addz
     lea rcx, [s_semantic]
     mov edx, [rbx + V_TOK]
@@ -478,8 +617,8 @@ FUNC rand_prep
 .r:
     ENDF
 .is_rand:
-    lea rdx, [w_random]
-    mov r8d, 6
+    mov rdx, r13
+    movzx r8d, byte [r13 + 8]
     jmp tok_word
 
 FUNC check_expr
@@ -1178,6 +1317,14 @@ FUNC check_value
     call tok_text
     xor r8d, r8d
     xor r9d, r9d
+    cmp edx, 3
+    jb .digit
+    movzx ecx, byte [rax + 1]
+    or ecx, 0x20
+    cmp ecx, 'x'
+    je .hex
+    cmp ecx, 'b'
+    je .bin
 .digit:
     cmp r9, rdx
     jae .digits_done
@@ -1205,6 +1352,45 @@ FUNC check_value
     jmp .done
 .int_bad:
     mov byte [rbx + V_BAD], VB_LIT
+    jmp .done
+    ; 0b1010
+.bin:
+    add rax, 2
+    sub edx, 2
+.bin_l:
+    movzx ecx, byte [rax]
+    sub ecx, '0'
+    cmp r8d, 0
+    jl .int_bad
+    add r8d, r8d
+    or r8d, ecx
+    inc rax
+    dec edx
+    jnz .bin_l
+    jmp .radix
+    ; 0xFF: 32 bitnya boleh dipake semua, jadi 0xFFFFFFFF itu -1
+.hex:
+    add rax, 2
+    sub edx, 2
+.hex_l:
+    movzx ecx, byte [rax]
+    sub ecx, '0'
+    cmp ecx, 9
+    jbe .hex_put
+    or ecx, 0x20
+    sub ecx, 'a' - '0' - 10
+.hex_put:
+    test r8d, 0xF0000000
+    jnz .int_bad
+    shl r8d, 4
+    or r8d, ecx
+    inc rax
+    dec edx
+    jnz .hex_l
+.radix:
+    cmp byte [rbx + V_NEG], 0
+    jne .int_neg
+    mov [rbx + V_DATA], r8d
     jmp .done
 
 .flt:
@@ -1333,7 +1519,13 @@ FUNC check_value
     mov byte [rbx + V_BAD], VB_FAIL
     jmp .done
 .len:
+    movzx r14d, byte [rbx + V_BAD]
+    mov byte [rbx + V_BAD], 0
     mov word [rbx + V_KIND], VK_EXPR | OP_SLEN << 8
+    test r14d, r14d
+    jz .len_go
+    mov byte [rbx + V_NEG], OP_SIZE
+.len_go:
     PART r13, [rbx + V_DATA]
     cmp byte [r13 + V_KIND], VK_VAR
     jne .conv
@@ -1346,6 +1538,9 @@ FUNC check_value
     mov r10d, [rax + VR_ALEN]
     test r10d, r10d
     jz .conv
+    mov ecx, [rbx + V_TOK]
+    test r14d, r14d
+    jnz err_need_index
     ; panjang array: angkanya udah ketauan
     mov byte [r13 + V_KIND], VK_INT
     mov byte [r13 + V_TYPE], TY_INT
@@ -1589,7 +1784,59 @@ FUNC sema
     je .keep_stmt
     cmp eax, SK_SPAN
     je .span_stmt
+    cmp eax, SK_EXT
+    je .ext_stmt
     jmp .out
+
+    ; asm>>: dicatet di daftar sambungan, statementnya sendiri jadi kosong
+.ext_stmt:
+    cmp qword [g_xt], 0
+    jne .ext_have
+    mov ecx, dword [g_nfn]
+    inc ecx
+    shl ecx, 6
+    call mem_alloc
+    mov [g_xt], rax
+.ext_have:
+    mov eax, [g_nxt]
+    inc dword [g_nxt]
+    XTP rbx, eax
+    mov eax, [r12 + S_MODETOK]
+    mov [rbx + XT_FILE], eax
+    mov eax, [r12 + S_VAR]
+    mov [rbx + XT_NAME], eax
+    xor esi, esi
+.ext_arg:
+    cmp esi, [r12 + S_NPARTS]
+    jae .ext_done
+    mov eax, [r12 + S_PARTS]
+    add eax, esi
+    mov rdx, [g_roots]
+    PART rdi, [rdx + rax * 4]
+    mov ecx, [rdi + V_TOK]
+    call var_lookup
+    mov [rdi + V_DATA], eax
+    mov [rbx + rsi * 4 + XT_ARG], eax
+    inc esi
+    jmp .ext_arg
+.ext_done:
+    mov [rbx + XT_N], esi
+    mov ecx, [sm_fn]
+    dec ecx
+    FNP rdx, ecx
+    mov eax, [g_nxt]
+    mov [rdx + FN_EXT], eax
+    cmp dword [rdx + FN_TYPE], TY_STR
+    jne .ext_out
+    mov dword [g_join], 1
+    mov dword [g_extra], 1
+.ext_out:
+    xor eax, eax
+    mov [r12 + S_KIND], ax
+    mov [r12 + S_NPARTS], eax
+    mov [r12 + S_PIECES], eax
+    mov dword [r12 + S_MODETOK], NO_TOKEN
+    jmp .jump_stmt
 
     ; badannya diperiksa belakangan
 .def_stmt:
@@ -1610,7 +1857,11 @@ FUNC sema
     mov rcx, rbx
     call value_finish
     call msg_reset
-    lea rcx, [s_rnd_lone]
+    lea rcx, [s_lone1]
+    call msg_addz
+    mov ecx, [rbx + V_TOK]
+    call msg_tok
+    lea rcx, [s_lone2]
     call msg_addz
     mov ecx, [rbx + V_TOK]
     call diag_warn_tok
@@ -1926,6 +2177,8 @@ FUNC sema
     movzx r8d, byte [rax + rcx]
     sub r8d, '0'
     inc ecx
+    cmp r8d, 9
+    ja .ad_bad_size
     cmp r15d, MAX_ALEN
     ja .ad_digit
     imul r15d, r15d, 10

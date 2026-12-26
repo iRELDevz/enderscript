@@ -61,6 +61,9 @@
 %define O_VQUO    21    ; simd: a / b, dua-duanya isinya bebas. aux 1: semuanya di bawah 2^24, cukup float
 %define O_SQRT    22    ; akar a yang ga minus, dibuletin (bisa kelebihan satu). aux 1: pengali 64-bit buat bagi a
 %define O_GCD     23    ; ujungnya x, y = y, x % y sampai y nol. x = a, y = b
+                        ; aux SH_*: a digeser b, yang kepake cuma 5 bit terbawah b
+%define SH_L      1
+%define SH_R      2     ; tandanya ikut
 ; angka pecahan (double). nodenya selalu ditandain FL_FLT, jangkauannya ga dicatat
 %define O_FCONST  24    ; c = separo bawah, d = separo atas
 %define O_FADD    25

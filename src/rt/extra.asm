@@ -532,6 +532,10 @@ p_chr_c:
 .bad:
     pop rdx
     pop rdx
+    jmp p_chr_bad
+; byte(teks, n) di luar teksnya. eax = baris
+p_byte_bad:
+    push rax
 p_chr_bad:
     pop rdx
 %ifdef CPU_X86
@@ -669,6 +673,20 @@ p_add_num:
     pop rsi
     pop rbx
     XJMP p_join
+
+; rcx = variabel teks hasil fungsi, eax = panjangnya (minus = null). isinya di p_buf (kode luar)
+p_give:
+    cmp eax, 0
+    jl .null
+    mov dword [rcx + TX_LEN], 0
+    XDATA rdx, p_buf
+    XJMP p_join
+.null:
+    XCALL p_drop
+    xor eax, eax
+    mov [rcx], rax
+    mov [rcx + TX_LEN], eax
+    ret
 
 %define FS_BUF 0x1000               ; di p_wide, di belakang tempat kerjanya p_atof
 %define FS_MAX 4000

@@ -326,6 +326,21 @@ range_of:
     FULL
     ret
 .gcd:
+    cmp ebx, SH_L
+    je .full
+    jb .gcd_go
+    ; digeser ke kanan: makin deket ke nol, atau ke -1
+    mov eax, [rsi + N_LO]
+    mov edx, [rsi + N_HI]
+    cmp eax, 0
+    jle .sh_hi
+    xor eax, eax
+.sh_hi:
+    cmp edx, -1
+    jge .set
+    mov edx, -1
+    jmp .set
+.gcd_go:
     ; nol cuma kalo dua-duanya nol
     mov eax, [rsi + N_LO]
     or eax, [rdi + N_LO]
@@ -1086,7 +1101,22 @@ FUNC mk_r, 32
     je .shr
     cmp r12d, O_SAR
     je .sar
-    jmp .gvn
+    cmp r12d, O_GCD
+    jne .gvn
+    ; geserannya udah ketauan
+    test ebx, ebx
+    jz .gvn
+    cmp byte [rdi + N_OP], O_CONST
+    jne .gvn
+    mov r15d, [rdi + N_LO]
+    and r15d, 31
+    xor r14d, r14d
+    mov r12d, O_SHL
+    cmp ebx, SH_L
+    mov ebx, 0
+    je .again
+    mov r12d, O_SAR
+    jmp .again
 
 %macro TO_A 0
     mov eax, r13d

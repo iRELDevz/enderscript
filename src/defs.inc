@@ -58,12 +58,22 @@
 %define TK_RETURN   54
 %define TK_WHILE    55
 %define TK_NOT      56
-; urutannya sama kayak OP_ADD .. OP_MOD
-%define TK_ADDEQ    57
-%define TK_SUBEQ    58
-%define TK_MULEQ    59
-%define TK_DIVEQ    60
-%define TK_MODEQ    61
+%define TK_AMP      57
+%define TK_PIPE     58
+%define TK_CARET    59
+%define TK_SHL      60
+%define TK_TILDE    61
+; urutannya sama kayak OP_ADD .. OP_MOD, terus OP_BAND .. OP_BSHR
+%define TK_ADDEQ    62
+%define TK_SUBEQ    63
+%define TK_MULEQ    64
+%define TK_DIVEQ    65
+%define TK_MODEQ    66
+%define TK_ANDEQ    67
+%define TK_OREQ     68
+%define TK_XOREQ    69
+%define TK_SHLEQ    70
+%define TK_SHREQ    71
 
 %define T_KIND      0
 %define T_COL       2
@@ -137,6 +147,7 @@
 %define SK_DEEP     17        ; dari rec.asm: berenti, rekursinya kedaleman
 %define SK_KEEP     18        ; index 'a[f()] += ..' dititipin dulu. abis sema jadi SK_ASSIGN
 %define SK_SPAN     19        ; nilai di range(a, b, c) dititipin dulu. abis sema jadi SK_ASSIGN
+%define SK_EXT      20        ; asm>>"berkas" (front/asm.asm). abis sema ga ada kerjaannya lagi
 
 %define BK_IF       1
 %define BK_LOOP     2
@@ -206,6 +217,7 @@
 %define FN_SPARE    104       ; variabel cadangan buat fold.asm, 0 = ga ada
 %define FN_STRS     108       ; di FN_REG, teksnya mulai dari sini sampai habis
 %define FN_KIN      112       ; salinan dari rec.asm yang ditempelnya cuma di dalam fungsi ini + 1, 0 = bukan
+%define FN_EXT      116       ; kodenya dari luar: nomor sambungannya + 1 (opt/ext.asm), 0 = bukan
 %define FN_SIZE     128
 %define FF_VAL      1         ; ada return yang bawa nilai
 %define FF_BARE     2         ; ada return kosong
@@ -257,13 +269,21 @@
 %define OP_RANGE    7         ; banyak putaran range(a, b, c): kiri a, kanan OP_PAIR
 %define OP_PAIR     8         ; b, c
 %define OP_JOIN     9         ; + antar teks: disambung. dibikin sema dari OP_ADD
-; dari sini operand kanannya kosong (angka 0), kecuali OP_RAND sama OP_CHAR
+; dari sini operand kanannya kosong (angka 0), kecuali OP_RAND, OP_CHAR, OP_BYTE, sama yang per bit
 %define OP_TOINT    10        ; int(x)
 %define OP_TOFLT    11        ; float(x)
 %define OP_SLEN     12        ; banyak huruf teks
 %define OP_RAND     13        ; random(a, b), dibikin sema dari VK_CALL
 %define OP_TOSTR    14        ; str(x)
 %define OP_CHAR     15        ; teks[n], hurufnya jadi teks. yang variabel biasa dibikin sema dari VK_ELEM
+                              ; kalo teksnya VK_NULL: char(n), teks satu byte
+%define OP_BYTE     16        ; byte(teks, n)
+%define OP_SIZE     17        ; teks.size, banyak byte teks
+%define OP_BAND     18        ; int doang: & | ^ << >>. ~x itu x ^ -1
+%define OP_BOR      19
+%define OP_BXOR     20
+%define OP_BSHL     21        ; geserannya diambil 5 bit terbawah
+%define OP_BSHR     22        ; tandanya ikut
 
 %define NO_TOKEN    0xFFFFFFFF
 %define NO_EXPR     0xFFFFFFFF
@@ -295,6 +315,34 @@
         mov qword [%1 + %2 * PTR_SIZE], %3
     %endif
 %endmacro
+
+%ifdef OS_LINUX
+%define OS_NAME "Linux"
+%define DIR_SEP "/"
+%define DIR_PRE ""
+%else
+%define OS_NAME "Windows"
+%define DIR_SEP "\"
+%define DIR_PRE ".\"
+%endif
+%ifdef CPU_X64
+%define CPU_NAME "x64"
+%elifdef CPU_ARM64
+%define CPU_NAME "ARM64"
+%else
+%define CPU_NAME "x86"
+%endif
+%define DIR_BUILD ".ender", DIR_SEP
+%ifdef CPU_X64
+%define NASM_BITS "64"
+%else
+%define NASM_BITS "32"
+%endif
+%ifdef OS_LINUX
+%define NASM_FORM "elf", NASM_BITS
+%else
+%define NASM_FORM "win", NASM_BITS
+%endif
 
 ; baris baru di output: windows CRLF, linux LF
 %ifdef OS_LINUX

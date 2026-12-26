@@ -587,6 +587,8 @@ FUNC pj_walk
     cmp eax, OP_NEG
     jb .two
     je .left
+    cmp eax, OP_BAND
+    jae .two
     cmp eax, OP_TOINT
     jb .no
     cmp eax, OP_TOFLT

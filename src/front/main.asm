@@ -1,24 +1,6 @@
 ; titik masuk + perintah command line
 
 RODATA
-%ifdef OS_LINUX
-%define OS_NAME "Linux"
-%define DIR_SEP "/"
-%define DIR_PRE ""
-%else
-%define OS_NAME "Windows"
-%define DIR_SEP "\"
-%define DIR_PRE ".\"
-%endif
-%ifdef CPU_X64
-%define CPU_NAME "x64"
-%elifdef CPU_ARM64
-%define CPU_NAME "ARM64"
-%else
-%define CPU_NAME "x86"
-%endif
-%define DIR_BUILD ".ender", DIR_SEP
-
 s_version   db "EnderScript ", VERSION, " (", OS_NAME, " ", CPU_NAME, ")", NL_BYTES, 0
 s_help      db "EnderScript ", VERSION, " (", OS_NAME, " ", CPU_NAME, ")", NL_BYTES, NL_BYTES
             db "Usage:", NL_BYTES
@@ -109,6 +91,8 @@ FUNC frontend
     mov [g_src_len], rdx
     mov [g_file], r12
     call lex
+    call bi_expand
+    call asm_expand
     call parse
     test r13d, r13d
     jnz .done
