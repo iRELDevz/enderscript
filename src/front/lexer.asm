@@ -190,11 +190,33 @@ FUNC lex
     je .single
     cmp al, '!'
     je .bang
+    mov ecx, TK_AMP
+    mov edx, TK_ANDEQ
+    cmp al, '&'
+    je .maybe_eq
+    mov ecx, TK_PIPE
+    mov edx, TK_OREQ
+    cmp al, '|'
+    je .maybe_eq
+    mov ecx, TK_CARET
+    mov edx, TK_XOREQ
+    cmp al, '^'
+    je .maybe_eq
+    mov ecx, TK_TILDE
+    cmp al, '~'
+    je .single
     mov ecx, TK_LT
     cmp al, '<'
     jne .not_lt
     mov edx, TK_LE
-    jmp .maybe_eq
+    lea r8, [rsi + 1]
+    cmp r8, r12
+    jae .single
+    cmp byte [r8], '<'
+    jne .maybe_eq
+    mov ecx, TK_SHL
+    mov edx, TK_SHLEQ
+    jmp .shift
 .not_lt:
     cmp al, '>'
     jne .unexpected
@@ -210,10 +232,19 @@ FUNC lex
     cmp byte [rdx], '>'
     jne .single
     mov ecx, TK_SHR
+    mov edx, TK_SHREQ
+    ; << atau >>, bisa ada = di belakangnya
+.shift:
+    lea r8, [rsi + 2]
+    cmp r8, r12
+    jae .two
+    cmp byte [r8], '='
+    jne .two
+    mov ecx, edx
     mov r8, rsi
-    mov edx, 2
+    mov edx, 3
     EMIT_TOK
-    add rsi, 2
+    add rsi, 3
     jmp .next
 
 .skip:
@@ -378,6 +409,58 @@ FUNC lex
 
 .number:
     mov r8, rsi
+    ; 0xFF, 0b1010
+    cmp al, '0'
+    jne .num_loop
+    lea rdx, [rsi + 2]
+    cmp rdx, r12
+    jae .num_loop
+    movzx ecx, byte [rsi + 1]
+    or ecx, 0x20
+    cmp ecx, 'x'
+    je .hex
+    cmp ecx, 'b'
+    jne .num_loop
+    mov ecx, 1
+    jmp .radix
+.hex:
+    mov ecx, 15
+.radix:
+    call .rdigit
+    ja .num_loop
+.rnext:
+    inc rdx
+    cmp rdx, r12
+    jae .rend
+    call .rdigit
+    jbe .rnext
+.rend:
+    mov rsi, rdx
+    sub rdx, r8
+    mov ecx, TK_INT
+    EMIT_TOK
+    jmp .next
+; digit [rdx] di atas ecx?
+.rdigit:
+    movzx eax, byte [rdx]
+    sub eax, '0'
+    cmp eax, 9
+    jbe .rd_cmp
+    or eax, 0x20
+    sub eax, 'a' - '0'
+    cmp eax, 5
+    ja .rd_cmp
+    add eax, 10
+    jmp .rd_go
+.rd_cmp:
+    cmp eax, 9
+    ja .rd_no
+.rd_go:
+    cmp eax, ecx
+    ret
+.rd_no:
+    mov eax, 99
+    jmp .rd_go
 .num_loop:
     inc rsi
     cmp rsi, r12

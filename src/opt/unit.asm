@@ -535,8 +535,10 @@ FUNC codegen, 16
 %ifdef PAR
     call par_scan
 %endif
+    call ext_load
     call layout
-    ; image: cetakan + teks + kode
+    call ext_room
+    ; image: cetakan + teks + kode luar + kode
     mov eax, dword [g_nstmt]
     add eax, dword [g_npieces]
     lea eax, [rax + rax * 2]
@@ -549,6 +551,12 @@ FUNC codegen, 16
     shl eax, 6
     add eax, 0x100000
     mov esi, eax                    ; paling banyak segini kodenya
+    ; ada fungsi bawaan (rt/net.asm): semuanya ikut
+    mov eax, tn_end - tp_start
+    mov dword [tx_move], 0
+    mov [tp_base], eax
+    test dword [g_net], 1
+    jnz .tp_go
     ; bagian teks sambungan paling ujung: ga ikut kalo ga ada yang butuh
     mov eax, tp_end - tp_start
     mov ecx, [g_join]
@@ -574,6 +582,15 @@ FUNC codegen, 16
     lea edi, [rcx + 31]
     add edi, eax
     and edi, -16                    ; kode mulai di sini
+    mov ebx, [xt_code]
+    test ebx, ebx
+    jz .no_ext
+    add edi, 63
+    and edi, -64
+    lea eax, [rdi + IMG_VA]
+    mov [xt_cva], eax
+    add edi, ebx
+.no_ext:
     lea ecx, [rsi + rdi + 0x20000]
     call mem_alloc
     mov [g_image], rax
@@ -591,6 +608,7 @@ FUNC codegen, 16
     add eax, P_BASE
     mov [data_va], eax
 %endif
+    add [xt_dva], eax
     add eax, [data_len]
 %ifndef CPU_ARM64
     ; kotak-kotak simd dulu, pas di kelipatan 32
@@ -608,7 +626,8 @@ FUNC codegen, 16
     lea rdx, [tp_start]
     mov r8d, [tp_base]
     call mem_copy
-    cmp dword [g_extra], 0
+    mov ecx, [tp_len]
+    cmp ecx, [tp_base]
     je .tp_done
     mov rcx, rax
     lea rdx, [tf_end]
@@ -661,14 +680,26 @@ FUNC codegen, 16
     mov rdx, [g_pool]
     mov r8, [g_pool_len]
     call mem_copy
+    mov eax, [xt_cva]
+    test eax, eax
+    jz .no_blob
+    sub eax, IMG_VA
+    mov ecx, eax
+    add rcx, [g_image]
+    call ext_copy
+.no_blob:
     mov dword [frame_max], 0
     mov ecx, 0
     call c_start
+    call c_data
 
     call run_units
     call c_stop
     call fn_units
     call fn_link
+%ifdef OS_WINDOWS
+    call net_finish
+%endif
 %ifdef PAR
     call par_finish
 %endif
@@ -1158,11 +1189,6 @@ FUNC finish_image
     mov edi, eax                    ; byte variabel
     mov rbx, [g_image]
     mov r12d, [data_va]
-%macro HPUT 2
-    mov rcx, rbx
-    add rcx, %1 - tp_start
-    mov [rcx], %2
-%endmacro
 %ifdef OS_WINDOWS
 %ifndef CPU_ARM64
     sub r12d, P_BASE

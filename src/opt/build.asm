@@ -1000,11 +1000,39 @@ FUNC b_expr, 16
 .neg:
     MK O_NEG, esi, 0, 0
     jmp .r
-    ; int(x), float(x), teks.len, random(a, b)
+    ; & | ^ << >>
+.bits:
+    mov ecx, [rbx + V_DATA]
+    call b_expr
+    mov esi, eax
+    mov ecx, [rbx + V_DATA + 4]
+    call b_expr
+    mov edi, eax
+    cmp r12d, OP_BSHL
+    jae .shift
+    lea ecx, [r12d + O_AND - OP_BAND]
+    mov edx, esi
+    mov r8d, edi
+    xor r9d, r9d
+    call mk
+    jmp .r
+.shift:
+    cmp r12d, OP_BSHR
+    je .shift_r
+    MK O_GCD, esi, edi, 0, SH_L
+    jmp .r
+.shift_r:
+    MK O_GCD, esi, edi, 0, SH_R
+    jmp .r
+    ; int(x), float(x), teks.len, teks.size, byte(teks, n), random(a, b)
 .conv:
+    cmp r12d, OP_BAND
+    jae .bits
     mov esi, [rbx + V_DATA]
     cmp r12d, OP_RAND
     je .rand
+    cmp r12d, OP_BYTE
+    je .byte
     PART rax, esi
     cmp byte [rax + V_TYPE], TY_STR
     je .text
@@ -1021,6 +1049,8 @@ FUNC b_expr, 16
     PART rax, esi
     cmp word [rax + V_KIND], VK_EXPR | OP_CHAR << 8
     jne .text_go
+    cmp r12d, OP_SIZE
+    je .text_go
     ; satu huruf: angkanya langsung dari kodenya
     mov ecx, esi
     call b_char
@@ -1086,12 +1116,22 @@ FUNC b_expr, 16
 .read:
     mov ecx, eax
     lea edx, [r12d + SQ_INT - OP_TOINT]
+    cmp r12d, OP_SIZE
+    jne .kind
+    mov edx, SQ_BLEN
+.kind:
     mov r8d, r13d
     mov r9d, r14d
     call tx_read
     jmp .r
 .got:
     mov eax, edx
+    jmp .r
+.byte:
+    mov rcx, rbx
+    sub rcx, [g_parts]
+    shr ecx, 4
+    call b_byte
     jmp .r
 .rand:
     mov ecx, esi
@@ -1435,6 +1475,21 @@ FUNC tx_read
 ; node teks[n] ecx -> eax = kode hurufnya
 FUNC b_char, 16
     PART rbx, ecx
+    PART rax, [rbx + V_DATA]
+    cmp byte [rax + V_KIND], VK_NULL
+    jne .letter
+    ; char(n)
+    cmp dword [tx_probe], 0
+    mov dword [tx_probe], 0
+    jne .fail
+    mov ecx, [rbx + V_DATA + 4]
+    call b_expr
+    mov esi, eax
+    mov ecx, 255
+    call mk_const
+    MK O_AND, esi, eax, 0
+    jmp .r
+.letter:
     mov eax, [tmp_str]
     mov [L(0)], eax
     mov eax, [tx_probe]
@@ -1578,6 +1633,67 @@ FUNC b_char, 16
     mov [rax + N_D], ecx
     mov eax, edx
 .r:
+    ENDF
+
+; node byte(teks, n) ecx -> eax = isinya. sama kayak SQ_CHARF, tapi yang di N_A banyak bytenya: di luar itu
+; langsung error
+FUNC b_byte, 16
+    PART rbx, ecx
+    mov eax, [tmp_str]
+    mov [L(0)], eax
+    mov ecx, [rbx + V_DATA]
+    call b_str
+    mov edi, edx
+    test r8d, r8d
+    jz .in_mem
+    call tmp_new
+    mov edi, eax
+    xor ecx, ecx
+    mov edx, eax
+    mov r8d, [rbx + V_DATA]
+    call b_strset
+    jmp .index
+.in_mem:
+    test eax, eax
+    jnz .keep
+    ; hasil fungsi: ngitung nomornya bisa manggil fungsi itu lagi
+    PART rcx, [rbx + V_DATA]
+    cmp byte [rcx + V_KIND], VK_CALL
+    jne .index
+    PART rcx, [rbx + V_DATA + 4]
+    call has_call
+    jz .index
+    xor eax, eax
+.keep:
+    mov ecx, eax
+    mov edx, edi
+    call b_keep
+    mov edi, eax
+.index:
+    mov ecx, [rbx + V_DATA + 4]
+    call b_expr
+    mov r12d, eax
+    mov eax, [L(0)]
+    mov [tmp_str], eax
+    mov ecx, edi
+    call tx_home
+    mov ecx, eax
+    mov edx, SQ_BLEN
+    xor r8d, r8d
+    mov r9d, edi
+    call tx_read
+    mov esi, eax
+    mov ecx, O_STREQ
+    call nd_new
+    mov [rax + N_A], esi
+    mov [rax + N_B], r12d
+    mov [rax + N_C], edi
+    mov word [rax + N_AUX], SQ_CHARF
+    mov dword [rax + N_LO], 0
+    mov dword [rax + N_HI], 255
+    mov ecx, [bl_line]
+    mov [rax + N_D], ecx
+    mov eax, edx
     ENDF
 
 ; node ecx teks konstan satu huruf -> eax = kodenya, -1 kalo ga pas satu huruf
@@ -2442,10 +2558,13 @@ is_str:
     xor eax, eax
     ret
 .expr:
-    cmp byte [rax + V_NEG], OP_JOIN
+    movzx edx, byte [rax + V_NEG]
+    cmp edx, OP_JOIN
     je .yes
-    cmp byte [rax + V_NEG], OP_TOSTR
-    jae .yes
+    cmp edx, OP_TOSTR
+    je .yes
+    cmp edx, OP_CHAR
+    je .yes
     jmp .no
 .call:
     FNP rax, [rax + V_DATA]
@@ -2638,6 +2757,8 @@ FUNC cond_cost, 16
     je .one
     cmp eax, OP_CHAR
     je .char
+    cmp eax, OP_BAND
+    jae .two
     cmp eax, OP_RAND
     jae .bad
     jmp .two
@@ -3086,6 +3207,8 @@ FUNC b_range, 32
     je .adecl
     cmp eax, SK_DEEP
     je .deep
+    test eax, eax                   ; kosong (asm>>)
+    jz .next
     ; deklarasi / isi variabel
     mov esi, [r12 + S_VAR]
     mov edi, -1

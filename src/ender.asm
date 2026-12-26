@@ -50,6 +50,7 @@ CODE
 %include "front/base.asm"
 %include "front/diag.asm"
 %include "front/lexer.asm"
+%include "front/asm.asm"
 %include "front/parser.asm"
 %include "front/spread.asm"
 %include "front/func.asm"
@@ -90,16 +91,19 @@ CODE
 %ifdef CPU_X64
 %include "opt/recip.asm"
 %endif
+%include "opt/ext.asm"
 %include "emit/common.asm"
 %ifdef CPU_ARM64
 %include "emit/arm64.asm"
 %include "emit/arm64v.asm"
 %include "emit/arm64f.asm"
+%include "emit/arm64x.asm"
 %else
 %include "emit/x86.asm"
 %include "emit/x86v.asm"
 %include "emit/x86f.asm"
 %include "emit/x86p.asm"
+%include "emit/x86x.asm"
 %endif
 %include "opt/unit.asm"
 %include "front/main.asm"

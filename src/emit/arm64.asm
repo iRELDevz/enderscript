@@ -567,7 +567,14 @@ c_chr_slow:
     mov edx, eax
     mov ecx, 10
     call adr_to
+    ND rax, [rbx + N_A]
+    cmp word [rax + N_AUX], SQ_BLEN
+    je .byte
     RTX p_chr_c
+    jmp .got
+.byte:
+    RTX p_byte_bad
+.got:
     mov ecx, r12d
     mov edx, 9
     call mov_rr
@@ -1089,6 +1096,8 @@ cpu_info:
     mov dword [ci_flag], CI_EARLY
     ret
 .gcd:
+    cmp word [rbx + N_AUX], 0
+    jne .r
     mov dword [ci_late], 3 << 9
     ret
     ; modal yang lewat register: registernya jangan dipake dulu sebelum diambil
@@ -1656,7 +1665,7 @@ FUNC c_value, 16
     RTX p_str_one
     jmp .from_out
 .blen:
-    mov eax, 0xB9400949             ; ldr w9, [x10, 8]
+    mov eax, 0x79401149             ; ldrh w9, [x10, 8]
     call o4
     jmp .from_out
 .flat:
@@ -1684,8 +1693,17 @@ FUNC c_value, 16
     mov eax, C_EQ
     jmp .cset
 
+    ; geser: lslv / asrv
+.sh_var:
+    mov r14d, 0x1AC02000
+    cmp word [rbx + N_AUX], SH_L
+    je .rrr
+    mov r14d, 0x1AC02800
+    jmp .rrr
     ; fpb: w16, w17 -> w17. caranya sama kayak GCD_CODE di x86.asm
 .gcd:
+    cmp word [rbx + N_AUX], 0
+    jne .sh_var
     mov ecx, SCRATCH
     mov edx, esi
     call mov_rn
@@ -2616,14 +2634,14 @@ FUNC c_effect, 16
     ND rcx, edi
     cmp dword [rcx + N_LO], 0
     jl .sc_big
-    cmp dword [rcx + N_HI], 127
+    cmp dword [rcx + N_HI], 255
     jle .sc_len
 .sc_big:
     mov ecx, edi
     mov edx, SCRATCH
     call reg_of
     shl eax, 5
-    or eax, 0x7102001F              ; cmp w?, 128
+    or eax, 0x7104001F              ; cmp w?, 256
     call o4
     mov ecx, r14d
     mov eax, C_UGE

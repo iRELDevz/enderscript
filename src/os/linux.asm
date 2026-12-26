@@ -135,7 +135,15 @@ FUNC make_dir
 
 ; rcx = path program. balik eax = exit code, atau -1 kalo ga bisa dijalanin
 FUNC run_process, 16
+    PTR_STORE L(0), 0, rcx
+    PTR_STORE L(0), 1, 0
+    lea rdx, [L(0)]
+    call run_args
+    ENDF
+; rcx = path program, rdx = argv-nya
+FUNC run_args, 16
     mov r12, rcx
+    mov rbx, rdx
     ; X_OK: belum dibuat = gagal di sini, bukan di anaknya
     SYS faccessat, AT_CWD, r12, 1
     test rax, rax
@@ -162,15 +170,51 @@ FUNC run_process, 16
     lea eax, [rcx + 128]
     ENDF
 .child:
-    lea r13, [L(0)]
-    PTR_STORE r13, 0, r12
-    PTR_STORE r13, 1, 0
     mov r14, [g_envp]
-    SYS execve, r12, r13, r14
+    SYS execve, r12, rbx, r14
     SYS exit_group, 127
 .fail:
     mov eax, -1
     ENDF
+
+%ifndef CPU_ARM64
+; berkas rcx dirakit nasm jadi rdx, %include-nya dicari di folder r8. balik eax = exit code, atau -1 kalo
+; nasm-nya ga ada
+RODATA
+s_env    db "/usr/bin/env", 0
+s_nasm   db "nasm", 0
+s_nasm_f db "-f", 0
+s_nasm_t db NASM_FORM, 0
+s_nasm_o db "-o", 0
+s_nasm_i db "-i", 0
+CODE_AFTER_RODATA
+FUNC run_nasm, 80
+    lea rbx, [L(0)]
+    PTR_STORE rbx, 5, rdx
+    PTR_STORE rbx, 7, r8
+    PTR_STORE rbx, 8, rcx
+    PTR_STORE rbx, 9, 0
+    lea rax, [s_env]
+    PTR_STORE rbx, 0, rax
+    lea rax, [s_nasm]
+    PTR_STORE rbx, 1, rax
+    lea rax, [s_nasm_f]
+    PTR_STORE rbx, 2, rax
+    lea rax, [s_nasm_t]
+    PTR_STORE rbx, 3, rax
+    lea rax, [s_nasm_o]
+    PTR_STORE rbx, 4, rax
+    lea rax, [s_nasm_i]
+    PTR_STORE rbx, 6, rax
+    lea rcx, [s_env]
+    mov rdx, rbx
+    call run_args
+    cmp eax, 127                    ; env ga nemu
+    jne .r
+    mov eax, -1
+.r:
+    ENDF
+%endif
 
 ; rax = alamat argc di stack awal: argc, argv[], 0, envp[]
 FUNC parse_args

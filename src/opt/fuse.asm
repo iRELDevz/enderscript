@@ -303,6 +303,10 @@ FUNC fs_node
     je .two
     cmp eax, OP_CHAR
     je .two
+    cmp eax, OP_BYTE
+    je .two
+    cmp eax, OP_BAND
+    jae .two
 .left:
     mov ecx, [rsi + V_DATA]
     call fs_node
@@ -1307,6 +1311,8 @@ FUNC fs_wnode
     jb .two
     cmp eax, OP_MOD
     jbe .divide
+    cmp eax, OP_BAND
+    jae .two
     cmp eax, OP_RANGE
     je .maybe
     cmp eax, OP_PAIR
@@ -1316,6 +1322,8 @@ FUNC fs_wnode
     cmp eax, OP_TOINT
     je .conv
     or dword [fs_eff], FE_ERR
+    cmp eax, OP_BYTE
+    je .two
     cmp eax, OP_CHAR
     je .two
     cmp eax, OP_JOIN

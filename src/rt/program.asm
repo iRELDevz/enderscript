@@ -6,7 +6,7 @@
 ; di sini r8 ke atas ga dipake sama sekali, biar x86 kebagian register asli semua.
 
 %define S_RVA   0x10000         ; data runtime
-%define T_RVA   0x70000         ; kode
+%define T_RVA   0x80000         ; kode
 %define P_HEAD  0x200
 %ifdef OS_WINDOWS
 %define T_OFF   0
@@ -206,6 +206,9 @@ p_count  equ PST(S_COUNT)
 p_out    equ PST(0x100)
 p_rd     equ PST(0x10200)
 p_wide   equ PST(0x20300)       ; teks utf-16 buat konsol windows
+%define S_BUF 0x36000            ; (sebelumnya punya par.asm)
+p_buf    equ PST(S_BUF)            ; teks dari kode luar, sebelum disalin (64 KB)
+%define S_NET 0x46100            ; punya net.asm
 p_stack  equ PST(STK_TOP)
 %ifdef CPU_X86
 pc_true  equ PL(pt_true)
@@ -1576,6 +1579,11 @@ tf_end:
     align 16, db 0
 %endif
 tx_end:
+%include "rt/net.asm"
+%ifdef CPU_ARM64
+    align 16, db 0
+%endif
+tn_end:
 xr_tab:                         ; (ga ikut disalin) yang harus dibetulin kalo rt/extra.asm maju
 %assign XI 0
 %rep XRN

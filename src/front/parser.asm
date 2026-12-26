@@ -10,6 +10,8 @@ s_exp_declare db "expected '=' and a type, like 'declare.name = str'", 0
 s_exp_dname   db "expected a variable name after 'declare.'", 0
 s_kw_name     db "' is a keyword and cannot be used as a variable name", 0
 s_exp_after_n db "expected '.' or '=' after variable name", 0
+s_asm_file   db "expected a file name, like 'asm>>", 34, "add.asm", 34, "'", 0
+s_asm_only   db "'asm>>' must be the only line of a function", 0
 s_exp_mode    db "expected print mode after '.'", 0
 s_exp_shr_p   db "expected '>>' after 'print'", 0
 s_exp_shr_s   db "expected '>>' after 'show'", 0
@@ -66,6 +68,7 @@ s_no_group    db "no staged loop named '", 0
 s_no_group2   db "' around this 'break'", 0
 w_takedata    db "takedata", 0
 w_len         db "len", 0
+w_size        db "size", 0
 w_all         db "all", 0
 s_exp_rbrack  db "expected ']'", 0
 s_need_size   db "expected the array size, like '[5]'", 0
@@ -198,8 +201,7 @@ FUNC parse
     mov r14, rax
     mov rcx, [g_ntok]
     add rcx, 2
-    lea rcx, [rcx + rcx * 2]
-    shl rcx, 3
+    shl rcx, 5
     call mem_alloc
     mov [g_parts], rax
     mov rcx, [g_ntok]
@@ -669,7 +671,60 @@ FUNC parse
     je .call_stmt
     cmp eax, TK_ADDEQ
     jae .op_assign
+    cmp eax, TK_SHR
+    je .asm_stmt
+.var_bad:
     SYNERR s_exp_after_n
+    ; asm>>"berkas": yang bener udah diterusin asm.asm jadi asm>>"berkas", nama, modal, ..
+.asm_stmt:
+    lea ecx, [r13 - 1]
+    call xa_is
+    jne .var_bad
+    inc r13
+    CUR
+    cmp eax, TK_STR
+    je .asm_file
+    cmp eax, TK_IDENT
+    jne .asm_bad
+    mov rax, r13
+    shl rax, 4
+    mov eax, [r12 + rax + T_OFF]
+    cmp eax, [g_usr]
+    jae .asm_file
+.asm_bad:
+    SYNERR s_asm_file
+.asm_file:
+    mov [r14 + S_MODETOK], r13d
+    inc r13
+    CUR
+    cmp eax, TK_COMMA
+    jne .asm_only
+    mov rax, r13
+    shl rax, 4
+    cmp dword [r12 + rax + T_LEN], 0
+    je .asm_name
+.asm_only:
+    mov r13d, [r14 + S_TOK]
+    SYNERR s_asm_only
+.asm_name:
+    inc r13
+    mov [r14 + S_VAR], r13d
+    mov word [r14 + S_KIND], SK_EXT
+    mov rax, [g_nroots]
+    mov [r14 + S_PARTS], eax
+    mov dword [r14 + S_NPARTS], 0
+.asm_par:
+    inc r13
+    CUR
+    cmp eax, TK_COMMA
+    jne .end_line
+    inc r13
+    mov ecx, VK_VAR
+    mov edx, r13d
+    call new_node
+    call push_root
+    inc dword [r14 + S_NPARTS]
+    jmp .asm_par
     ; "nama += nilai" itu "nama = nama + (nilai)"
 .op_assign:
     mov word [r14 + S_KIND], SK_ASSIGN
@@ -682,7 +737,7 @@ FUNC parse
     call .op_right
     call push_root
     jmp .end_line
-; r13 = token += -= *= /= %=, eax = node kirinya -> eax = hasilnya
+; r13 = token += -= *= /= %= &= |= ^= <<= >>=, eax = node kirinya -> eax = hasilnya
 .op_right:
     push rax
     push r13
@@ -694,6 +749,10 @@ FUNC parse
     shl rax, 4
     movzx r9d, word [r12 + rax]
     add r9d, OP_ADD - TK_ADDEQ
+    cmp r9d, OP_MOD
+    jbe .op_new
+    add r9d, OP_BAND - OP_NEG
+.op_new:
     pop rax
     jmp new_op
 .call_stmt:
@@ -1028,6 +1087,8 @@ FUNC parse
     cmp eax, TK_KFLOAT
     je .bare
     cmp eax, TK_KSTR
+    je .bare
+    cmp eax, TK_TILDE
     je .bare
     SYNERR s_exp_eol
 .bare:
@@ -1953,7 +2014,60 @@ new_op:
     mov [r10 + V_DATA + 4], r8d
     ret
 
+; dari yang paling lemah: | ^ & terus << >>, baru + sama -
 parse_expr:
+    mov ecx, 1
+parse_bits:
+    push rcx
+    push rcx
+    call parse_sum
+.loop:
+    mov r8d, eax
+    CUR
+    mov r9d, OP_BOR
+    mov edx, 1
+    cmp eax, TK_PIPE
+    je .op
+    mov r9d, OP_BXOR
+    mov edx, 2
+    cmp eax, TK_CARET
+    je .op
+    mov r9d, OP_BAND
+    mov edx, 3
+    cmp eax, TK_AMP
+    je .op
+    mov r9d, OP_BSHL
+    mov edx, 4
+    cmp eax, TK_SHL
+    je .op
+    mov r9d, OP_BSHR
+    cmp eax, TK_SHR
+    je .op
+.done:
+    mov eax, r8d
+    pop rcx
+    pop rcx
+    ret
+.op:
+    mov ecx, [rsp]
+    cmp edx, ecx
+    jb .done
+    push r8
+    push r9
+    push r13
+    push r13
+    inc r13
+    lea ecx, [edx + 1]
+    call parse_bits
+    mov r8d, eax
+    pop r11
+    pop r11
+    pop r9
+    pop rax
+    call new_op
+    jmp .loop
+
+parse_sum:
     call parse_term
 .loop:
     mov r8d, eax
@@ -2017,7 +2131,23 @@ parse_factor:
     je .minus
     cmp eax, TK_LPAREN
     je .paren
+    cmp eax, TK_TILDE
+    je .flip
     call parse_primary
+    dec dword [pr_depth]
+    ret
+    ; ~x = x ^ -1
+.flip:
+    push r13
+    push r13
+    inc r13
+    call parse_factor
+    pop r11
+    pop r11
+    mov r9d, OP_BXOR
+    call parse_primary.wrap
+    PART r8, [r10 + V_DATA + 4]
+    mov dword [r8 + V_DATA], -1
     dec dword [pr_depth]
     ret
 .minus:
@@ -2197,15 +2327,13 @@ parse_primary:
     ret
 .try_len:
     lea ecx, [r13d + 2]
-    lea rdx, [w_len]
-    mov r8d, 3
-    call tok_word
+    call .is_len
     mov ecx, VK_VAR
     jne .leaf
     mov edx, r13d
     call new_node
     inc r13
-; node eax diikutin .len atau [huruf ke berapa]?
+; node eax diikutin .len, .size, atau [huruf ke berapa]?
 .maybe_len:
     mov r11d, eax
     CUR
@@ -2214,19 +2342,41 @@ parse_primary:
     cmp eax, TK_DOT
     jne .no_len
     push r11
+    push r11
     lea ecx, [r13d + 1]
-    lea rdx, [w_len]
-    mov r8d, 3
-    call tok_word
+    call .is_len
+    pop r11
     pop r11
     jne .no_len
     add r13, 2
     mov eax, r11d
     PART r10, eax
     mov r11d, [r10 + V_TOK]
+    push r9
+    push r9
     xor r9d, r9d
     call .wrap
+    pop r9
+    pop r9
     mov byte [r10 + V_KIND], VK_LEN
+    mov [r10 + V_BAD], r9b          ; 1 = .size, sampai dibaca sema
+    ret
+; token ecx itu len (r9d = 0) atau size (r9d = 1)? z kalo iya
+.is_len:
+    push rcx
+    push rcx
+    lea rdx, [w_len]
+    mov r8d, 3
+    call tok_word
+    pop rcx
+    pop rcx
+    mov r9d, 0
+    je .il_r
+    lea rdx, [w_size]
+    mov r8d, 4
+    call tok_word
+    mov r9d, 1
+.il_r:
     ret
 .no_len:
     mov eax, r11d

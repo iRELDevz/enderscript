@@ -517,10 +517,11 @@ mov_rn:
 
 ; r/m = angka edx (mov dword)
 mov_mi:
+    mov ecx, 0xC7
+.op:
     push rdx
     mov dword [e_ilen], 4
     xor edx, edx
-    mov ecx, 0xC7
     call ins
     pop rax
     jmp o4
@@ -747,6 +748,11 @@ c_chr_slow:
     mov edx, eax
     call mov_ri
     lea rcx, [p_chr_c]
+    ND rax, [rbx + N_A]
+    cmp word [rax + N_AUX], SQ_BLEN
+    jne .go
+    lea rcx, [p_byte_bad]
+.go:
     call c_light
     mov ecx, r12d
     xor edx, edx
@@ -1346,6 +1352,10 @@ cpu_info:
 .gcd:
     mov dword [ci_late], R_ACD
     mov dword [ci_out], 2
+    cmp word [rbx + N_AUX], 0
+    je .r
+    mov dword [ci_late], R_A | R_C
+    mov dword [ci_out], 0
     ret
 .streq:
     cmp byte [rbx + N_AUX], 3
@@ -2728,12 +2738,11 @@ FUNC c_value, 16
     RT p_str_lit
     jmp .from_eax
 .blen:
-    mov ecx, [rbx + N_C]
-    call str_va
-    lea ecx, [rax + TX_LEN]
-    call rm_abs
+    mov ecx, 1
+    mov edx, TX_LEN
+    call rm_base
     xor edx, edx
-    mov ecx, 0x8B
+    mov ecx, 0xB7 | X0F
     call ins
     jmp .from_eax
 .flat:
@@ -3364,6 +3373,8 @@ FUNC c_gcd
     mov ecx, [rbx + N_B]
     call loc_of
     mov edi, [rbx + N_A]
+    cmp word [rbx + N_AUX], 0
+    jne .shift
     test eax, eax
     jnz .load
     mov ecx, edi
@@ -3405,6 +3416,48 @@ FUNC c_gcd
     mov [fl_val], eax
     mov ecx, r12d
     mov edx, 2
+    call mov_rr
+    ENDF
+    ; geser: a di eax, banyaknya di cl
+.shift:
+    test eax, eax
+    jnz .s_load
+    mov ecx, edi
+    call loc_of
+    cmp eax, 1
+    jne .s_b
+    mov eax, 0x91                   ; xchg eax, ecx
+    call o1
+    jmp .s_go
+.s_b:
+    mov ecx, 1
+    xor edx, edx
+    call mov_rr
+    xor ecx, ecx
+    mov edx, edi
+    call mov_rn
+    jmp .s_go
+.s_load:
+    xor ecx, ecx
+    mov edx, edi
+    call mov_rn
+    mov ecx, 1
+    mov edx, [rbx + N_B]
+    call mov_rn
+.s_go:
+    mov eax, 0xD3
+    call o1
+    mov eax, 0xE0                   ; shl eax, cl
+    cmp word [rbx + N_AUX], SH_L
+    je .s_op
+    mov eax, 0xF8                   ; sar eax, cl
+.s_op:
+    call o1
+    xor eax, eax
+    mov [fl_node], eax
+    mov [fl_val], eax
+    mov ecx, r12d
+    xor edx, edx
     call mov_rr
     ENDF
 
@@ -3868,12 +3921,12 @@ FUNC c_effect, 16
     ND rcx, edi
     cmp dword [rcx + N_LO], 0
     jl .sc_big
-    cmp dword [rcx + N_HI], 127
+    cmp dword [rcx + N_HI], 255
     jle .sc_len
 .sc_big:
     mov ecx, edi
     call rm_node
-    mov edx, 128
+    mov edx, 256
     mov ecx, 7
     call alu_mi
     mov ecx, r14d

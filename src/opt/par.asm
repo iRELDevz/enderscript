@@ -3197,11 +3197,27 @@ FUNC par_finish
     add [rdi + rcx], esi
     dec r8d
     jnz .fix
+    test dword [g_net], 1
+    jnz .net
     mov eax, esi
     add eax, par_dir - par_rt
     PPUT tp_imports, eax
     mov eax, par_dir_end - par_dir
     PPUT tp_imports + 4, eax
+    jmp .iat
+    ; daftarnya udah pindah ke rt/net.asm: tinggal nambah satu
+.net:
+    mov rcx, rbx
+    add rcx, nw_dir_w - tp_start
+    cmp dword [rcx], 0
+    je .slot
+    add rcx, 20
+.slot:
+    mov rdx, rdi
+    add rdx, par_dir2 - par_rt
+    mov r8d, 20
+    call mem_copy
+.iat:
     mov eax, esi
     add eax, par_iat_end - par_rt
     sub eax, PRVA(p_iat)
