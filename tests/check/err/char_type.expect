@@ -1,0 +1,1 @@
+char_type.es:1:8: type error: 'char' needs an int, got str

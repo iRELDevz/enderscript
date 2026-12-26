@@ -294,6 +294,69 @@ if (Test-Selected 'size_small') {
     )
 }
 
+# sambungan ke assembly: berkasnya dibangun sendiri sama compiler-nya. nasm ga punya arm64, jadi di sana objectnya
+# dibangun duluan di sini. terus kode mesin mentah juga
+if (Test-Selected 'asm_link') {
+    $dir = Join-Path $PSScriptRoot 'out'
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+    $src = Join-Path $PSScriptRoot 'asm'
+    $version = (Invoke-Native $compiler @('--version') $dir).Stdout
+    $program = [IO.File]::ReadAllText((Join-Path $src 'link.es'))
+    $ready = $true
+    if ($version.Contains('ARM64')) {
+        $tool = @('as', 'clang') | Where-Object { Get-Command $_ -CommandType Application -ErrorAction SilentlyContinue } | Select-Object -First 1
+        if ($env:OS -eq 'Windows_NT') { $tool = @('clang', 'C:\Program Files\LLVM\bin\clang.exe') | Where-Object { Get-Command $_ -CommandType Application -ErrorAction SilentlyContinue } | Select-Object -First 1 }
+        $object = Join-Path $dir 'asm_link.o'
+        $build = @((Join-Path $src 'link_arm64.s'), '-o', $object)
+        if ($env:OS -eq 'Windows_NT') { $build = @('--target=aarch64-pc-windows-msvc', '-c') + $build }
+        if ($tool) {
+            $r = Invoke-Native (Get-Command $tool -CommandType Application | Select-Object -First 1).Source $build $dir
+            $ready = $r.ExitCode -eq 0
+            if (-not $ready) { Write-Result 'run\asm_link' $false @($r.Stderr) }
+        } else {
+            $ready = $false
+            Write-Output 'SKIP run\asm_link: no assembler for ARM64'
+        }
+        $program = $program.Replace('link.asm', 'asm_link.o')
+    } else {
+        Copy-Item -LiteralPath (Join-Path $src 'link.asm') $dir -Force
+    }
+    if ($ready) {
+        [IO.File]::WriteAllText((Join-Path $dir 'asm_link.es'), $program)
+        $r = Invoke-Native $compiler @('asm_link.es') $dir
+        $expected = Normalize-Text (Read-Expect (Join-Path $src 'link.out'))
+        $actual = Normalize-Text $r.Stdout
+        Write-Result 'run\asm_link' ($r.ExitCode -eq 0 -and $actual -eq $expected) @(
+            ('expected: exit 0, stdout:' + "`n" + $expected),
+            ('actual: exit ' + $r.ExitCode + ', stdout:' + "`n" + (Show-Text $actual) + ', stderr: ' + (Normalize-Text $r.Stderr).Trim())
+        )
+    }
+
+    # a * b. x86 dari stack, sisanya dari register
+    $code = @(0x89, 0xF8, 0x0F, 0xAF, 0xC6, 0xC3)
+    if ($version.Contains('ARM64')) { $code = @(0x00, 0x7C, 0x01, 0x1B, 0xC0, 0x03, 0x5F, 0xD6) }
+    elseif ($version.Contains('x86')) { $code = @(0x8B, 0x44, 0x24, 0x04, 0x0F, 0xAF, 0x44, 0x24, 0x08, 0xC3) }
+    elseif ($env:OS -eq 'Windows_NT') { $code = @(0x89, 0xC8, 0x0F, 0xAF, 0xC2, 0xC3) }
+    [IO.File]::WriteAllBytes((Join-Path $dir 'kali.bin'), [byte[]]$code)
+    [IO.File]::WriteAllText((Join-Path $dir 'asm_bytes.es'), "def kali.int(a.int, b.int):`n  asm>>""kali.bin""`nprint>>kali(-6, 7)`n")
+    $r = Invoke-Native $compiler @('asm_bytes.es') $dir
+    $actual = (Normalize-Text $r.Stdout).Trim()
+    Write-Result 'run\asm_bytes' ($r.ExitCode -eq 0 -and $actual -eq '-42') @(
+        ('expected: exit 0, stdout: -42'),
+        ('actual: exit ' + $r.ExitCode + ', stdout: ' + (Show-Text $actual) + ', stderr: ' + (Normalize-Text $r.Stderr).Trim())
+    )
+
+    # kesalahan yang cuma bisa muncul kalo berkasnya ada
+    [IO.File]::WriteAllText((Join-Path $dir 'bukan.o'), 'ini bukan object file, cuma tulisan yang kebetulan namanya begitu. isinya ga berguna sama sekali')
+    [IO.File]::WriteAllText((Join-Path $dir 'asm_bad.es'), "def f.int(a.int):`n  asm>>""bukan.o""`nprint>>f(1)`n")
+    $r = Invoke-Native $compiler @('asm_bad.es') $dir
+    $actual = (Normalize-Text $r.Stderr).Trim()
+    Write-Result 'check\err\asm_bad' ($r.ExitCode -eq 1 -and $actual.StartsWith("asm_bad.es:2:8: asm error: 'bukan.o' is not an object file for ")) @(
+        ("expected: exit 1, stderr: asm_bad.es:2:8: asm error: 'bukan.o' is not an object file for ..."),
+        ('actual: exit ' + $r.ExitCode + ', stderr: ' + (Show-Text $actual))
+    )
+}
+
 # loop beratnya beneran dibagi ke beberapa inti? hasilnya sama aja kalo engga, jadi dicek dari import thread-nya
 # (yang milih loopnya sama di semua OS, cukup diliat di windows)
 if ($env:OS -eq 'Windows_NT' -and (Test-Selected 'parallel_used')) {

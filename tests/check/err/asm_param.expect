@@ -1,0 +1,1 @@
+asm_param.es:1:11: semantic error: write the type of every parameter of an asm function, like 'a.int'
