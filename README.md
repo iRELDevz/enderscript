@@ -58,7 +58,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Small
 
-- The compiler is a single file: 333 KB for Windows x64, 461 KB for x86, and 422 KB for ARM64.
+- The compiler is a single file: 335 KB for Windows x64, 464 KB for x86, and 426 KB for ARM64.
 - The program `print>>"halo"` becomes a 4 KB exe.
 
 ### Easy to remember
@@ -80,7 +80,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Not available yet
 
-Reading and writing files, and looking up host names (DNS).
+Looking up host names (DNS).
 
 ## Target
 
@@ -605,6 +605,51 @@ print>>nilai[1]
 - The compiler makes a separate version of the function for every array it is given, so using `a[i]` is exactly as fast as using `nilai[i]` directly.
 - An array created inside a function can be given to other functions too. `return` cannot send back a whole array. Let the function fill an array that it receives instead.
 
+### Files
+
+```
+skor.int = 0
+if filesize("skor.txt") > 0:
+  skor = int(readfile("skor.txt"))
+skor += 1
+writefile("skor.txt", str(skor))
+print>>"dibuka "{skor}" kali"
+
+declare.nama = str
+nama = input>>"Nama kamu: "
+addfile("tamu.txt", nama + char(10))
+print>>readfile("tamu.txt")
+```
+
+| Function | Result |
+|---|---|
+| `readfile("data.txt")` | everything in the file as a `str`, `null` if it cannot be read or does not fit in one text (65535 bytes) |
+| `readfile("data.txt", start, size)` | at most `size` bytes from byte number `start`, `""` after the end of the file |
+| `writefile("data.txt", data)` | makes the file, or replaces everything in it |
+| `writefile("data.txt", data, start)` | writes over the bytes from number `start` and keeps the rest |
+| `addfile("data.txt", data)` | adds to the end of the file, and makes it if needed |
+| `filesize("data.txt")` | the number of bytes, -1 if the file does not exist |
+| `deletefile("data.txt")` | deletes the file |
+| `renamefile("data.txt", "new.txt")` | gives the file a new name. A file that already has that name is replaced |
+| `makefolder("data")` | makes a folder, and is also fine if it already exists |
+
+- Functions without another result give `true` if it worked and `false` if it did not. A program never stops because of a file.
+- Names start from the folder where the program is run. `"data/skor.txt"` is inside the folder `data`, which has to exist.
+- The content is read and written exactly as it is, so any file works, not only text. A new line is `char(10)`, and files made on Windows often use `char(13) + char(10)`.
+- A larger file is read in parts:
+
+```
+p.int = 1
+bagian.str = ""
+while p <= filesize("besar.bin"):
+  bagian = readfile("besar.bin", p, 65535)
+  p += bagian.size
+```
+
+- Many small reads or `addfile` calls in a loop stay fast, because the file is kept open for a moment (at most 0.1 seconds).
+- Do not use a name typed by someone else as a file name without checking it. A name with `../` in it can reach other folders.
+- These names are not keywords. A function of your own with the same name is used instead.
+
 ### Network
 
 A UDP server that answers every message:
@@ -767,7 +812,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### kecil
 
-- compilernya cuma satu file: 333 KB buat windows x64, 461 KB buat x86, 422 KB buat arm64.
+- compilernya cuma satu file: 335 KB buat windows x64, 464 KB buat x86, 426 KB buat arm64.
 - program `print>>"halo"` jadinya exe 4 KB.
 
 ### gampang diinget
@@ -789,7 +834,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### yang belom ada
 
-baca sama nulis file, sama nyari alamat dari nama host (DNS).
+nyari alamat dari nama host (DNS).
 
 ## target
 
@@ -1314,6 +1359,51 @@ print>>nilai[1]
 - Compiler membuat versi khusus fungsi itu untuk setiap array yang diberikan, jadi `a[i]` sama persis cepatnya dengan memakai `nilai[i]` langsung.
 - Array yang dibuat di dalam fungsi juga bisa diberikan ke fungsi lain. `return` tidak bisa mengembalikan satu array utuh. Sebagai gantinya, biarkan fungsi mengisi array yang diterimanya.
 
+### File
+
+```
+skor.int = 0
+if filesize("skor.txt") > 0:
+  skor = int(readfile("skor.txt"))
+skor += 1
+writefile("skor.txt", str(skor))
+print>>"dibuka "{skor}" kali"
+
+declare.nama = str
+nama = input>>"Nama kamu: "
+addfile("tamu.txt", nama + char(10))
+print>>readfile("tamu.txt")
+```
+
+| Fungsi | Hasil |
+|---|---|
+| `readfile("data.txt")` | seluruh isi file sebagai `str`, `null` kalau tidak bisa dibaca atau tidak muat di satu teks (65535 byte) |
+| `readfile("data.txt", mulai, jumlah)` | paling banyak `jumlah` byte dari byte nomor `mulai`, `""` kalau sudah lewat ujung file |
+| `writefile("data.txt", isi)` | membuat file, atau mengganti seluruh isinya |
+| `writefile("data.txt", isi, mulai)` | menimpa byte mulai dari nomor `mulai`, sisanya tetap |
+| `addfile("data.txt", isi)` | menambah di ujung file, dan membuatnya kalau belum ada |
+| `filesize("data.txt")` | jumlah byte, -1 kalau file tidak ada |
+| `deletefile("data.txt")` | menghapus file |
+| `renamefile("data.txt", "baru.txt")` | mengganti nama file. File lain yang sudah bernama itu akan ditimpa |
+| `makefolder("data")` | membuat folder, dan tetap berhasil kalau foldernya sudah ada |
+
+- Fungsi yang tidak punya hasil lain menghasilkan `true` kalau berhasil dan `false` kalau gagal. Program tidak pernah berhenti gara-gara file.
+- Nama file dihitung dari folder tempat program dijalankan. `"data/skor.txt"` ada di dalam folder `data`, dan folder itu harus sudah ada.
+- Isinya dibaca dan ditulis persis apa adanya, jadi bisa untuk file apa saja, bukan hanya teks. Baris baru adalah `char(10)`, dan file buatan Windows sering memakai `char(13) + char(10)`.
+- File yang lebih besar dibaca per bagian:
+
+```
+p.int = 1
+bagian.str = ""
+while p <= filesize("besar.bin"):
+  bagian = readfile("besar.bin", p, 65535)
+  p += bagian.size
+```
+
+- Membaca sedikit-sedikit atau memanggil `addfile` berkali-kali di dalam loop tetap cepat, karena file dibiarkan terbuka sebentar (paling lama 0,1 detik).
+- Jangan langsung memakai nama yang diketik orang lain sebagai nama file tanpa diperiksa. Nama yang berisi `../` bisa menjangkau folder lain.
+- Nama-nama ini bukan keyword. Kalau kamu membuat fungsi dengan nama yang sama, fungsimu yang dipakai.
+
 ### Jaringan
 
 Server UDP yang membalas setiap pesan:
@@ -1476,7 +1566,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 333 KB、x86 版 461 KB、ARM64 版 422 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 335 KB、x86 版 464 KB、ARM64 版 426 KB。
 - `print>>"halo"` のプログラムは 4 KB の exe になります。
 
 ### 覚えやすい構文
@@ -1498,7 +1588,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### まだないもの
 
-ファイルの読み書きと、ホスト名の解決 (DNS)。
+ホスト名の解決 (DNS)。
 
 ## ターゲット
 
@@ -2023,6 +2113,51 @@ print>>nilai[1]
 - コンパイラは渡された配列ごとに専用の関数を作るので、`a[i]` は `nilai[i]` を直接使うのとまったく同じ速さです。
 - 関数の中で作った配列も別の関数に渡せます。`return` で配列全体を返すことはできません。代わりに、受け取った配列に関数が値を入れるようにします。
 
+### ファイル
+
+```
+skor.int = 0
+if filesize("skor.txt") > 0:
+  skor = int(readfile("skor.txt"))
+skor += 1
+writefile("skor.txt", str(skor))
+print>>"dibuka "{skor}" kali"
+
+declare.nama = str
+nama = input>>"Nama kamu: "
+addfile("tamu.txt", nama + char(10))
+print>>readfile("tamu.txt")
+```
+
+| 関数 | 結果 |
+|---|---|
+| `readfile("data.txt")` | ファイルの内容全体を `str` で返します。読めない場合、または 1 つの文字列に収まらない場合 (65535 バイト超) は `null` |
+| `readfile("data.txt", start, size)` | `start` 番目のバイトから最大 `size` バイト。ファイルの終わりを過ぎると `""` |
+| `writefile("data.txt", data)` | ファイルを作るか、内容をすべて置き換えます |
+| `writefile("data.txt", data, start)` | `start` 番目のバイトから上書きし、残りはそのままです |
+| `addfile("data.txt", data)` | ファイルの末尾に追加します。なければ作ります |
+| `filesize("data.txt")` | バイト数。ファイルがなければ -1 |
+| `deletefile("data.txt")` | ファイルを削除します |
+| `renamefile("data.txt", "new.txt")` | ファイル名を変えます。同じ名前のファイルがあれば置き換えます |
+| `makefolder("data")` | フォルダーを作ります。すでにあっても成功になります |
+
+- ほかの結果がない関数は、成功すると `true`、失敗すると `false` を返します。ファイルが原因でプログラムが止まることはありません。
+- 名前はプログラムを実行したフォルダーが基準です。`"data/skor.txt"` は `data` フォルダーの中のファイルで、このフォルダーは先に必要です。
+- 内容はそのまま読み書きされるので、テキスト以外のファイルにも使えます。改行は `char(10)` です。Windows で作ったファイルでは `char(13) + char(10)` のことがよくあります。
+- 大きいファイルは分けて読みます:
+
+```
+p.int = 1
+bagian.str = ""
+while p <= filesize("besar.bin"):
+  bagian = readfile("besar.bin", p, 65535)
+  p += bagian.size
+```
+
+- ループの中で少しずつ読んだり `addfile` を何度も呼んだりしても速く動きます。ファイルを少しの間 (最大 0.1 秒) 開いたままにするためです。
+- ほかの人が入力した名前を、確認せずにファイル名として使わないでください。`../` を含む名前は別のフォルダーに届きます。
+- これらの名前はキーワードではありません。同じ名前の関数を自分で作ると、そちらが使われます。
+
 ### ネットワーク
 
 すべてのメッセージに返事をする UDP サーバー:
@@ -2185,7 +2320,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 333 KB，x86 版 461 KB，ARM64 版 422 KB。
+- 编译器只有一个文件: Windows x64 版 335 KB，x86 版 464 KB，ARM64 版 426 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 4 KB。
 
 ### 语法好记
@@ -2207,7 +2342,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 尚未支持
 
-读写文件，以及解析主机名 (DNS)。
+解析主机名 (DNS)。
 
 ## 目标平台
 
@@ -2731,6 +2866,51 @@ print>>nilai[1]
 - 只要函数体适合该类型，同一个函数可以用于不同大小和类型的数组: 上面的 `terbesar` 可以用于 `int` 和 `float`。也可以用空方括号固定类型，例如 `def tukar(a.int[], i, j):`。
 - 编译器会为每个传入的数组生成专用版本的函数，所以使用 `a[i]` 与直接使用 `nilai[i]` 完全一样快。
 - 在函数内创建的数组也可以传给其他函数。`return` 不能返回整个数组。可以改为让函数填写它收到的数组。
+
+### 文件
+
+```
+skor.int = 0
+if filesize("skor.txt") > 0:
+  skor = int(readfile("skor.txt"))
+skor += 1
+writefile("skor.txt", str(skor))
+print>>"dibuka "{skor}" kali"
+
+declare.nama = str
+nama = input>>"Nama kamu: "
+addfile("tamu.txt", nama + char(10))
+print>>readfile("tamu.txt")
+```
+
+| 函数 | 结果 |
+|---|---|
+| `readfile("data.txt")` | 以 `str` 返回文件的全部内容，无法读取或一段文本放不下 (超过 65535 字节) 时为 `null` |
+| `readfile("data.txt", start, size)` | 从第 `start` 个字节开始最多读取 `size` 个字节，超过文件末尾则为 `""` |
+| `writefile("data.txt", data)` | 创建文件，或替换其全部内容 |
+| `writefile("data.txt", data, start)` | 从第 `start` 个字节开始覆盖，其余保持不变 |
+| `addfile("data.txt", data)` | 添加到文件末尾，文件不存在时会创建 |
+| `filesize("data.txt")` | 字节数，文件不存在则为 -1 |
+| `deletefile("data.txt")` | 删除文件 |
+| `renamefile("data.txt", "new.txt")` | 重命名文件，已有同名文件会被替换 |
+| `makefolder("data")` | 创建文件夹，已经存在也算成功 |
+
+- 没有其他结果的函数在成功时返回 `true`，失败时返回 `false`。程序不会因为文件而停止。
+- 名称从运行程序时所在的文件夹开始计算。`"data/skor.txt"` 位于文件夹 `data` 中，该文件夹必须已经存在。
+- 内容会原样读写，所以不仅是文本，任何文件都可以使用。换行是 `char(10)`，在 Windows 上创建的文件常常使用 `char(13) + char(10)`。
+- 较大的文件要分段读取:
+
+```
+p.int = 1
+bagian.str = ""
+while p <= filesize("besar.bin"):
+  bagian = readfile("besar.bin", p, 65535)
+  p += bagian.size
+```
+
+- 在循环中多次少量读取或调用 `addfile` 仍然很快，因为文件会保持打开一小段时间 (最多 0.1 秒)。
+- 不要未经检查就把别人输入的名称用作文件名。包含 `../` 的名称可以访问其他文件夹。
+- 这些名称不是关键字。如果你定义了同名函数，就会使用你的函数。
 
 ### 网络
 
