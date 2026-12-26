@@ -1,0 +1,1 @@
+print>>readfile(5)
