@@ -1,0 +1,1 @@
+cut_count.es:2:8: semantic error: 'cut' needs two or three values, like 'cut(text, 1, 5)'
