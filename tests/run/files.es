@@ -67,7 +67,8 @@ deletefile(f)
 for i in range(20000):
   addfile(f, "baris " + str(i) + char(10))
 print>>filesize(f)
-print>>readfile(f)
+t = readfile(f)
+print>>t.size
 n.int = 0
 p.int = 1
 h.int = 0
