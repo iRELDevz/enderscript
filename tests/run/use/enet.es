@@ -12,6 +12,8 @@
 //   enet_send(peer, kanal, isi, 1)        1 = pasti nyampe dan urut, 0 = boleh ilang, 2 = boleh ilang dan
 //                                         ga urut, 8 = kayak 0 tapi pesan panjangnya juga boleh ilang
 //   enet_open(0, 1, 2)                    buat client, terus enet_connect("127.0.0.1:17091", 2, 0)
+//   enet_checksum(true)                   checksum, enet_compress(true) kompresi, enet_growtopia(true)
+//                                         header paket client growtopia. server growtopia pake tiga-tiganya
 
 type enet:
   kind.int = 0
@@ -22,6 +24,8 @@ type enet:
 
 type e_host:
   sock.int = 0
+  port.int = 0
+  growtopia.bool = false
   turn.int = 0
   peers.int = 0
   channels.int = 0
@@ -43,6 +47,8 @@ type e_host:
 type e_peer[1024]:
   state.int = 0
   address.str = ""
+  port.int = 0
+  nonce.int = 0
   connect.uint = 0
   outid.int = 4095
   insess.int = 255
@@ -654,6 +660,8 @@ def e_open(p.int, address.str, channels.int):
   c.int = 0
   j.int = 0
   e_peer[p].address = address
+  e_peer[p].port = int(cutbyte(address, findbyte(address, ":") + 1))
+  e_peer[p].nonce = 0
   e_peer[p].outid = 4095
   e_peer[p].channels = channels
   e_peer[p].mtu = e_host.mtu
@@ -769,12 +777,21 @@ def e_queue.bool(p.int, kind.int, chan.int, rest.str, size.int, first.bool):
 
 // ---------------------------------------------------------------- ngirim
 
+// tambahan di depan paket yang kita kirim
+def e_front.int():
+  if e_host.growtopia and e_host.port is 0:
+    return 6
+  return 0
+
 def e_emit(p.int, body.str, timed.bool):
   flag.int = 0
   seed.uint = 0
   c.uint = 0
+  x.int = 0
+  n.int = 0
   head.str = ""
   small.str = ""
+  front.str = ""
   if timed:
     flag = 32768
   if e_host.compress:
@@ -787,8 +804,17 @@ def e_emit(p.int, body.str, timed.bool):
   head = char(e_peer[p].outid | flag, 2)
   if timed:
     head += char(e_host.now & 65535, 2)
+  if e_host.growtopia and e_host.port is 0:
+    // acak, acak ^ port, terus nomor yang ga boleh sama kayak paket sebelumnya
+    x = random(0, e_peer[p].port)
+    n = e_peer[p].nonce
+    while n is e_peer[p].nonce:
+      n = random(0, 65535) & 0x61D2 | 0x920D
+    e_peer[p].nonce = n
+    front = char(x, 2) + char(x ^ e_peer[p].port, 2) + char(n, 2)
   if e_host.checksum:
-    c = e_crc_more(0xFFFFFFFF, head)
+    c = e_crc_more(0xFFFFFFFF, front)
+    c = e_crc_more(c, head)
     c = e_crc_more(c, char(seed, 4))
     c = ~e_crc_more(c, body)
     head += char(c, 4)
@@ -796,7 +822,7 @@ def e_emit(p.int, body.str, timed.bool):
     head += small
   else:
     head += body
-  send(e_host.sock, head, e_peer[p].address)
+  send(e_host.sock, front + head, e_peer[p].address)
 
 // yang kelamaan ga di-ack dikirim lagi. true = orangnya udah ilang
 def e_least.int(a.int, b.int):
@@ -862,7 +888,7 @@ def e_flush_peer(p.int, check.bool):
     more = false
     timed = false
     pkt = ""
-    room = e_peer[p].mtu - 4
+    room = e_peer[p].mtu - 4 - e_front()
     if e_host.checksum:
       room -= 4
     n = e_peer[p].acks.size
@@ -1548,7 +1574,13 @@ def e_handle(d.str, from.str):
   seed.uint = 0
   sent.str = ""
   body.str = ""
+  front.str = ""
   ok.bool = true
+  if e_host.growtopia and e_host.port > 0:
+    if d.size < 8:
+      return
+    front = cutbyte(d, 1, 6)
+    d = cutbyte(d, 7)
   if d.size < 2:
     return
   flag = byte(d, 1, 2)
@@ -1567,6 +1599,14 @@ def e_handle(d.str, from.str):
       return
     if e_peer[p].outid < 4095 and ((flag >> 12) & 3) isnot e_peer[p].insess:
       return
+    if front.size > 0:
+      n = byte(front, 1, 2)
+      if n > e_host.port or (n ^ byte(front, 3, 2)) isnot e_host.port:
+        return
+      n = byte(front, 5, 2)
+      if n is e_peer[p].nonce:
+        return
+      e_peer[p].nonce = n
     seed = e_peer[p].connect
   if (flag & 16384) isnot 0:
     if not e_host.compress:
@@ -1576,7 +1616,8 @@ def e_handle(d.str, from.str):
       return
     d = cutbyte(d, 1, head) + body
   if e_host.checksum:
-    c = e_crc_more(0xFFFFFFFF, cutbyte(d, 1, head - 4))
+    c = e_crc_more(0xFFFFFFFF, front)
+    c = e_crc_more(c, cutbyte(d, 1, head - 4))
     c = e_crc_more(c, char(seed, 4))
     c = ~e_crc_more(c, cutbyte(d, head + 1))
     if c isnot uint(byte(d, head - 3, 4)):
@@ -1646,6 +1687,7 @@ def enet_open.bool(port.int, peers.int, channels.int):
   e_host.sock = udp(port)
   if e_host.sock is 0:
     return false
+  e_host.port = port
   e_host.peers = peers
   e_host.channels = channels
   e_host.sizes = char(8) + char(48) + char(44) + char(8) + char(4) + char(6) + char(8) + char(24) + char(8) + char(12) + char(16) + char(24)
@@ -1674,6 +1716,10 @@ def enet_checksum(on.bool):
 
 def enet_compress(on.bool):
   e_host.compress = on
+
+// client growtopia nambahin 6 byte di depan paketnya. servernya yang ngecek, balesannya paket biasa
+def enet_growtopia(on.bool):
+  e_host.growtopia = on
 
 // batas jaringan dalam byte tiap detik, 0 = ga dibatesin
 def enet_limit(inband.uint, outband.uint):
@@ -1714,7 +1760,7 @@ def enet_send.bool(p.int, chan.int, data.str, flag.int):
   if e_peer[p].state isnot 5 or chan < 0 or chan >= e_peer[p].channels:
     return false
   c = e_at(p, chan)
-  most = e_peer[p].mtu - 28
+  most = e_peer[p].mtu - 28 - e_front()
   if e_host.checksum:
     most -= 4
   if data.size > most:
