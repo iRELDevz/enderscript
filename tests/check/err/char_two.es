@@ -1,1 +1,1 @@
-print>>char(1, 2)
+print>>char(1, 2, 3)

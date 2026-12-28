@@ -1,0 +1,1 @@
+type_whole.es:3:8: semantic error: 'pemain' is a type, name one of its columns, like 'pemain[1].gems'

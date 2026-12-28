@@ -1,0 +1,1 @@
+use/salah.es:2:9: type error: cannot assign str to int variable 'y'
