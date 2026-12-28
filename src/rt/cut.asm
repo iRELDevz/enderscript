@@ -6,9 +6,9 @@
 %define XR_BASE tn_end
 
 ; dititipin di S_COUNT: panjang kata yang dicari + tanda ini
-%define CF_LIT  0x10000             ; katanya konstan: rdx langsung isinya, bukan alamat teksnya
-%define CF_BYTE 0x20000             ; yang diitung byte, bukan huruf
-%define CF_NEAR 0x40000             ; teksnya variabel biasa: catatan p_tc boleh dipake
+%define CF_LIT  0x1000000             ; katanya konstan: rdx langsung isinya, bukan alamat teksnya
+%define CF_BYTE 0x2000000             ; yang diitung byte, bukan huruf
+%define CF_NEAR 0x4000000             ; teksnya variabel biasa: catatan p_tc boleh dipake
 
 ; yang diinget dari satu teks. dikosongin (TC_PTR) sama kode yang dihasilin tiap kali teksnya diisi
 %define TC_PTR  0
@@ -690,12 +690,12 @@ p_find:
     xor eax, eax
     jmp .r
 
-; kata [rdx] sepanjang bx byte dicari di rsi (sisa ecx byte) -> eax = 0 kalo ga ada, selain itu rsi = letaknya.
+; kata [rdx] sepanjang ebx byte (24 bit bawahnya doang) dicari di rsi (sisa ecx byte) -> eax = 0 kalo ga ada, selain itu rsi = letaknya.
 ; rcx rusak
 tc_search:
     push rbx
     push rdi
-    and ebx, 0xFFFF
+    and ebx, 0xFFFFFF
     jz .yes
     sub ecx, ebx
     jb .no
@@ -765,8 +765,8 @@ tc_search:
     sub ecx, 16
     jb .gone
 %ifndef CPU_ARM64
-    add ebx, 0x10000                ; (yang di atas 16 bit itu banyak langkahnya)
-    cmp ebx, 0x40000
+    add ebx, 0x1000000              ; (yang di atas 24 bit itu banyak langkahnya)
+    cmp ebx, 0x4000000
     jb .l
     ; belum ketemu juga: 64 tempat sekaligus
 .far:
@@ -828,7 +828,7 @@ tc_search:
     ret
 .maybe:
     MK_ONE
-    and ebx, 0xFFFF
+    and ebx, 0xFFFFFF
 .bit:
     push rax
     MK_LOW M_AX

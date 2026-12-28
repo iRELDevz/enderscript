@@ -329,9 +329,16 @@ range_of:
     cmp ebx, SH_L
     je .full
     jb .gcd_go
+    cmp ebx, SH_DIV
+    jae .udiv
     ; digeser ke kanan: makin deket ke nol, atau ke -1
     mov eax, [rsi + N_LO]
     mov edx, [rsi + N_HI]
+    cmp ebx, SH_U
+    jne .sh_lo
+    cmp eax, 0
+    jl .full
+.sh_lo:
     cmp eax, 0
     jle .sh_hi
     xor eax, eax
@@ -339,6 +346,24 @@ range_of:
     cmp edx, -1
     jge .set
     mov edx, -1
+    jmp .set
+.udiv:
+    ; pembaginya di bawah 2147483648: sisanya kurang dari itu, hasil baginya paling banyak separo
+    mov eax, [rdi + N_LO]
+    cmp eax, 0
+    jl .full
+    mov edx, [rdi + N_HI]
+    dec edx
+    cmp ebx, SH_MOD
+    je .udiv_hi
+    cmp eax, 2
+    jl .full
+    mov edx, INT_MAX
+.udiv_hi:
+    xor eax, eax
+    test edx, edx
+    jns .set
+    xor edx, edx
     jmp .set
 .gcd_go:
     ; nol cuma kalo dua-duanya nol
@@ -1106,17 +1131,45 @@ FUNC mk_r, 32
     ; geserannya udah ketauan
     test ebx, ebx
     jz .gvn
+    cmp ebx, SH_DIV
+    jae .udiv
     cmp byte [rdi + N_OP], O_CONST
     jne .gvn
     mov r15d, [rdi + N_LO]
     and r15d, 31
     xor r14d, r14d
+    mov eax, ebx
+    xor ebx, ebx
     mov r12d, O_SHL
-    cmp ebx, SH_L
-    mov ebx, 0
+    cmp eax, SH_L
+    je .again
+    mov r12d, O_SHR
+    cmp eax, SH_U
     je .again
     mov r12d, O_SAR
     jmp .again
+    ; bagi tanpa tanda yang ternyata bisa lebih gampang
+.udiv:
+    cmp byte [rdi + N_OP], O_CONST
+    je .udiv_go
+    cmp dword [rsi + N_LO], 0
+    jl .gvn
+    cmp dword [rdi + N_LO], 0
+    jl .gvn
+.udiv_go:
+    mov eax, [mk_lo]
+    mov [L(20)], eax
+    mov eax, [mk_hi]
+    mov [L(24)], eax
+    mov ecx, r13d
+    mov edx, r14d
+    lea r8d, [rbx - SH_DIV]
+    call b_udiv
+    mov ecx, [L(20)]
+    mov [mk_lo], ecx
+    mov ecx, [L(24)]
+    mov [mk_hi], ecx
+    jmp .wrap
 
 %macro TO_A 0
     mov eax, r13d
@@ -2289,6 +2342,50 @@ FUNC mk_r, 32
     call cond_swap
     mov ebx, eax
 .cmp_2:
+    ; (x ^ 0x80000000) < (y ^ 0x80000000): x < y tanpa minus
+    lea eax, [rbx - C_LT]
+    cmp eax, C_GT - C_LT
+    ja .cmp_2b
+    call .cmp_flip
+    jne .cmp_2b
+    cmp byte [rdi + N_OP], O_CONST
+    jne .cmp_2x
+    mov r13d, [rsi + N_A]
+    mov ecx, [rdi + N_LO]
+    xor ecx, INT_MIN
+    call mk_const
+    mov r14d, eax
+    jmp .cmp_2u
+.cmp_2x:
+    xchg rsi, rdi
+    call .cmp_flip
+    xchg rsi, rdi
+    jne .cmp_2b
+    mov r13d, [rsi + N_A]
+    mov r14d, [rdi + N_A]
+.cmp_2u:
+    ; dua-duanya di bawah 2147483648: sama aja kayak yang biasa
+    ND rax, r13d
+    cmp dword [rax + N_LO], 0
+    jl .cmp_2t
+    ND rax, r14d
+    cmp dword [rax + N_LO], 0
+    jge .again
+.cmp_2t:
+    add ebx, C_ULT - C_LT
+    jmp .again
+; node rsi = x ^ 0x80000000? z kalo iya
+.cmp_flip:
+    cmp byte [rsi + N_OP], O_XOR
+    jne .cmp_fr
+    mov eax, [rsi + N_B]
+    add rax, [ir]
+    cmp byte [rax + N_OP], O_CONST
+    jne .cmp_fr
+    cmp dword [rax + N_LO], INT_MIN
+.cmp_fr:
+    ret
+.cmp_2b:
     call cmp_range
     cmp eax, 2
     je .cmp_3
@@ -3271,6 +3368,10 @@ find_home:
     je .div
     cmp r12d, O_LOAD
     je .load
+    cmp r12d, O_GCD
+    jne .ok
+    cmp ebx, SH_DIV
+    jae .div
 .ok:
     ; region operand paling dalam
     mov r8d, H_ROOT

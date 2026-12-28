@@ -1000,6 +1000,21 @@ FUNC b_expr, 16
 .neg:
     MK O_NEG, esi, 0, 0
     jmp .r
+    ; bagi sama sisa uint
+.udiv:
+    mov ecx, [rbx + V_DATA]
+    call b_expr
+    mov esi, eax
+    mov ecx, [rbx + V_DATA + 4]
+    call b_expr
+    mov ecx, eax
+    mov edx, [bl_line]
+    call mk_divchk
+    mov ecx, esi
+    mov edx, eax
+    lea r8d, [r12d - OP_UDIV]
+    call b_udiv
+    jmp .r
     ; & | ^ << >>
 .bits:
     mov ecx, [rbx + V_DATA]
@@ -1019,19 +1034,27 @@ FUNC b_expr, 16
 .shift:
     cmp r12d, OP_BSHR
     je .shift_r
+    ja .shift_u
     MK O_GCD, esi, edi, 0, SH_L
     jmp .r
 .shift_r:
     MK O_GCD, esi, edi, 0, SH_R
     jmp .r
+.shift_u:
+    MK O_GCD, esi, edi, 0, SH_U
+    jmp .r
     ; int(x), float(x), teks.len, teks.size, byte(teks, n), random(a, b)
 .conv:
     cmp r12d, OP_BAND
     jae .bits
+    cmp r12d, OP_UDIV
+    jae .udiv
     mov esi, [rbx + V_DATA]
     cmp r12d, OP_RAND
     je .rand
     cmp r12d, OP_BYTE
+    je .byte
+    cmp r12d, OP_NUM
     je .byte
     cmp r12d, OP_FIND
     jae .find
@@ -1042,7 +1065,13 @@ FUNC b_expr, 16
     call b_expr
     cmp r12d, OP_TOINT
     je .to_int
+    cmp r12d, OP_TOUNS
+    je .to_uns
     call to_flt
+    jmp .r
+.to_uns:
+    mov ecx, eax
+    call b_f2u
     jmp .r
 .to_int:
     MK O_F2I, eax, 0, 0
@@ -1493,6 +1522,7 @@ FUNC tx_read
     mov dword [rax + N_HI], TX_MAX
     cmp r12d, SQ_FLAT
     jne .got
+    mov dword [rax + N_HI], TX_FLAT
     ; array salinannya jadi keisi ulang
     mov esi, edx
     mov rcx, [flat_of]
@@ -1604,7 +1634,7 @@ FUNC b_char, 16
     jz .checked
     mov ecx, r12d
     mov edx, 1
-    mov r8d, TX_MAX
+    mov r8d, TX_FLAT
     call mk_pi_range
     MK O_LOAD, eax, 0, [L(12)]
     jmp .r
@@ -1706,10 +1736,49 @@ FUNC b_byte, 16
     mov edi, eax
 .index:
     mov ecx, [rbx + V_DATA + 4]
+    xor r13d, r13d
+    cmp byte [rbx + V_NEG], OP_NUM
+    jne .index_go
+    PART rax, ecx
+    mov ecx, [rax + V_DATA]
+    PART rax, [rax + V_DATA + 4]
+    mov r13d, [rax + V_DATA]
+.index_go:
     call b_expr
     mov r12d, eax
     mov eax, [L(0)]
     mov [tmp_str], eax
+    ; beberapa byte: yang dicek yang terakhir. nomor di bawah satu dibikin jauh di luar
+    test r13d, r13d
+    jz .where
+    jns .count
+    neg r13d
+    or r13d, NB_REV
+.count:
+    mov r14d, r13d
+    and r14d, NB_N
+    dec r14d
+    jnz .last
+    xor r13d, r13d
+    jmp .where
+.last:
+    ND rcx, r12d
+    cmp dword [rcx + N_LO], 1
+    jge .last_go
+    mov ecx, 1
+    call mk_const
+    MK O_CMP, r12d, eax, 0, C_LT
+    mov esi, eax
+    mov ecx, INT_MIN
+    call mk_const
+    MK O_SEL, esi, eax, r12d
+    mov r12d, eax
+.last_go:
+    mov ecx, r14d
+    call mk_const
+    MK O_ADD, r12d, eax, 0
+    mov r12d, eax
+.where:
     mov ecx, edi
     call tx_home
     mov ecx, eax
@@ -1723,9 +1792,22 @@ FUNC b_byte, 16
     mov [rax + N_A], esi
     mov [rax + N_B], r12d
     mov [rax + N_C], edi
-    mov word [rax + N_AUX], SQ_CHARF
     mov dword [rax + N_LO], 0
     mov dword [rax + N_HI], 255
+    test r13d, r13d
+    jz .one
+    mov dword [rax + N_HI], 0xFFFF
+    cmp r14d, 2
+    jb .one
+    mov dword [rax + N_HI], 0xFFFFFF
+    je .one
+    mov dword [rax + N_LO], INT_MIN
+    mov dword [rax + N_HI], INT_MAX
+.one:
+    mov ecx, r13d
+    shl ecx, 8
+    or ecx, SQ_CHARF
+    mov [rax + N_AUX], cx
     mov ecx, [bl_line]
     mov [rax + N_D], ecx
     mov eax, edx
@@ -2060,6 +2142,8 @@ FUNC b_txnum
     PART rbx, r8d
     cmp byte [rbx + V_NEG], OP_CHAR
     je .char
+    cmp byte [rbx + V_NEG], OP_PACK
+    je .pack
     mov ecx, [rbx + V_DATA]
     PART rax, ecx
     movzx eax, byte [rax + V_TYPE]
@@ -2071,8 +2155,24 @@ FUNC b_txnum
     je .expr
     inc r12d
 .expr:
+    cmp byte [rbx + V_NEG], OP_UTOS
+    jne .expr_go
+    or r12d, SA_UNS
+.expr_go:
     call b_expr
     jmp .put
+.pack:
+    PART rax, [rbx + V_DATA + 4]
+    mov eax, [rax + V_DATA]
+    test eax, eax
+    jns .pack_n
+    neg eax
+    or eax, NB_REV
+.pack_n:
+    shl eax, 8
+    lea r12d, [r12 + rax + SA_CHAR]
+    mov ecx, [rbx + V_DATA]
+    jmp .expr
 .char:
     add r12d, SA_CHAR
     mov ecx, r8d
@@ -2209,10 +2309,14 @@ is_join:
     cmp word [rax + V_KIND], VK_EXPR | OP_JOIN << 8
     ret
 
-; node ecx str(x) atau teks[n]? z kalo iya. rax = alamatnya
+; node ecx str(x), teks[n], atau char(n)? z kalo iya. rax = alamatnya
 is_num_text:
     PART rax, ecx
     cmp word [rax + V_KIND], VK_EXPR | OP_TOSTR << 8
+    je .r
+    cmp word [rax + V_KIND], VK_EXPR | OP_UTOS << 8
+    je .r
+    cmp word [rax + V_KIND], VK_EXPR | OP_PACK << 8
     je .r
     cmp word [rax + V_KIND], VK_EXPR | OP_CHAR << 8
 .r:
@@ -2423,7 +2527,7 @@ FUNC tx_uses
     movzx eax, byte [rbx + V_NEG]
     cmp eax, OP_TOINT
     jb .n
-    cmp eax, OP_FINDB
+    cmp eax, OP_NUM
     ja .n
     cmp eax, OP_SLEN
     je .n
@@ -3226,6 +3330,10 @@ is_str:
     je .yes
     cmp edx, OP_TOSTR
     je .yes
+    cmp edx, OP_UTOS
+    je .yes
+    cmp edx, OP_PACK
+    je .yes
     cmp edx, OP_CHAR
     je .yes
     cmp edx, OP_CUT
@@ -3419,6 +3527,10 @@ FUNC cond_cost, 16
     cmp eax, OP_DIV
     je .div
     cmp eax, OP_MOD
+    je .div
+    cmp eax, OP_UDIV
+    je .div
+    cmp eax, OP_UMOD
     je .div
     cmp eax, OP_NEG
     je .one
@@ -4159,6 +4271,11 @@ FUNC b_range, 32
     VARP rax, esi
     movzx edi, word [rax + VR_TYPE]
     xor r13d, r13d
+    cmp byte [rax + VR_UNS], 0
+    je .in_kind
+    mov edi, TY_FLOAT
+    inc r13d
+.in_kind:
     cmp edi, TY_INT
     je .in_int
     cmp edi, TY_FLOAT
@@ -4188,6 +4305,13 @@ FUNC b_range, 32
     mov byte [rax + N_FL], FL_FLT
 .in_got:
     mov edi, edx
+    test r13d, r13d
+    jz .in_put
+    mov ecx, edi
+    call b_f2u
+    mov edi, eax
+.in_put:
+    mov edx, edi
     cmp dword [r12 + S_MODETOK], NO_TOKEN
     jne .in_elem
     mov ecx, esi
@@ -4483,8 +4607,11 @@ FUNC b_out, 32
 .say_leaf:
     call is_num_text
     jne .say_str
+    cmp byte [rax + V_NEG], OP_PACK
+    je .say_str
     cmp byte [rax + V_NEG], OP_CHAR
     je .say_char
+    movzx r15d, byte [rax + V_NEG]
     mov ecx, [rax + V_DATA]
     PART rax, ecx
     movzx r14d, byte [rax + V_TYPE]
@@ -4497,6 +4624,12 @@ FUNC b_out, 32
 .say_num:
     call nd_new
     mov [rax + N_A], r13d
+    cmp r15d, OP_UTOS
+    jne .t_r
+    ND rcx, r13d
+    cmp dword [rcx + N_LO], 0
+    jge .t_r
+    mov word [rax + N_AUX], 1
     ret
 .say_char:
     call b_char

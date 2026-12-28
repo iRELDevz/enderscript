@@ -85,7 +85,46 @@ msg_addu:
     mov rcx, rax
     jmp msg_add
 
+; berkas nomor ecx -> rcx = alamatnya
+us_path:
+    shl ecx, 5
+    add rcx, [us_tab]
+    mov rcx, [rcx]
+    ret
+
+; baris ecx. nama berkasnya ikut kalo beda sama berkas token edx
+msg_line:
+    cmp dword [us_nseg], 0
+    je msg_addu
+    push rbx
+    push rsi
+    mov ebx, ecx
+    mov ecx, edx
+    call tok_pos
+    mov esi, edx
+    mov ecx, ebx
+    and ecx, US_MASK
+    call msg_addu
+    shr ebx, US_BITS
+    shr esi, US_BITS
+    cmp ebx, esi
+    je .r
+    lea rcx, [s_us_of]
+    call msg_addz
+    mov ecx, ebx
+    call us_path
+    call msg_addz
+.r:
+    pop rsi
+    pop rbx
+    ret
+
 msg_tok:
+    call tok_span
+    jmp msg_add
+
+; token ecx -> rcx = tulisannya, rdx = panjangnya
+tok_span:
     mov eax, ecx
     mov rdx, [gv_old]
     test rdx, rdx
@@ -102,7 +141,7 @@ msg_tok:
     mov ecx, [rax + T_OFF]
     mov edx, [rax + T_LEN]
     add rcx, [g_src]
-    jmp msg_add
+    ret
 
 line_add:
     mov rax, [line_len]
@@ -151,6 +190,13 @@ line_head:
     mov rsi, r8
     mov qword [line_len], 0
     mov rcx, [g_file]
+    cmp dword [us_nseg], 0
+    je .name
+    mov ecx, ebx
+    shr ecx, US_BITS
+    call us_path
+    and ebx, US_MASK
+.name:
     call line_addz
     mov cl, ':'
     call line_addc

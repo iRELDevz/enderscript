@@ -131,54 +131,19 @@ FUNC xo_path
     call tok_text
     lea rsi, [rax + 1]
     lea edi, [rdx - 2]
-    ; folder programnya
+    ; folder berkas yang nyebut
     mov rcx, [g_file]
-    call zlen
-    mov rbx, rax
-    test edi, edi
-    jz .own
-    mov al, [rsi]
-    cmp al, '/'
-    je .abs
-%ifdef OS_WINDOWS
-    cmp al, 92
-    je .abs
-    cmp edi, 2
-    jb .dir
-    cmp byte [rsi + 1], ':'
-    je .abs
-%endif
-.dir:
-    test rbx, rbx
-    jz .own
-    mov rdx, [g_file]
-    mov al, [rdx + rbx - 1]
-    cmp al, '/'
-    je .own
-%ifdef OS_WINDOWS
-    cmp al, 92
-    je .own
-    cmp al, ':'
-    je .own
-%endif
-    dec rbx
-    jmp .dir
-.abs:
-    xor ebx, ebx
-.own:
-    lea rcx, [rbx + rdi + 16]
-    call mem_alloc
-    mov r12, rax
-    mov rcx, rax
-    mov rdx, [g_file]
-    mov r8, rbx
-    call mem_copy
-    mov rcx, rax
+    cmp dword [us_nseg], 0
+    je .go
+    mov ecx, [xt_tok]
+    call tok_line
+    mov ecx, eax
+    shr ecx, US_BITS
+    call us_path
+.go:
     mov rdx, rsi
     mov r8d, edi
-    call mem_copy
-    mov byte [rax], 0
-    mov rax, r12
+    call rel_path
     ENDF
 
 ; akhiran nama rcx itu rdx? eax = 1 kalo iya
@@ -278,6 +243,20 @@ FUNC xo_build, 16
 %endif
     ENDF
 
+; berkas di token xt_tok sama kayak yang di token ecx? tulisannya udah sama. z kalo iya
+FUNC xo_twin
+    mov esi, ecx
+    call xo_path
+    mov rbx, rax
+    mov edi, [xt_tok]
+    mov [xt_tok], esi
+    call xo_path
+    mov [xt_tok], edi
+    mov rcx, rbx
+    mov rdx, rax
+    call streq
+    ENDF
+
 ; berkas di token ecx dibuka, sekali aja -> eax = nomornya
 FUNC xo_open
     mov [xt_tok], ecx
@@ -296,12 +275,19 @@ FUNC xo_open
     xor ecx, ecx
 .cmp:
     cmp ecx, r13d
-    jae .got
+    jae .twin
     mov dl, [rax + rcx]
     cmp dl, [r12 + rcx]
     jne .have_n
     inc ecx
     jmp .cmp
+.twin:
+    cmp dword [us_nseg], 0
+    je .got
+    mov ecx, [rbx + XO_TOK]
+    call xo_twin
+    test eax, eax
+    jnz .got
 .have_n:
     inc esi
     jmp .have

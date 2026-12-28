@@ -78,20 +78,14 @@ FUNC frontend
     lea rcx, [s_ext]
     call fatal
 .loaded:
-    cmp rdx, 3
-    jb .no_bom
-    mov ecx, [rax]
-    and ecx, 0xFFFFFF
-    cmp ecx, 0xBFBBEF
-    jne .no_bom
-    add rax, 3
-    sub rdx, 3
-.no_bom:
+    call skip_bom
     mov [g_src], rax
     mov [g_src_len], rdx
     mov [g_file], r12
     call lex
+    call us_expand
     call bi_expand
+    call ty_expand
     call asm_expand
     call parse
     test r13d, r13d

@@ -199,7 +199,11 @@ ho_pure:
     cmp eax, O_DIV
     je .div
     cmp eax, O_MOD
+    je .div
+    cmp eax, O_GCD
     jne .yes
+    cmp word [rbx + N_AUX], SH_DIV
+    jb .yes
 .div:
     ; pembaginya bisa nol: ngeceknya ada di luar blok ini
     ND rcx, [rbx + N_B]

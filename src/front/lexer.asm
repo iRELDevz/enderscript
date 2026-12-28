@@ -86,6 +86,7 @@ FUNC lex
     mov qword [lx_paren], 0
     mov qword [lx_gn], 0
     mov qword [lx_silent], 0
+    mov dword [us_at], 0
     mov rdi, rax
     xor r15d, r15d
     mov rbx, [g_src]
@@ -404,6 +405,33 @@ FUNC lex
     jmp .kw_loop
 .kw_none:
     mov ecx, TK_IDENT
+    cmp edx, 4
+    jne .id_put
+    mov eax, [r8]
+    cmp eax, 'uint'
+    jne .id_put
+    ; uint cuma kata jenis kalo tempatnya jenis: nama.uint, declare.nama = uint. selain itu nama biasa
+    mov dword [g_uint], 1
+    cmp r15d, 2
+    jb .id_put
+    movzx eax, word [rdi - T_SIZE + T_KIND]
+    cmp eax, TK_DOT
+    jne .id_declare
+    cmp word [rdi - 2 * T_SIZE + T_KIND], TK_DECLARE
+    je .id_put
+    mov ecx, TK_KINT
+    jmp .id_put
+.id_declare:
+    cmp eax, TK_EQ
+    jne .id_put
+    cmp r15d, 4
+    jb .id_put
+    cmp word [rdi - 3 * T_SIZE + T_KIND], TK_DOT
+    jne .id_put
+    cmp word [rdi - 4 * T_SIZE + T_KIND], TK_DECLARE
+    jne .id_put
+    mov ecx, TK_KINT
+.id_put:
     EMIT_TOK
     jmp .next
 
@@ -617,7 +645,24 @@ FUNC lex
     mov [g_ntok], r15
     ENDF
 
+    ; potongan berikutnya dari use>>? barisnya ikut berkas itu
+.ls_file:
+    mov eax, [us_at]
+    cmp eax, [us_nseg]
+    jae .ls_go
+    mov rdx, [us_seg]
+    lea rdx, [rdx + rax * 8]
+    mov rcx, rsi
+    sub rcx, rbx
+    cmp ecx, [rdx]
+    jb .ls_go
+    mov r14d, [rdx + 4]
+    inc dword [us_at]
+    jmp .ls_file
 .line_start:
+    cmp dword [us_nseg], 0
+    jne .ls_file
+.ls_go:
     mov r8, rsi
 .ls_scan:
     cmp r8, r12

@@ -648,7 +648,12 @@ FUNC ln_check, 32
     cmp r12d, O_DIV
     je .f_div
     cmp r12d, O_MOD
+    je .f_div
+    cmp r12d, O_GCD
     jne .l
+    cmp word [rbx + N_AUX], SH_DIV
+    jae .no
+    jmp .l
 .f_div:
     ; yang tetep di register biasa bisa ketemu pembagi nol
     test ecx, LV_VARY
