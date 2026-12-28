@@ -949,7 +949,8 @@ p_map:
     test rax, rax
     jz .full
 %else
-    SYS mmap, 0, rdi, 3, 0x22, -1, 0
+    mov rsi, rdi                    ; rdi ketimpa modal pertamanya
+    SYS mmap, 0, rsi, 3, 0x22, -1, 0
     cmp rax, -4096
     ja .full
 %endif
