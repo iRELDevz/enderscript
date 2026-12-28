@@ -4,6 +4,9 @@ BSS
 g_src       resq 1
 g_src_len   resq 1
 g_file      resq 1
+us_seg      resq 1              ; use>>: tiap potongan mulai di byte ke berapa, sama baris pertamanya (2 x 4 byte)
+us_nseg     resd 1              ; 0 = programnya cuma satu berkas
+us_at       resd 1
 g_tokens    resq 1
 g_ntok      resq 1
 g_stmts     resq 1

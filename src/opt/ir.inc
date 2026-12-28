@@ -64,6 +64,9 @@
                         ; aux SH_*: a digeser b, yang kepake cuma 5 bit terbawah b
 %define SH_L      1
 %define SH_R      2     ; tandanya ikut
+%define SH_U      3     ; yang masuk nol
+%define SH_DIV    4     ; bukan geser: a / b tanpa tanda, b udah pasti bukan nol
+%define SH_MOD    5     ; sisanya
 ; angka pecahan (double). nodenya selalu ditandain FL_FLT, jangkauannya ga dicatat
 %define O_FCONST  24    ; c = separo bawah, d = separo atas
 %define O_FADD    25
@@ -100,6 +103,9 @@
 %define SQ_LEN 6        ; banyak hurufnya
 %define SQ_CHAR 7       ; kode huruf ke-b (byte-bytenya, yang pertama paling bawah). d = baris. bisa error
 %define SQ_CHARF 8      ; sama, tapi a = SQ_ONE teks itu, dan isinya belum berubah dari situ
+                        ; + 256 * NB_*: beberapa byte dijadiin angka, b = byte terakhirnya, a = SQ_BLEN
+%define NB_N    7       ; banyak bytenya, 1..4
+%define NB_REV  8       ; yang pertama paling kecil
 %define SQ_ONE 9        ; panjangnya kalo hurufnya satu byte semua, selain itu 0
 %define SQ_FLAT 10      ; sama, sekalian isinya disalin ke array d
 %define SQ_BLEN 11      ; panjangnya, dalam byte
@@ -144,7 +150,7 @@
 %define GD_STEP 1       ; langkah range
 %define GD_LONG 2       ; range kepanjangan
 %define O_PTEXT   57    ; c = posisi pool, d = panjang
-%define O_PINT    58    ; a = nilai, c,d = teks sambungan (d = 0 kalo ga ada)
+%define O_PINT    58    ; a = nilai, c,d = teks sambungan (d = 0 kalo ga ada). aux 1: tanpa minus
 %define O_PBOOL   59    ; aux 1: a itu kode huruf
 %define O_PSTR    60    ; a = index, c = alamat dasar. aux 1: null ga dicetak
 %define O_STRSET  61    ; a,c = tujuan, d = posisi pool, w = panjang, aux 1 = null
@@ -161,6 +167,8 @@
 %define SA_FLT  6
 %define SA_CHAR 7
 %define SA_SET  8
+%define SA_UNS  0x100   ; SA_INT: tanpa minus
+                        ; SA_CHAR + 256 * NB_*: angka b jadi beberapa byte
 %define SA_PILE 9       ; b huruf pertama dari array d (pile.asm)
 %define O_STRREP  69    ; a = berapa kali, c = teks yang ditambahin, d = tambahannya (aux 1: konstan d,w), hi = baris
 %define O_CUT     70    ; w = potongan teks d (VW_*, belum disalin), a = mulai dari mana, b = banyaknya

@@ -1565,6 +1565,12 @@ FUNC tr_risky
     je .yes
     cmp eax, OP_BYTE
     je .yes
+    cmp eax, OP_NUM
+    je .yes
+    cmp eax, OP_UDIV
+    je .div
+    cmp eax, OP_UMOD
+    je .div
     cmp eax, OP_DIV
     je .div
     cmp eax, OP_MOD

@@ -206,7 +206,7 @@ FUNC xe_inner
     lea ecx, [r14 + TX_LEN]
     call rm_abs
     xor edx, edx
-    mov ecx, 0xB7 | X0F
+    mov ecx, 0x8B
     call ins
     xor r13d, r13d
     jmp .put
@@ -335,7 +335,7 @@ FUNC c_ext
     call xe_load
     lea ecx, [rdi + TX_LEN]
     call rm_abs
-    mov ecx, 0xB7 | X0F
+    mov ecx, 0x8B
     call xe_load
     jmp .arg
 .arr:

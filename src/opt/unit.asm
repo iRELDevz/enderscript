@@ -408,7 +408,7 @@ FUNC flat_vars, 8
     ZERO8 rdx + 16
     ZERO8 rdx + 24
     mov word [rdx + VR_TYPE], TY_INT
-    mov dword [rdx + VR_ALEN], TX_MAX + 65
+    mov dword [rdx + VR_ALEN], TX_FLAT + 65
     jmp .l
 .piles:
     call pile_vars
@@ -716,6 +716,7 @@ FUNC codegen, 16
 %ifdef OS_WINDOWS
     call net_finish
 %endif
+    call c_where
 %ifdef PAR
     call par_finish
 %endif

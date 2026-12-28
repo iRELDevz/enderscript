@@ -154,8 +154,8 @@ FUNC xe_inner
     add edi, 8
     lea edx, [r14 + TX_LEN]
     mov ecx, X17
-    mov eax, 0x79400000             ; ldrh w
-    mov r8d, 1
+    mov eax, 0xB9400000             ; ldr w
+    mov r8d, 2
     call mem_abs
     mov r13d, X17
     jmp .put
@@ -231,8 +231,8 @@ FUNC c_ext
     mov r8d, 3
     call .load
     lea edx, [rdi + TX_LEN]
-    mov eax, 0x79400000             ; ldrh w
-    mov r8d, 1
+    mov eax, 0xB9400000             ; ldr w
+    mov r8d, 2
     call .load
     jmp .arg
 .arr:

@@ -87,6 +87,7 @@
 %define TY_BOOL     3
 %define TY_FLOAT    4
 %define TY_NULL     5
+%define TY_UINT     6         ; buat pesan error doang: uint itu TY_INT yang ditandain (front/uint.asm)
 
 %define VK_INT      1
 %define VK_STR      2
@@ -124,6 +125,8 @@
 %define CMP_FLIP    8
 %define VB_LIT      1
 %define VB_FAIL     2
+%define VB_UNS      4         ; int tanpa minus. dibuang lagi begitu sema selesai
+%define VB_BIG      8         ; angka di atas 2147483647, cuma boleh jadi uint
 %define V_TOK       4
 %define V_DATA      8
 %define V_SIZE      16
@@ -181,6 +184,7 @@
 %define VR_HASH     0
 %define VR_TOK      8
 %define VR_TYPE     12
+%define VR_UNS      14        ; VB_UNS = uint
 %define VR_OFF      16
 %define VR_LINE     20
 %define VR_ALEN     24
@@ -234,6 +238,8 @@
 %define FF_SOFT     4096      ; fungsi penjaga dari rec.asm: selalu ditempel, biarpun ikut rekursi
 %define FF_ARR      8192      ; modalnya ada yang array. yang jalan salinannya, ini cuma buat dicocokin
 %define FF_COPY     16384     ; salinan buat array tertentu, dari spread.asm
+%define FF_UNS      32768     ; hasilnya uint
+%define FF_TAKEN    65536     ; badannya lagi / udah diperiksa
 %define PR_TOK      0         ; sesudah diperiksa: tempat nitip modal teksnya (fungsi rekursif)
 %define PR_TYPE     4         ; 0 = belum ketauan. + PT_ARR = array
 %define PT_ARR      0x100
@@ -253,7 +259,8 @@
 ; (teks konstan, input), selain itu isinya di tempat milik dia sendiri
 %define TX_LEN      8
 %define TX_OWN      12
-%define TX_MAX      65535
+%define TX_MAX      16000000    ; harus di bawah 2^24, lihat tc_search
+%define TX_FLAT     65535       ; paling panjang yang disalin ke array (SQ_FLAT, pile)
 
 %define P_KIND      0
 %define P_A         4
@@ -269,25 +276,32 @@
 %define OP_RANGE    7         ; banyak putaran range(a, b, c): kiri a, kanan OP_PAIR
 %define OP_PAIR     8         ; b, c
 %define OP_JOIN     9         ; + antar teks: disambung. dibikin sema dari OP_ADD
-; dari sini operand kanannya kosong (angka 0), kecuali OP_RAND, OP_CHAR, OP_BYTE, sama OP_CUT ke bawah
+; dari sini operand kanannya kosong (angka 0), kecuali OP_RAND, OP_PACK, OP_CHAR, OP_BYTE, sama OP_CUT ke bawah
 %define OP_TOINT    10        ; int(x)
 %define OP_TOFLT    11        ; float(x)
 %define OP_SLEN     12        ; banyak huruf teks
 %define OP_RAND     13        ; random(a, b), dibikin sema dari VK_CALL
-%define OP_TOSTR    14        ; str(x)
-%define OP_CHAR     15        ; teks[n], hurufnya jadi teks. yang variabel biasa dibikin sema dari VK_ELEM
+%define OP_TOUNS    14        ; uint(x), x-nya pecahan
+%define OP_TOSTR    15        ; str(x)
+%define OP_UTOS     16        ; str(x), x-nya uint
+%define OP_PACK     17        ; char(n, banyak): angka jadi teks beberapa byte. kanannya VK_INT: 1..4, minus = dibalik
+%define OP_CHAR     18        ; teks[n], hurufnya jadi teks. yang variabel biasa dibikin sema dari VK_ELEM
                               ; kalo teksnya VK_NULL: char(n), teks satu byte
-%define OP_BYTE     16        ; byte(teks, n)
-%define OP_SIZE     17        ; teks.size, banyak byte teks
-%define OP_CUT      18        ; cut(teks, mulai, banyak): kiri teksnya, kanan OP_PAIR
-%define OP_CUTB     19        ; cutbyte: sama, yang diitung byte
-%define OP_FIND     20        ; find(teks, kata, mulai): kiri teksnya, kanan OP_PAIR
-%define OP_FINDB    21        ; findbyte
-%define OP_BAND     22        ; int doang: & | ^ << >>. ~x itu x ^ -1
-%define OP_BOR      23
-%define OP_BXOR     24
-%define OP_BSHL     25        ; geserannya diambil 5 bit terbawah
-%define OP_BSHR     26        ; tandanya ikut
+%define OP_BYTE     19        ; byte(teks, n)
+%define OP_SIZE     20        ; teks.size, banyak byte teks
+%define OP_CUT      21        ; cut(teks, mulai, banyak): kiri teksnya, kanan OP_PAIR
+%define OP_CUTB     22        ; cutbyte: sama, yang diitung byte
+%define OP_FIND     23        ; find(teks, kata, mulai): kiri teksnya, kanan OP_PAIR
+%define OP_FINDB    24        ; findbyte
+%define OP_NUM      25        ; byte(teks, n, banyak): kiri teksnya, kanan OP_PAIR (n, banyaknya kayak OP_PACK)
+%define OP_UDIV     26        ; bagi sama sisa uint. dibikin sema
+%define OP_UMOD     27
+%define OP_BAND     28        ; int doang: & | ^ << >>. ~x itu x ^ -1
+%define OP_BOR      29
+%define OP_BXOR     30
+%define OP_BSHL     31        ; geserannya diambil 5 bit terbawah
+%define OP_BSHR     32        ; tandanya ikut
+%define OP_USHR     33        ; yang masuk nol. dibikin sema buat uint
 
 %define NO_TOKEN    0xFFFFFFFF
 %define NO_EXPR     0xFFFFFFFF
@@ -299,6 +313,11 @@
 %define MAX_ALEN    1048576
 %define MAX_DATA    0x60000000
 %define MAX_SOURCE  (16 * 1024 * 1024)
+; use>>: nomor baris = nomor berkas << US_BITS | baris
+%define US_BITS     22
+%define US_MASK     ((1 << US_BITS) - 1)
+%define US_MAX      500           ; berkas
+%define US_LOG      4000          ; use>> di semua berkasnya
 %define MAX_ARGS    64
 
 ; ukuran pointer asli mesin (field struct kita tetep 8 byte biar offsetnya sama di semua cpu)

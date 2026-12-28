@@ -376,7 +376,8 @@ FUNC fn_prep
     mov ecx, [rcx + FN_TOK]
     call tok_line
     mov ecx, eax
-    call msg_addu
+    mov edx, [r12 + FN_TOK]
+    call msg_line
     lea rcx, [s_semantic]
     mov edx, [r12 + FN_TOK]
     call diag_error_tok
@@ -649,7 +650,7 @@ FUNC fn_guess
     jne .arg_next
     mov ecx, [rax + V_DATA]
     mov edx, r12d
-    call fn_guess
+    call un_garg
     cmp eax, TY_NULL
     jne .arg_set
     mov eax, TY_STR
@@ -748,6 +749,12 @@ FUNC fn_result
     jz .free
 .got:
     mov [rbx + FN_TYPE], eax
+    cmp eax, TY_INT
+    jne .free
+    cmp dword [g_uint], 0
+    je .free
+    mov ecx, r12d
+    call un_result
 .free:
     and dword [rbx + FN_FLAG], ~FF_BUSY
 .r:
@@ -791,11 +798,16 @@ FUNC check_call, 16
     call node_ptr
     mov r14d, [rax + V_DATA + 4]
     mov ecx, [rax + V_DATA]
+    mov [L(12)], ecx
     call node_ptr
     mov rdi, rax
     mov rcx, rdi
     call check_value
     mov esi, eax
+    mov rcx, rdi
+    mov rdx, r15
+    mov r8, r13
+    call un_arg
     mov rcx, rdi
     call value_finish
     mov eax, [r15 + PR_TYPE]
@@ -825,6 +837,11 @@ FUNC check_call, 16
     cmp eax, TY_FLOAT
     jne .arg_bad
 .arg_ok:
+    cmp dword [r15 + PR_TYPE], TY_FLOAT
+    jne .arg_n
+    PART rcx, [L(12)]
+    call un_here
+.arg_n:
     add r15, PR_SIZE
     jmp .arg
 .rest:
@@ -870,6 +887,10 @@ FUNC check_call, 16
     shr rax, 4
     mov [rcx + 12], eax
     mov eax, [r13 + FN_TYPE]
+    test dword [r13 + FN_FLAG], FF_UNS
+    jz .out
+    mov byte [rbx + V_BAD], VB_FAIL | VB_UNS
+.out:
     ENDF
 
     ; modalnya ada yang array. panggilan yang bener udah ganti nama ke salinannya, jadi di sini pasti ada yang salah
@@ -1149,6 +1170,7 @@ FUNC fn_next
     mov rcx, [fn_queue]
     mov ebx, [rcx + rax * 4]
     FNP r12, ebx
+    or dword [r12 + FN_FLAG], FF_TAKEN
     lea eax, [ebx + 1]
     mov [sm_fn], eax
     mov rax, [g_nvars]
@@ -1178,6 +1200,9 @@ FUNC fn_next
     mov edx, [r14 + PR_TYPE]
     call var_insert
     mov [r14 + PR_VAR], eax
+    mov edx, eax
+    mov rcx, r14
+    call un_popen
     mov ecx, [r14 + PR_DEF]
     cmp ecx, NO_EXPR
     je .par_next
@@ -1370,9 +1395,17 @@ FUNC fn_graph
     mov ecx, [r12 + FN_TOK]
     shl rcx, 4
     add rcx, [g_tokens]
+    mov edx, [rcx + T_LINE]
     mov ecx, [rcx + T_OFF]
     cmp ecx, [g_usr]
     jae .idle
+    ; yang dari berkas lain (use>>) emang ga harus kepake semua
+    shr edx, US_BITS
+    cmp dword [us_nseg], 0
+    je .idle_say
+    test edx, edx
+    jnz .idle
+.idle_say:
     call msg_reset
     lea rcx, [s_fn_twice]
     mov edx, [r12 + FN_TOK]

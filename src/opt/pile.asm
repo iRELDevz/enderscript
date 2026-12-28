@@ -68,6 +68,8 @@ FUNC pile_reads
     je .one
     cmp eax, OP_TOSTR
     je .one
+    cmp eax, OP_UTOS
+    je .one
 .two:
     mov ecx, [rbx + V_DATA + 4]
     mov edx, edi
@@ -294,7 +296,7 @@ FUNC pile_vars
     cmp r12d, PILE_VARS
     jae .r
     inc r12d
-    mov r13d, TX_MAX + 65
+    mov r13d, TX_FLAT + 65
     call .new
     mov rcx, [pile_of]
     mov [rcx + rdi * 4], eax
@@ -449,7 +451,7 @@ FUNC pile_plan, 24
     jmp .no
 .u_ok:
     ; hasilnya muat
-    mov ecx, TX_MAX + 1
+    mov ecx, TX_FLAT + 1
     call mk_const
     mov r13d, eax
     MK O_CMP, [L(8)], r13d, 0, C_ULT
@@ -659,7 +661,7 @@ FUNC pile_put
     call var_write
     mov ecx, r13d
     mov edx, 1
-    mov r8d, TX_MAX
+    mov r8d, TX_FLAT
     call mk_pi_range
     mov ecx, eax
     mov edx, r12d

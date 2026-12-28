@@ -301,6 +301,8 @@ FUNC fs_node
     jb .two
     cmp eax, OP_RAND
     je .two
+    cmp eax, OP_PACK
+    je .two
     cmp eax, OP_CHAR
     je .two
     cmp eax, OP_BYTE
@@ -1311,6 +1313,12 @@ FUNC fs_wnode
     jb .two
     cmp eax, OP_MOD
     jbe .divide
+    cmp eax, OP_NUM
+    je .num
+    cmp eax, OP_UDIV
+    je .divide
+    cmp eax, OP_UMOD
+    je .divide
     cmp eax, OP_CUT
     jae .two
     cmp eax, OP_RANGE
@@ -1331,6 +1339,9 @@ FUNC fs_wnode
     cmp eax, OP_RAND
     jne .left
     or dword [fs_eff], FE_OUT       ; urutan angka acaknya
+    jmp .two
+.num:
+    or dword [fs_eff], FE_ERR
     jmp .two
 .conv:
     PART rax, [rbx + V_DATA]

@@ -32,7 +32,7 @@ p_str_len:
     push rbx
     push rsi
     push rdi
-    movzx eax, word [rcx + TX_LEN]
+    mov eax, [rcx + TX_LEN]
     mov rdx, [rcx]
     test rdx, rdx
     jz .null
@@ -87,7 +87,7 @@ p_str_int:
     push rbx
     push rsi
     mov rsi, [rcx]
-    movzx ebx, word [rcx + TX_LEN]
+    mov ebx, [rcx + TX_LEN]
     xor edx, edx
     xor ecx, ecx
     test rsi, rsi
@@ -288,7 +288,11 @@ p_random:
     push rsi
     push rdi
     mov rsi, [rcx]
-    movzx eax, word [rcx + TX_LEN]
+    mov eax, [rcx + TX_LEN]
+    %if %1
+    cmp eax, TX_FLAT
+    ja %%far
+    %endif
     mov ecx, eax
 %ifdef CPU_ARM64
     xor edi, edi
@@ -349,6 +353,7 @@ p_random:
     test edi, edi
 %endif
     jz %%r
+%%far:
     ; huruf yang terakhir diambil p_chr_c lupain
     XDATA rcx, p_outlen
     xor eax, eax
@@ -455,7 +460,7 @@ p_chr:
     push rdi
     push rax
     mov rsi, [rcx]
-    movzx ecx, word [rcx + TX_LEN]
+    mov ecx, [rcx + TX_LEN]
     call p_chr_seek
     cmp eax, -1
     je p_chr_bad
@@ -474,7 +479,7 @@ p_chr_c:
     push rdi
     push rax
     mov rsi, [rcx]
-    movzx ecx, word [rcx + TX_LEN]
+    mov ecx, [rcx + TX_LEN]
     push rdx
     push rsi
     XDATA rbx, p_outlen
@@ -602,6 +607,14 @@ p_add_pile:
 .go:
     XJMP p_join
 
+; teks rcx jadi edx byte dari eax, yang pertama paling bawah
+p_set_pack:
+    mov dword [rcx + TX_LEN], 0
+; edx byte dari eax ditempel di belakang teks rcx
+p_add_pack:
+    push rbx
+    push rsi
+    jmp p_add_chr.len
 ; teks rcx jadi satu huruf berkode eax
 p_set_chr:
     mov dword [rcx + TX_LEN], 0
@@ -610,6 +623,7 @@ p_add_chr:
     push rbx
     push rsi
     CHR_LEN
+.len:
     mov rbx, rcx
     mov ecx, [rbx + TX_LEN]
     add edx, ecx
@@ -634,7 +648,31 @@ p_add_chr:
     pop rax
     jmp .put
 
-; teks rcx jadi tulisan angka eax (edx 0), bool eax (1), atau pecahan xmm0 (2)
+; kayak p_int, eax-nya tanpa minus: dari 2147483648 ke atas angka terakhirnya dicetak sendiri
+p_uint:
+    test eax, eax
+    jns .small
+    push rbx
+    push rcx
+    push rdx
+    mov ebx, eax
+    mov edx, 0xCCCCCCCD
+    mul edx
+    shr edx, 3
+    mov eax, edx
+    lea edx, [rax + rax * 4]
+    add edx, edx
+    sub ebx, edx
+    xor edx, edx
+    XCALL p_int
+    mov eax, ebx
+    pop rdx
+    pop rcx
+    pop rbx
+.small:
+    XJMP p_int
+
+; teks rcx jadi tulisan angka eax (edx 0), bool eax (1), pecahan xmm0 (2), atau uint eax (3)
 p_set_num:
     mov dword [rcx + TX_LEN], 0
 ; ditempel di belakangnya. ditulis di buffer output dulu pake yang buat nyetak, terus diambil lagi
@@ -656,8 +694,13 @@ p_add_num:
     cmp edx, 1
     jb .int
     je .bool
-    xor edx, edx
+    cmp edx, 3
+    mov edx, 0
+    je .uint
     call p_float
+    jmp .got
+.uint:
+    call p_uint
     jmp .got
 .int:
     XCALL p_int
@@ -681,6 +724,15 @@ p_give:
     jl .null
     mov dword [rcx + TX_LEN], 0
     XDATA rdx, p_buf
+    cmp eax, 65535
+    jbe .go
+    ; isi berkas yang panjang ditaruh fl_read di tempat lain
+    XDATA rdx, p_big
+    mov rdx, [rdx]
+    test rdx, rdx
+    jnz .go
+    mov eax, TX_MAX + 1
+.go:
     XJMP p_join
 .null:
     XCALL p_drop
@@ -698,7 +750,7 @@ p_str_flt:
     push rsi
     push rdi
     mov rsi, [rcx]
-    movzx edx, word [rcx + TX_LEN]
+    mov edx, [rcx + TX_LEN]
     lea rdi, [p_wide + FS_BUF]
     mov ecx, FS_MAX
     test rsi, rsi

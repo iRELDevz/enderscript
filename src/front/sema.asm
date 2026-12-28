@@ -16,8 +16,9 @@ s_variable_q db " variable '", 0
 s_array_q    db " array '", 0
 s_int_lit    db "int literal ", 0
 s_outside    db " is outside -2147483648..2147483647", 0
+s_outside_u  db " is outside 0..4294967295", 0
 s_flt_big    db "float literal is larger than 1.7976931348623157e+308", 0
-s_str_long   db "string is longer than 65535 bytes", 0
+s_str_long   db "string is longer than 16000000 bytes", 0
 s_mode1      db "unknown print mode '.", 0
 s_mode2      db "', expected '.s'", 0
 s_overflow   db "integer overflow in constant expression, the result wraps to ", 0
@@ -73,19 +74,21 @@ s_rnd_two    db "'random' needs two values, like 'random(1, 6)'", 0
 s_size_type  db "'.size' needs a str, got ", 0
 s_byte_type  db "'byte' needs a str and an int, got ", 0
 s_char_type  db "'char' needs an int, got ", 0
-s_byte_two   db "'byte' needs two values, like 'byte(text, 1)'", 0
+s_byte_two   db "'byte' needs two or three values, like 'byte(text, 1)' or 'byte(text, 1, 4)'", 0
+s_num_size   db "the number of bytes must be written as 1 to 4, or as -1 to -4 for the reverse order", 0
 s_cut_two    db "' needs two or three values, like '", 0
 s_cut_like   db "(text, 1, 5)'", 0
 s_find_like  db '(text, "a")', "'", 0
 s_cut_type   db "' needs a str and int values, got ", 0
 s_find_type  db "' needs two str values and maybe an int, got ", 0
-s_char_one   db "'char' needs one value, like 'char(65)'", 0
+s_char_one   db "'char' needs one or two values, like 'char(65)' or 'char(1000, 4)'", 0
 s_lone1      db "the result of '", 0
 s_lone2      db "' is not used", 0
 ; fungsi yang sebenernya operasi: nama, panjangnya, banyak modalnya, operasinya
 w_ops        db "random  ", 6, 2, OP_RAND, 0
              db "byte    ", 4, 2, OP_BYTE, 0
              db "char    ", 4, 1, OP_CHAR, 0
+             db "uint    ", 4, 1, OP_TOUNS, 0
              db "cut     ", 3, 3, OP_CUT, 0
              db "cutbyte ", 7, 3, OP_CUTB, 0
              db "find    ", 4, 3, OP_FIND, 0
@@ -158,6 +161,9 @@ type_name:
     lea rax, [s_tn_float]
     cmp ecx, TY_FLOAT
     je .r
+    lea rax, [s_tn_uint]
+    cmp ecx, TY_UINT
+    je .r
     lea rax, [s_tn_null]
 .r:
     ret
@@ -193,7 +199,7 @@ value_pos:
     jne .leaf
     cmp byte [rcx + V_NEG], OP_NEG
     je .neg
-    cmp byte [rcx + V_NEG], OP_BAND
+    cmp byte [rcx + V_NEG], OP_UDIV
     jae .left
     cmp byte [rcx + V_NEG], OP_TOINT
     jae .neg
@@ -248,10 +254,25 @@ FUNC check_conv, 16
     mov rcx, r13
     call check_value
     mov r14d, eax
+    cmp r12d, OP_BAND
+    jae .big_ok
+    cmp r12d, OP_TOFLT
+    je .big_ok
+    cmp r12d, OP_PACK
+    je .big_ok
+    cmp r12d, OP_TOSTR
+    je .big_ok
+    cmp r12d, OP_TOUNS
+    jne .big_no
+.big_ok:
+    and byte [r13 + V_BAD], ~VB_BIG
+.big_no:
     mov rcx, r13
     call value_finish
     cmp r12d, OP_BAND
     jae .bits
+    cmp r12d, OP_TOUNS
+    je .to_uns
     mov byte [rbx + V_BAD], VB_FAIL ; jangan digeser, jangan dibuang
     cmp r12d, OP_BYTE
     je .byte
@@ -259,8 +280,12 @@ FUNC check_conv, 16
     je .size
     cmp r12d, OP_RAND
     je .rand
+    cmp r12d, OP_NUM
+    je .num
     cmp r12d, OP_CUT
     jae .cut
+    cmp r12d, OP_PACK
+    je .pack
     cmp r12d, OP_SLEN
     je .len
     cmp r12d, OP_CHAR
@@ -290,6 +315,12 @@ FUNC check_conv, 16
     je .same
     cmp r14d, TY_INT
     jne .bad
+    test byte [r13 + V_BAD], VB_UNS
+    jz .flt
+    mov ecx, [rbx + V_DATA]
+    call un_float
+    PART rcx, eax
+    call copy_node
 .flt:
     mov eax, TY_FLOAT
     ENDF
@@ -297,8 +328,30 @@ FUNC check_conv, 16
 .same:
     mov rcx, r13
     call copy_node
+    and byte [rbx + V_BAD], ~VB_UNS
     mov eax, r14d
     ENDF
+    ; uint(x)
+.to_uns:
+    cmp r14d, TY_INT
+    jne .uns_flt
+    mov rcx, r13
+    call copy_node
+    or byte [rbx + V_BAD], VB_UNS
+    jmp .int
+.uns_flt:
+    mov byte [rbx + V_BAD], VB_FAIL | VB_UNS
+    cmp r14d, TY_FLOAT
+    je .int
+    cmp r14d, TY_STR
+    jne .bad
+    ; teks: dijadiin float dulu
+    mov dword [g_extra], 1
+    mov dword [g_fltio], 1
+    call un_dup
+    mov dword [rdx], VK_EXPR | OP_TOFLT << 8 | TY_FLOAT << 16 | VB_FAIL << 24
+    mov [rbx + V_DATA], eax
+    jmp .int
 .to_str:
     cmp r14d, TY_STR
     je .same
@@ -313,6 +366,9 @@ FUNC check_conv, 16
     je .str_bool
     cmp byte [r13 + V_KIND], VK_INT
     je .str_lit
+    test byte [r13 + V_BAD], VB_UNS
+    jz .str_run
+    mov byte [rbx + V_NEG], OP_UTOS
 .str_run:
     mov dword [g_extra], 1
     mov dword [g_join], 1
@@ -332,6 +388,8 @@ FUNC check_conv, 16
 .str_lit:
     mov rsi, [g_pool_len]
     mov ecx, [r13 + V_DATA]
+    test byte [r13 + V_BAD], VB_UNS
+    jnz .str_dec
     test ecx, ecx
     jns .str_dec
     lea rcx, [s_minus_char]
@@ -363,9 +421,20 @@ FUNC check_conv, 16
     call .right
     cmp r14d, TY_INT
     jne .bad_bits
-    mov al, [r13 + V_BAD]
-    or al, [r15 + V_BAD]
+    mov al, [r15 + V_BAD]
+    cmp r12d, OP_BSHL
+    jb .b_uns
+    and al, VB_FAIL                 ; geseran: ikut yang kiri doang
+.b_uns:
+    or al, [r13 + V_BAD]
     mov [rbx + V_BAD], al
+    and eax, VB_UNS
+    mov [L(0)], eax
+    jz .b_signed
+    cmp r12d, OP_BSHR
+    jne .b_signed
+    mov byte [rbx + V_NEG], OP_USHR
+.b_signed:
     cmp byte [r13 + V_KIND], VK_INT
     jne .int
     cmp byte [r15 + V_KIND], VK_INT
@@ -378,7 +447,12 @@ FUNC check_conv, 16
     cmp r12d, OP_BSHL
     jb .b_xor
     je .b_shl
+    cmp dword [L(0)], 0
+    jne .b_shr
     sar r10d, cl
+    jmp .b_put
+.b_shr:
+    shr r10d, cl
     jmp .b_put
 .b_and:
     and r10d, ecx
@@ -393,6 +467,8 @@ FUNC check_conv, 16
     shl r10d, cl
 .b_put:
     call set_const
+    mov eax, [L(0)]
+    or [rbx + V_BAD], al
     jmp .int
 .bad_bits:
     call msg_reset
@@ -414,6 +490,10 @@ FUNC check_conv, 16
     call check_value
     mov r14d, eax
     mov rcx, r15
+    cmp r12d, OP_BAND
+    jb .right_big
+    and byte [r15 + V_BAD], ~VB_BIG
+.right_big:
     call value_finish
     pop r12
     pop r12
@@ -432,6 +512,81 @@ FUNC check_conv, 16
     cmp dword [r15 + V_DATA], 1
     jl .char_low
     jmp .text
+    ; byte(teks, angka, banyak)
+.num:
+    lea rsi, [s_byte_type]
+    cmp r14d, TY_STR
+    jne .bad_type
+    PART rax, [rbx + V_DATA + 4]
+    mov byte [rax + V_TYPE], TY_INT
+    mov byte [rax + V_BAD], VB_FAIL
+    mov [L(0)], rax
+    PART r15, [rax + V_DATA]
+    call .right_go
+    lea rsi, [s_byte_type]
+    cmp r14d, TY_INT
+    jne .bad_type
+    cmp byte [r15 + V_KIND], VK_INT
+    jne .num_n
+    cmp dword [r15 + V_DATA], 1
+    jl .char_low
+.num_n:
+    mov rax, [L(0)]
+    PART r15, [rax + V_DATA + 4]
+    call .right_go
+    call .num_size
+    jmp .text
+    ; banyak byte di node r15: harus langsung ditulis
+.num_size:
+    cmp byte [r15 + V_KIND], VK_INT
+    jne .num_bad
+    mov eax, [r15 + V_DATA]
+    test eax, eax
+    jz .num_bad
+    add eax, 4
+    cmp eax, 8
+    ja .num_bad
+    ret
+.num_bad:
+    call msg_reset
+    lea rcx, [s_num_size]
+    call msg_addz
+    mov rcx, r15
+    call value_pos
+    lea rcx, [s_semantic]
+    call diag_error_tok
+    ; char(angka, banyak)
+.pack:
+    lea rsi, [s_char_type]
+    cmp r14d, TY_INT
+    jne .bad_type
+    call .right
+    call .num_size
+    cmp byte [r13 + V_KIND], VK_INT
+    jne .str_run
+    ; udah ketauan: jadi teks konstan. byte-bytenya disusun di node banyaknya
+    mov edx, [r15 + V_DATA]
+    mov eax, [r13 + V_DATA]
+    test edx, edx
+    jns .pack_front
+    neg edx
+    jmp .pack_put
+.pack_front:
+    mov r8d, eax
+    xor eax, eax
+    mov ecx, edx
+.pack_l:
+    shl eax, 8
+    movzx esi, r8b
+    or eax, esi
+    shr r8d, 8
+    dec ecx
+    jnz .pack_l
+.pack_put:
+    mov [r15 + V_DATA], eax
+    mov rsi, [g_pool_len]
+    lea rcx, [r15 + V_DATA]
+    jmp .str_add
     ; cut(teks, angka, angka), find(teks, teks, angka)
 .cut:
     inc dword [g_cut]
@@ -587,6 +742,9 @@ FUNC check_conv, 16
     mov ecx, TY_STR
     cmp r12d, OP_TOSTR
     je .bad_name
+    mov ecx, TY_UINT
+    cmp r12d, OP_TOUNS
+    je .bad_name
     mov ecx, TY_FLOAT
 .bad_name:
     call type_name
@@ -650,8 +808,9 @@ FUNC op_prep
     PART r12, ecx
     cmp byte [r13 + 9], 3
     je .three
-    cmp dword [r12 + V_DATA + 4], NO_EXPR
-    jne .count
+    mov r8d, [r12 + V_DATA + 4]
+    cmp r8d, NO_EXPR
+    jne .third
     mov al, [r13 + 10]
     mov byte [rbx + V_KIND], VK_EXPR
     mov [rbx + V_NEG], al
@@ -660,6 +819,16 @@ FUNC op_prep
     mov eax, [r12 + V_DATA]
     mov [rbx + V_DATA + 4], eax
     jmp .l
+    ; byte(teks, n, banyak) = OP_NUM(teks, OP_PAIR(n, banyak))
+.third:
+    cmp byte [r13 + 10], OP_BYTE
+    jne .count
+    PART r9, r8d
+    cmp dword [r9 + V_DATA + 4], NO_EXPR
+    jne .count
+    mov r8d, [r9 + V_DATA]
+    mov al, OP_NUM
+    jmp .pair_op
     ; cut(teks, a, b) = OP_CUT(teks, OP_PAIR(a, b)). modal ketiganya boleh ga ditulis: cut sampai ujung (-1),
     ; find dari depan (1). node barunya pake node modal
 .three:
@@ -675,6 +844,7 @@ FUNC op_prep
     mov r8d, ecx
 .pair:
     mov al, [r13 + 10]
+.pair_op:
     mov byte [rbx + V_KIND], VK_EXPR
     mov [rbx + V_NEG], al
     mov eax, [rdi + V_DATA]
@@ -702,7 +872,9 @@ FUNC op_prep
     ; char(n) = huruf dari null: node modalnya dipake buat null-nya
 .one:
     cmp ecx, NO_EXPR
-    jne .count
+    jne .pack
+    cmp byte [r13 + 10], OP_TOUNS
+    je .uns
     mov word [rbx + V_KIND], VK_EXPR | OP_CHAR << 8
     mov eax, [rdi + V_DATA]
     mov [rbx + V_DATA + 4], eax
@@ -710,6 +882,29 @@ FUNC op_prep
     mov dword [rdi], VK_NULL | TY_NULL << 16
     mov dword [rdi + V_DATA], 0
     mov dword [rdi + V_DATA + 4], 0
+    jmp .l
+    ; uint(x) = operasi yang kanannya angka 0, kayak int(x)
+.uns:
+    mov word [rbx + V_KIND], VK_EXPR | OP_TOUNS << 8
+    mov eax, [rdi + V_DATA]
+    mov [rbx + V_DATA], eax
+    mov [rbx + V_DATA + 4], r14d
+    mov dword [rdi], VK_INT | TY_INT << 16
+    mov dword [rdi + V_DATA], 0
+    mov dword [rdi + V_DATA + 4], 0
+    jmp .l
+    ; char(n, banyak)
+.pack:
+    cmp byte [r13 + 10], OP_TOUNS
+    je .count
+    PART r12, ecx
+    cmp dword [r12 + V_DATA + 4], NO_EXPR
+    jne .count
+    mov word [rbx + V_KIND], VK_EXPR | OP_PACK << 8
+    mov eax, [rdi + V_DATA]
+    mov [rbx + V_DATA], eax
+    mov eax, [r12 + V_DATA]
+    mov [rbx + V_DATA + 4], eax
     jmp .l
 .count:
     call msg_reset
@@ -720,6 +915,9 @@ FUNC op_prep
     je .say
     lea rcx, [s_byte_two]
     cmp byte [r13 + 10], OP_BYTE
+    je .say
+    lea rcx, [s_uint_one]
+    cmp byte [r13 + 10], OP_TOUNS
     je .say
     lea rcx, [s_char_one]
 .say:
@@ -751,8 +949,9 @@ FUNC op_prep
     movzx r8d, byte [r13 + 8]
     jmp tok_word
 
-FUNC check_expr
+FUNC check_expr, 16
     mov rbx, rcx
+    mov dword [L(0)], 0             ; VB_UNS kalo hasilnya uint
     movzx r12d, byte [rbx + V_NEG]
     mov ecx, [rbx + V_DATA]
     call node_ptr
@@ -760,6 +959,7 @@ FUNC check_expr
     mov rcx, r13
     call check_value
     mov r14d, eax
+    and byte [r13 + V_BAD], ~VB_BIG
     mov rcx, r13
     call value_finish
     cmp r14d, TY_INT
@@ -779,6 +979,7 @@ FUNC check_expr
     mov rcx, r15
     call check_value
     mov r14d, eax
+    and byte [r15 + V_BAD], ~VB_BIG
     mov rcx, r15
     call value_finish
     cmp r12d, OP_ADD
@@ -794,6 +995,10 @@ FUNC check_expr
     jne .bad_operand
     cmp byte [r13 + V_TYPE], TY_FLOAT
     je .float
+    mov al, [r13 + V_BAD]
+    or al, [r15 + V_BAD]
+    and eax, VB_UNS
+    mov [L(0)], eax
     xor esi, esi
     cmp byte [r13 + V_KIND], VK_INT
     jne .left_done
@@ -814,12 +1019,45 @@ FUNC check_expr
     cmp r12d, OP_MOD
     je .div_zero
 .no_zero_check:
+    cmp dword [L(0)], 0
+    je .signed
+    cmp r12d, OP_DIV
+    je .u_div
+    cmp r12d, OP_MOD
+    je .u_div
+.signed:
     cmp esi, 3
     je .fold
     test esi, 2
     jnz .right_const
     test esi, 1
     jnz .left_const
+    jmp .int_result
+
+    ; bagi sama sisa uint
+.u_div:
+    cmp esi, 3
+    jne .u_run
+    mov eax, r8d
+    xor edx, edx
+    div r9d
+    mov r10d, eax
+    cmp r12d, OP_DIV
+    je .fold_ok
+    mov r10d, edx
+    jmp .fold_ok
+.u_run:
+    test esi, 2
+    jz .u_op
+    cmp r9d, 1
+    jne .u_op
+    cmp r12d, OP_DIV
+    je .take_left
+    cmp byte [r13 + V_KIND], VK_VAR
+    je .make_zero
+.u_op:
+    lea eax, [r12d + OP_UDIV - OP_DIV]
+    mov [rbx + V_NEG], al
     jmp .int_result
 
 .right_const:
@@ -910,6 +1148,12 @@ FUNC check_expr
 .float:
     cmp r12d, OP_MOD
     je .float_mod
+    lea rcx, [rbx + V_DATA]
+    call un_side
+    mov r13, rax
+    lea rcx, [rbx + V_DATA + 4]
+    call un_side
+    mov r15, rax
     mov al, [r13 + V_BAD]
     or al, [r15 + V_BAD]
     cmp r12d, OP_DIV
@@ -953,6 +1197,9 @@ FUNC check_expr
 .unary:
     cmp r14d, TY_FLOAT
     je .float_neg
+    movzx eax, byte [r13 + V_BAD]
+    and eax, VB_UNS
+    mov [L(0)], eax
     cmp byte [r13 + V_KIND], VK_INT
     jne .int_result
     mov r10d, [r13 + V_DATA]
@@ -998,6 +1245,8 @@ FUNC check_expr
     sub r10d, r8d
     jno .fold_ok
 .wrap:
+    cmp dword [L(0)], 0
+    jne .fold_ok                    ; uint emang muter
     push r10
     push r10
     call msg_reset
@@ -1039,6 +1288,8 @@ FUNC check_expr
 .set_fail:
     mov [rbx + V_BAD], al
 .no_fail:
+    mov eax, [L(0)]
+    or [rbx + V_BAD], al
     mov eax, TY_INT
     ENDF
 
@@ -1461,17 +1712,18 @@ FUNC check_value
     movzx ecx, byte [rax + r9]
     sub ecx, '0'
     inc r9
-    ; di atas ini pasti udah lewat 2147483648, tapi belum lewat 32-bit
-    cmp r8d, 214748365
+    cmp r8d, 429496729
     ja .int_bad
     imul r8d, r8d, 10
     add r8d, ecx
+    cmp r8d, ecx
+    jb .int_bad
     jmp .digit
 .digits_done:
     cmp byte [rbx + V_NEG], 0
     jne .int_neg
     cmp r8d, 0x7FFFFFFF
-    ja .int_bad
+    ja .int_big
     mov [rbx + V_DATA], r8d
     jmp .done
 .int_neg:
@@ -1479,6 +1731,13 @@ FUNC check_value
     ja .int_bad
     neg r8d
     mov [rbx + V_DATA], r8d
+    jmp .done
+    ; muat di uint
+.int_big:
+    cmp dword [g_uint], 0
+    je .int_bad
+    mov [rbx + V_DATA], r8d
+    mov byte [rbx + V_BAD], VB_UNS | VB_BIG
     jmp .done
 .int_bad:
     mov byte [rbx + V_BAD], VB_LIT
@@ -1587,7 +1846,7 @@ FUNC check_value
     add [g_pool_len], r15
     mov [rbx + V_DATA], r13d
     mov [rbx + V_DATA + 4], r15d
-    cmp r15, 65535
+    cmp r15, TX_MAX
     jbe .done
     mov byte [rbx + V_BAD], VB_LIT
     jmp .done
@@ -1606,6 +1865,8 @@ FUNC check_value
     jmp err_need_index
 .var_scalar:
     movzx r12d, word [rax + VR_TYPE]
+    mov al, [rax + VR_UNS]
+    mov [rbx + V_BAD], al
     jmp .done
 .elem:
     mov ecx, [rbx + V_TOK]
@@ -1644,9 +1905,13 @@ FUNC check_value
     mov r8d, [rbx + V_TOK]
     call check_index
     mov [rbx + V_DATA], r13d
+    VARP rax, r13d
+    mov al, [rax + VR_UNS]
     cmp byte [r14 + V_KIND], VK_INT
-    je .done
-    mov byte [rbx + V_BAD], VB_FAIL
+    je .elem_put
+    or al, VB_FAIL
+.elem_put:
+    mov [rbx + V_BAD], al
     jmp .done
 .len:
     movzx r14d, byte [rbx + V_BAD]
@@ -1725,7 +1990,7 @@ FUNC check_value
 
 FUNC value_finish
     mov rbx, rcx
-    test byte [rbx + V_BAD], VB_LIT
+    test byte [rbx + V_BAD], VB_LIT | VB_BIG
     jz .ok
     call msg_reset
     lea rcx, [s_flt_big]
@@ -1743,6 +2008,15 @@ FUNC value_finish
     mov ecx, [rbx + V_TOK]
     call msg_tok
     lea rcx, [s_outside]
+    cmp dword [g_uint], 0
+    je .range
+    mov al, [rbx + V_BAD]
+    and al, VB_BIG
+    or al, [rbx + V_NEG]
+    test al, al
+    jnz .range
+    lea rcx, [s_outside_u]
+.range:
     call msg_addz
     jmp .err
 .str:
@@ -1773,9 +2047,26 @@ FUNC check_assign
     jmp .bad
 .int:
     cmp r12d, TY_FLOAT
-    je .ok
+    jne .bad
+    mov rcx, rbx
+    call value_finish
+    mov rcx, rbx
+    call un_here
+    ENDF
 .bad:
     mov r14d, eax
+    test byte [rbx + V_BAD], VB_UNS
+    jz .bad_dst
+    mov r14d, TY_UINT
+.bad_dst:
+    cmp r12d, TY_INT
+    jne .bad_say
+    mov ecx, r13d
+    call un_dst
+    test eax, eax
+    jz .bad_say
+    mov r12d, TY_UINT
+.bad_say:
     call msg_reset
     lea rcx, [s_cannot]
     call msg_addz
@@ -1804,6 +2095,14 @@ FUNC check_assign
     lea rcx, [s_type]
     call diag_error_tok
 .ok:
+    test byte [rbx + V_BAD], VB_BIG
+    jz .fin
+    mov ecx, r13d
+    call un_dst
+    test eax, eax
+    jz .fin
+    and byte [rbx + V_BAD], ~VB_BIG
+.fin:
     mov rcx, rbx
     call value_finish
     ENDF
@@ -1850,6 +2149,7 @@ FUNC sema
     mov qword [g_vars_size], 0
 
     call rand_prep
+    call un_prep
     cmp qword [g_nfn], 0
     je .main
     call fn_prep
@@ -2040,6 +2340,10 @@ FUNC sema
     mov rbx, rcx
     call check_value
     mov r15d, eax
+    test dword [r14 + FN_FLAG], FF_UNS
+    jz .ret_fin
+    and byte [rbx + V_BAD], ~VB_BIG
+.ret_fin:
     mov rcx, rbx
     call value_finish
     mov ecx, [r14 + FN_TYPE]
@@ -2059,7 +2363,11 @@ FUNC sema
     jmp .jump_stmt
 .ret_int:
     cmp ecx, TY_FLOAT
-    je .ret_ok
+    jne .ret_bad
+    mov rcx, rbx
+    call un_here
+    mov ecx, TY_FLOAT
+    jmp .ret_ok
 .ret_bad:
     call msg_reset
     lea rcx, [s_cant_ret]
@@ -2116,8 +2424,11 @@ FUNC sema
     call check_index
 .input_type:
     movzx eax, word [rbx + VR_TYPE]
+    cmp byte [rbx + VR_UNS], 0
+    jne .input_flt                  ; uint dibaca lewat float
     cmp eax, TY_FLOAT
     jne .input_kind
+.input_flt:
     mov dword [g_fltio], 1
 .input_kind:
     cmp eax, TY_BOOL
@@ -2163,6 +2474,8 @@ FUNC sema
     movzx ecx, word [r12 + S_MODE]
     cmp eax, ecx
     jne .redecl_type
+    call .same_uns
+    jne .redecl_type
     call msg_reset
     lea rcx, [s_var_q]
     call msg_addz
@@ -2171,7 +2484,8 @@ FUNC sema
     lea rcx, [s_already_at]
     call msg_addz
     mov ecx, [rbx + VR_LINE]
-    call msg_addu
+    mov edx, [r12 + S_TOK]
+    call msg_line
     lea rcx, [s_latest]
     call msg_addz
     mov ecx, [r12 + S_TOK]
@@ -2194,6 +2508,9 @@ FUNC sema
     movzx edx, word [r12 + S_MODE]
     call var_insert
     mov r14d, eax
+    mov ecx, eax
+    mov edx, [r12 + S_TOK]
+    call un_mark
 .decl_known:
     mov [r12 + S_VAR], r14d
     mov ecx, [r12 + S_TOK]
@@ -2204,8 +2521,20 @@ FUNC sema
     mov [rcx + VR_LINE], eax
     jmp .next
 
+    ; deklarasi statement r12 sama variabel rbx sama-sama uint, atau sama-sama bukan? z kalo iya
+.same_uns:
+    mov ecx, [r12 + S_TOK]
+    call un_decl
+    shl eax, 2
+    cmp al, [rbx + VR_UNS]
+    ret
+
 .redecl_type:
     mov r15d, eax
+    cmp byte [rbx + VR_UNS], 0
+    je .redecl_say
+    mov r15d, TY_UINT
+.redecl_say:
     call msg_reset
     lea rcx, [s_var_q]
     call msg_addz
@@ -2221,6 +2550,9 @@ FUNC sema
     je .redecl_msg
     lea rcx, [s_a_float]
     cmp r15d, TY_FLOAT
+    je .redecl_msg
+    lea rcx, [s_a_uint]
+    cmp r15d, TY_UINT
     je .redecl_msg
     lea rcx, [s_a_bool]
 .redecl_msg:
@@ -2239,11 +2571,14 @@ FUNC sema
     je .undeclared_in_block
     shl rax, 5
     add rax, [g_vars]
+    mov rbx, rax
     cmp dword [rax + VR_ALEN], 0
     movzx eax, word [rax + VR_TYPE]
     jne .redecl_arr_type
     movzx ecx, word [r12 + S_MODE]
     cmp eax, ecx
+    jne .decl_top
+    call .same_uns
     jne .decl_top
     mov word [r12 + S_KIND], SK_ASSIGN
     jmp .assign
@@ -2341,6 +2676,9 @@ FUNC sema
     je .redecl_type
     cmp ax, [r12 + S_MODE]
     jne .redecl_arr_type
+    call .same_uns
+    movzx eax, word [rbx + VR_TYPE]
+    jne .redecl_arr_type
     cmp [rbx + VR_ALEN], r15d
     jne .ad_len_diff
     call msg_reset
@@ -2351,7 +2689,8 @@ FUNC sema
     lea rcx, [s_already_at]
     call msg_addz
     mov ecx, [rbx + VR_LINE]
-    call msg_addu
+    mov edx, [r12 + S_TOK]
+    call msg_line
     lea rcx, [s_latest]
     call msg_addz
     mov ecx, [r12 + S_TOK]
@@ -2389,8 +2728,10 @@ FUNC sema
     movzx edx, word [r12 + S_MODE]
     call var_insert
     mov r14d, eax
-    shl rax, 5
-    add rax, [g_vars]
+    mov ecx, eax
+    mov edx, [r12 + S_TOK]
+    call un_mark
+    VARP rax, r14d
     mov [rax + VR_ALEN], r15d
     movzx ecx, word [r12 + S_MODE]
     call elem_size
@@ -2452,6 +2793,10 @@ FUNC sema
 
 .redecl_arr_type:
     mov r15d, eax
+    cmp byte [rbx + VR_UNS], 0
+    je .redecl_arr_say
+    mov r15d, TY_UINT
+.redecl_arr_say:
     call msg_reset
     lea rcx, [s_var_q]
     call msg_addz
@@ -2712,12 +3057,23 @@ FUNC sema
     mov rcx, rbx
     call check_value
     mov edi, eax
+    and byte [rbx + V_BAD], ~VB_BIG
     mov rcx, rbx
     call value_finish
     cmp edi, TY_FLOAT
     jne .part_kind
     mov dword [g_fltio], 1
 .part_kind:
+    cmp edi, TY_INT
+    jne .part_sort
+    test byte [rbx + V_BAD], VB_UNS
+    jz .part_sort
+    cmp byte [rbx + V_KIND], VK_INT
+    je .part_sort
+    mov rcx, rbx
+    call un_text
+    mov edi, TY_STR
+.part_sort:
     movzx eax, byte [rbx + V_KIND]
     mov ecx, PK_ELEM
     cmp eax, VK_ELEM
@@ -2757,6 +3113,8 @@ FUNC sema
     jmp .part_text
 .part_int:
     mov eax, [rbx + V_DATA]
+    test byte [rbx + V_BAD], VB_UNS
+    jnz .part_int_pos
     test eax, eax
     jns .part_int_pos
     lea rcx, [s_minus_char]
@@ -2867,6 +3225,7 @@ FUNC sema
 .finish:
     cmp qword [g_nfn], 0
     jne .fns
+    call un_done
     call lp_fold
     jmp .r
 .fns:
@@ -2877,6 +3236,7 @@ FUNC sema
     STMT r13, [rax + S_PIECES]
     jmp .start
 .graph:
+    call un_done
     call fn_graph
     call fn_spare
 .r:
@@ -3280,6 +3640,7 @@ FUNC check_cond
     mov rcx, r13
     call check_value
     mov r14d, eax
+    and byte [r13 + V_BAD], ~VB_BIG
     mov rcx, r13
     call value_finish
     cmp r14d, TY_BOOL
@@ -3294,6 +3655,7 @@ FUNC check_cond
     mov rcx, r15
     call check_value
     mov esi, eax
+    and byte [r15 + V_BAD], ~VB_BIG
     mov rcx, r15
     call value_finish
     mov qword [sm_chr], 0
@@ -3350,6 +3712,12 @@ FUNC check_cond
     jmp .bad_compare
     ; int lawan float: dibandingin sebagai float
 .float:
+    lea rcx, [rbx + V_DATA]
+    call un_side
+    mov r13, rax
+    lea rcx, [rbx + V_DATA + 4]
+    call un_side
+    mov r15, rax
     cmp r12d, CMP_LT
     jb .float_type
     mov eax, edi
@@ -3370,6 +3738,19 @@ FUNC check_cond
 .left_num:
     cmp esi, TY_INT
     jne .bad_ordered_right
+    mov al, [r13 + V_BAD]
+    or al, [r15 + V_BAD]
+    test al, VB_UNS
+    jz .types_ok
+    ; salah satunya uint: dua-duanya digeser biar bisa dibandingin sebagai int
+    mov ecx, [rbx + V_DATA]
+    call un_flip
+    mov [rbx + V_DATA], eax
+    PART r13, eax
+    mov ecx, [rbx + V_DATA + 4]
+    call un_flip
+    mov [rbx + V_DATA + 4], eax
+    PART r15, eax
 .types_ok:
     mov eax, r14d
     cmp eax, TY_NULL
@@ -3718,6 +4099,9 @@ type_desc:
     lea rax, [s_a_flt_arr]
     cmp ecx, TY_FLOAT
     je .r
+    lea rax, [s_a_uint_arr]
+    cmp ecx, TY_UINT
+    je .r
     lea rax, [s_a_bool_arr]
 .r:
     ret
@@ -3752,10 +4136,30 @@ err_need_index:
     call msg_tok
     lea rcx, [s_need_idx]
     call msg_addz
+    ; kolomnya type: nomornya di belakang nama type-nya
     mov ecx, ebx
-    call msg_tok
+    call tok_span
+    mov rsi, rcx
+    mov edi, edx
+    xor edx, edx
+.dot:
+    cmp edx, edi
+    jae .name
+    cmp byte [rsi + rdx], '.'
+    je .name
+    inc edx
+    jmp .dot
+.name:
+    mov r12d, edx
+    mov rcx, rsi
+    call msg_add
     lea rcx, [s_idx_one]
     call msg_addz
+    mov rcx, rsi
+    add rcx, r12
+    mov edx, edi
+    sub edx, r12d
+    call msg_add
     lea rcx, [s_semantic]
     mov edx, ebx
     call diag_error_tok

@@ -591,6 +591,33 @@ c_chr_slow:
     pop r12
     ret
 
+; register ecx isinya angka beberapa byte (edx = NB_*): dibalik urutannya, kecuali yang NB_REV
+c_turn:
+    test edx, NB_REV
+    jnz .r
+    push rcx
+    push rdx
+    mov eax, ecx
+    shl eax, 5
+    or eax, ecx
+    or eax, 0x5AC00800              ; rev
+    call o4
+    pop rdx
+    pop rcx
+    and edx, NB_N
+    mov eax, 4
+    sub eax, edx
+    test eax, eax
+    jz .r
+    shl eax, 19
+    or eax, 0x53007C00              ; lsr
+    or eax, ecx
+    shl ecx, 5
+    or eax, ecx
+    jmp o4
+.r:
+    ret
+
 ; kosongin buffer output
 c_flush:
     RT p_flush
@@ -1637,16 +1664,49 @@ FUNC c_value, 16
     mov r8d, 3
     mov eax, 0xF9400000
     call mem_abs
-    test r15d, r15d
-    jnz .chr_load
-    mov eax, 0xD100054A             ; sub x10, x10, 1
+    ; beberapa byte: b itu yang terakhir. di belakang teks selalu ada yang boleh dibaca
+    movzx eax, byte [rbx + N_AUX + 1]
+    and eax, NB_N
+    jz_ eax, .chr_base
+    dec eax
+.chr_base:
+    cmp r15d, 1
+    je .chr_sub
+    inc eax
+.chr_sub:
+    test eax, eax
+    jz .chr_load
+    shl eax, 10
+    or eax, 0xD100014A              ; sub x10, x10, ?
     call o4
 .chr_load:
+    movzx r15d, byte [rbx + N_AUX + 1]
+    mov ecx, 0x38604940             ; ldrb w?, [x10, w?, uxtw]
+    test r15d, r15d
+    jz .chr_ld
+    mov ecx, 0x78604940             ; ldrh
+    cmp r15d, NB_REV | 2
+    je .chr_ld
+    mov ecx, 0xB8604940             ; ldr
+.chr_ld:
     mov eax, r14d
     shl eax, 16
-    or eax, 0x38604940              ; ldrb w?, [x10, w?, uxtw]
+    or eax, ecx
     or eax, r12d
     call o4
+    test r15d, r15d
+    jz .chr_done
+    mov ecx, r12d
+    mov edx, r15d
+    call c_turn
+    cmp r15d, NB_REV | 3
+    jne .chr_done
+    mov eax, r12d
+    shl eax, 5
+    or eax, r12d
+    or eax, 0x12005C00              ; and w?, w?, 0xFFFFFF
+    call o4
+.chr_done:
     mov ecx, r13d
     call put_label
     jmp .store
@@ -1658,7 +1718,7 @@ FUNC c_value, 16
     je .at
     cmp eax, SQ_CHAR
     je .chr
-    cmp eax, SQ_CHARF
+    cmp al, SQ_CHARF
     je .chr_fast
     mov ecx, esi
     mov edx, [rbx + N_C]
@@ -1876,7 +1936,7 @@ FUNC c_value, 16
 .find:
     movzx r14d, byte [rbx + N_AUX + 1]
     mov ecx, r14d
-    shl ecx, 16
+    shl ecx, 24
     mov r15d, [rbx + N_D]
     test r14d, SF_LIT
     jz .find_word
@@ -1908,7 +1968,7 @@ FUNC c_value, 16
     RTC p_find
     jmp .from_out
 .blen:
-    mov eax, 0x79401149             ; ldrh w9, [x10, 8]
+    mov eax, 0xB9400949             ; ldr w9, [x10, 8]
     call o4
     jmp .from_out
 .flat:
@@ -1938,8 +1998,13 @@ FUNC c_value, 16
 
     ; geser: lslv / asrv
 .sh_var:
+    cmp word [rbx + N_AUX], SH_DIV
+    jae .udiv
     mov r14d, 0x1AC02000
     cmp word [rbx + N_AUX], SH_L
+    je .rrr
+    mov r14d, 0x1AC02400            ; lsrv
+    cmp word [rbx + N_AUX], SH_U
     je .rrr
     mov r14d, 0x1AC02800
     jmp .rrr
@@ -1984,6 +2049,22 @@ FUNC c_value, 16
     mov ecx, r12d
     mov edx, X17
     call mov_rr
+    jmp .store
+
+    ; bagi tanpa tanda
+.udiv:
+    mov ecx, esi
+    mov edx, SCRATCH
+    call reg_of
+    mov r14d, eax
+    mov ecx, edi
+    mov edx, X17
+    call reg_of
+    mov r15d, eax
+    mov edi, 0x1AC00800
+    cmp word [rbx + N_AUX], SH_DIV
+    jne .mod
+    RRR edi, r12d, r14d, r15d
     jmp .store
 
 .div:
@@ -2860,7 +2941,12 @@ FUNC c_effect, 16
     mov edx, esi
     call mov_rn
     call .pi_tail
+    cmp word [rbx + N_AUX], 1
+    je .pi_uns
     RT p_int
+    jmp .r
+.pi_uns:
+    RTX p_uint
     jmp .r
 .pi_tail:
     mov ecx, 10
@@ -3019,6 +3105,8 @@ FUNC c_effect, 16
     mov r8d, 10
     call str_addr
     call .line
+    cmp r13d, 0x100
+    jae .sn_pack
     mov edx, r13d
     and edx, 7
     cmp edx, SA_CHAR
@@ -3040,6 +3128,35 @@ FUNC c_effect, 16
     jmp .r
 .sn_cset:
     RTX p_set_chr
+    jmp .r
+.sn_pack:
+    mov eax, r13d
+    and eax, 7
+    cmp eax, SA_INT
+    jne .sn_bytes
+    mov ecx, 11
+    mov edx, 3
+    call mov_ri
+    test r13d, SA_SET
+    jnz .sn_set
+    RTX p_add_num
+    jmp .r
+.sn_bytes:
+    mov ecx, 9
+    mov edx, r13d
+    shr edx, 8
+    call c_turn
+    mov edx, r13d
+    shr edx, 8
+    and edx, NB_N
+    mov ecx, 11
+    call mov_ri
+    test r13d, SA_SET
+    jnz .sn_pset
+    RTX p_add_pack
+    jmp .r
+.sn_pset:
+    RTX p_set_pack
     jmp .r
 .stradd:
     movzx eax, word [rbx + N_AUX]
@@ -3574,6 +3691,105 @@ FUNC c_tail
     lea rcx, [p_fail]
     mov eax, 0x14000000
     call c_rel
+.r:
+    ENDF
+
+%define W_CALL 4                 ; macro call mulai di byte keberapa
+; programnya dari beberapa berkas (use>>): baris di pesan errornya dipisah lagi jadi baris sama berkas.
+; daftarnya: teks " of nama" di mana, sama panjangnya
+FUNC c_where
+    cmp dword [us_nseg], 0
+    je .r
+    mov rdi, [o_ptr]
+.pad:
+    test edi, 15
+    jz .even
+    mov byte [rdi], 0
+    inc rdi
+    jmp .pad
+.even:
+    mov r12, rdi                    ; daftarnya
+    mov r13d, [us_nfile]
+    lea rdi, [rdi + r13 * 8]
+    xor esi, esi
+.l:
+    mov rax, rdi
+    sub rax, r12
+    mov [r12 + rsi * 8], eax
+    mov r14, rdi
+    test esi, esi                   ; berkas utamanya ga usah disebut
+    jz .nl
+    lea rcx, [rdi + 1024]
+    cmp rcx, [o_lim]
+    ja too_large
+    mov rcx, rdi
+    lea rdx, [s_us_of]
+    mov r8d, 4
+    call mem_copy
+    mov rdi, rax
+    mov ecx, esi
+    USP rcx, ecx
+    mov rbx, [rcx + US_NAME]
+    mov rcx, rbx
+    call zlen
+    mov ecx, 900                    ; namanya kepanjangan: dipotong aja
+    cmp eax, ecx
+    jbe .fits
+    mov eax, ecx
+.fits:
+    mov r8d, eax
+    mov rcx, rdi
+    mov rdx, rbx
+    call mem_copy
+    mov rdi, rax
+.nl:
+    mov rcx, rdi
+    lea rdx, [s_crlf]
+    mov r8d, NL_LEN
+    call mem_copy
+    mov rdi, rax
+    sub rax, r14
+    mov [r12 + rsi * 8 + 4], eax
+    inc esi
+    cmp esi, r13d
+    jb .l
+    add rdi, 31                     ; p_text baca kelebihan 15 byte
+    and rdi, -16
+    mov [o_ptr], rdi
+    sub r12, [g_image]
+    add r12d, IMG_VA
+    mov eax, 0x53007D33 | US_BITS << 16   ; lsr w19, w9, US_BITS
+    call o4
+    mov eax, 0x12000129 | (US_BITS - 1) << 10   ; and w9, w9, US_MASK
+    call o4
+    ; angkanya dulu: sambungan p_int paling panjang 16 huruf, nama berkas bisa lebih
+    mov eax, 0x5280000B             ; mov w11, 0
+    call o4
+    mov eax, 0xF81F8F9E             ; str x30, [x28, -8]!
+    call o4
+    RT p_int
+    mov eax, 0xF840879E             ; ldr x30, [x28], 8
+    call o4
+    mov ecx, 20
+    mov edx, r12d
+    call adr_to
+    mov eax, 0x8B130E95             ; add x21, x20, x19, lsl 3
+    call o4
+    mov eax, 0x29402EAA             ; ldp w10, w11, [x21]
+    call o4
+    mov eax, 0x8B14014A             ; add x10, x10, x20
+    call o4
+    lea rcx, [p_text]
+    mov eax, 0x14000000
+    call c_rel
+    mov rbx, [g_image]
+    sub edi, ebx
+    mov eax, edi
+    sub eax, p_fail_line + W_CALL - tp_start
+    sar eax, 2
+    and eax, 0x3FFFFFF
+    or eax, 0x94000000
+    HPUT p_fail_line + W_CALL, eax
 .r:
     ENDF
 

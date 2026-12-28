@@ -27,6 +27,9 @@ fl_off   equ PNS(0x130)
 fl_src   equ PNS(0x138)
 fl_ov    equ PNS(0x140)
 fl_ts    equ PNS(0x160)
+fl_more  equ PNS(0x170)         ; sisa yang belum kebagian di p_buf, -1 = bacanya udah pindah ke fl_big
+%define S_BIG S_NET + 0x178         ; tempat isi berkas yang panjang, 0 = belum dibikin
+fl_big   equ PST(S_BIG)
 fl_name  equ PNS(0x180)
 
 %ifdef OS_WINDOWS
@@ -296,19 +299,35 @@ PNF fl_read
     mov edx, [nw_arg + 24]
     cmp edx, 0
     jl .all
-    cmp edx, 65535
+    cmp edx, TX_MAX
     jle .size
-    mov edx, 65535
+    mov edx, TX_MAX
     jmp .size
 .all:
-    mov edx, 65536
+    mov edx, TX_MAX + 1
 .size:
-    mov [fl_left], edx
     lea rax, [p_buf]
     mov [fl_src], rax
+    mov eax, edx
+    cmp edx, 65535
+    jbe .first
+    mov edx, 65535
+.first:
+    mov [fl_left], edx
+    sub eax, edx
+    mov [fl_more], eax
 .l:
     cmp dword [fl_left], 0
-    je .done
+    jne .go
+    mov eax, [fl_more]
+    cmp eax, 0
+    jle .done
+    mov [fl_left], eax
+    mov dword [fl_more], -1
+    call fl_wide
+    test eax, eax
+    jz .null
+.go:
 %ifdef OS_WINDOWS
     call fl_place
     WIN ReadFile, [fl_h], [fl_src], [fl_left], &[fl_n], &[fl_ov]
@@ -331,12 +350,49 @@ PNF fl_read
 .done:
     mov rax, [fl_src]
     lea rcx, [p_buf]
+    cmp dword [fl_more], 0
+    jge .near
+    mov rcx, [fl_big]
+.near:
     sub rax, rcx
-    cmp eax, 65535
+    cmp eax, TX_MAX
     ja .null
     PNR
 .null:
     mov eax, -1
+    PNR
+
+; 65535 byte pertamanya disalin dari p_buf ke fl_big, lanjutannya langsung ke situ. eax = 0 kalo memorinya abis
+PNF fl_wide
+    mov rax, [fl_big]
+    test rax, rax
+    jnz .has
+%ifdef OS_WINDOWS
+    WIN VirtualAlloc, 0, TX_MAX + 64, 0x3000, 4
+    test rax, rax
+    jz .no
+%else
+    SYS mmap, 0, TX_MAX + 64, 3, 0x22, -1, 0
+    cmp rax, -4096
+    ja .no
+%endif
+    mov [fl_big], rax
+.has:
+    mov rdx, rax
+    add rax, 65535
+    mov [fl_src], rax
+    lea rcx, [p_buf]
+    mov eax, 65536 / 64
+.c:
+    COPY64 rdx, rcx
+    add rdx, 64
+    add rcx, 64
+    dec eax
+    jnz .c
+    mov eax, 1
+    PNR
+.no:
+    xor eax, eax
     PNR
 
 ; isi di modal kedua ditulis semua -> eax = 0 kalo gagal

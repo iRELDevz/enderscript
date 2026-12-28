@@ -201,7 +201,7 @@ p_seed   equ PST(240)           ; isi pengacak angka
 %define S_CURK 124              ; huruf ke berapa (dari nol) yang terakhir diambil p_chr_c,
 %define S_CURP 236              ; byte ke berapa,
 %define S_CUR  248              ; di isi teks yang mana
-p_free   equ PST(128)           ; tempat teks yang kosong, satu daftar tiap kelas (sampai 232)
+p_free   equ PST(0x10140)       ; tempat teks yang kosong, satu daftar tiap kelas (20 biji)
 p_count  equ PST(S_COUNT)
 p_out    equ PST(0x100)
 p_rd     equ PST(0x10200)
@@ -210,6 +210,8 @@ p_wide   equ PST(0x20300)       ; teks utf-16 buat konsol windows
 p_buf    equ PST(S_BUF)            ; teks dari kode luar, sebelum disalin (64 KB)
 %define S_TC  0x460C0            ; punya cut.asm
 p_tc     equ PST(S_TC)
+p_new    equ PST(0x460F0)       ; hasil p_map
+p_big    equ PST(0x46278)       ; sama kayak fl_big
 %define S_NET 0x46100            ; punya net.asm
 p_stack  equ PST(STK_TOP)
 %ifdef CPU_X86
@@ -289,7 +291,7 @@ pt_divz  db "runtime error: division by zero on line "
 pt_divz_len equ $ - pt_divz
 pt_index db "runtime error: array index out of range on line "
 pt_index_len equ $ - pt_index
-pt_wide  db "runtime error: text is longer than 65535 bytes on line "
+pt_wide  db "runtime error: text is longer than 16000000 bytes on line "
 pt_wide_len equ $ - pt_wide
 pt_big   db "runtime error: out of memory on line "
 pt_big_len equ $ - pt_big
@@ -610,7 +612,8 @@ p_fail:
     pop rax
     mov edx, NL_LEN
     lea rcx, [pc_nl]
-    call p_int
+p_fail_line:
+    call p_int                      ; use>>: dituker ke c_where
 %ifdef OS_WINDOWS
     and rsp, -16
     sub rsp, 64
@@ -785,7 +788,7 @@ p_bool:
 
 ; rcx = alamat variabel teks (pointer, panjang)
 p_str:
-    movzx edx, word [rcx + 8]
+    mov edx, [rcx + 8]
     mov rcx, [rcx]
     test rcx, rcx
     jnz p_text
@@ -796,7 +799,7 @@ p_str:
 ; rcx = alamat teks a, rdx = alamat teks b -> eax = 1 kalo sama
 p_str_eq:
     push rbx
-    movzx eax, word [rdx + 8]
+    mov eax, [rdx + 8]
     mov rdx, [rdx]
     test rdx, rdx
     jnz p_eq
@@ -808,7 +811,7 @@ p_str_eq:
 p_str_lit:
     push rbx
 p_eq:
-    movzx ebx, word [rcx + 8]
+    mov ebx, [rcx + 8]
     mov rcx, [rcx]
     test rcx, rcx
     jz p_eq_no
@@ -927,22 +930,32 @@ p_read_line:
     pop rbx
     ret
 
-; tempat baru buat teks input
+; tempat baru buat teks input. rdi rusak
 p_chunk:
+    push rax
+    mov edi, IN_CHUNK
+    call p_map
+    mov [p_inpos], rax
+    add rax, rdi
+    mov [p_inend], rax
+    pop rax
+    ret
+
+; rax = rdi byte baru dari OS
+p_map:
     OS_SAVE
 %ifdef OS_WINDOWS
-    WIN VirtualAlloc, 0, IN_CHUNK, 0x3000, 4
+    WIN VirtualAlloc, 0, rdi, 0x3000, 4
     test rax, rax
     jz .full
 %else
-    SYS mmap, 0, IN_CHUNK, 3, 0x22, -1, 0
+    SYS mmap, 0, rdi, 3, 0x22, -1, 0
     cmp rax, -4096
     ja .full
 %endif
-    mov [p_inpos], rax
-    add rax, IN_CHUNK
-    mov [p_inend], rax
+    mov [p_new], rax
     OS_LOAD
+    mov rax, [p_new]
     ret
 .full:
     mov edx, [p_line]
@@ -1300,7 +1313,13 @@ p_room:
     mov [rbx + TX_OWN], edx
     pop rdi
     ret
+.big:
+    mov edi, edx
+    call p_map
+    jmp .got
 .fresh:
+    cmp edx, IN_CHUNK / 4
+    ja .big
     mov rax, [p_inpos]
     add rax, 31
     and rax, -32
@@ -1454,15 +1473,18 @@ p_repeat:
     cmp ecx, 0
     jle p_join.r
     mov rsi, rdx
-    ; totalnya. dua-duanya di bawah 65536 jadi muat 32 bit
+    ; totalnya
     mov edx, eax
     test eax, eax
     jz .total
-    cmp ecx, TX_MAX
+    push rax
+    mul ecx
+    test edx, edx
+    jnz p_need_room.long
+    cmp eax, TX_MAX
     ja p_need_room.long
-    imul edx, ecx
-    cmp edx, TX_MAX
-    ja p_need_room.long
+    mov edx, eax
+    pop rax
 .total:
     push rdx
     push rax

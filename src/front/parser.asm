@@ -4,7 +4,7 @@ s_exp_stmt    db "expected statement", 0
 s_exp_eol     db "expected end of line", 0
 s_exp_type    db "expected type after '.'", 0
 s_unk_type1   db "unknown type '", 0
-s_unk_type2   db "', expected int, float, str, or bool", 0
+s_unk_type2   db "', expected int, uint, float, str, or bool", 0
 s_exp_eq_type db "expected '=' after variable type", 0
 s_exp_declare db "expected '=' and a type, like 'declare.name = str'", 0
 s_exp_dname   db "expected a variable name after 'declare.'", 0
@@ -202,6 +202,10 @@ FUNC parse
     mov rcx, [g_ntok]
     add rcx, 2
     shl rcx, 5
+    cmp dword [g_uint], 0
+    je .parts
+    lea rcx, [rcx + rcx * 2]        ; node penggantinya, front/uint.asm
+.parts:
     call mem_alloc
     mov [g_parts], rax
     mov rcx, [g_ntok]
