@@ -32,6 +32,11 @@ function Normalize-Text([string]$Text) {
     return $Text.Replace("`r`n", "`n")
 }
 
+# -eq sama -ceq ngelewatin byte nol, jadi teksnya dibandingin apa adanya
+function Test-Same([string]$A, [string]$B) {
+    return [string]::Equals($A, $B)
+}
+
 function Show-Text([string]$Text) {
     if ($Text -eq '') { return '<empty>' }
     return $Text
@@ -126,7 +131,7 @@ foreach ($f in Get-Cases 'check\err' '*.es') {
     }
     $expected = $expectText.Trim()
     $actualFirst = ((Normalize-Text $r.Stderr) -split "`n")[0].Trim()
-    $ok = ($r.ExitCode -eq 1 -and $actualFirst -eq $expected)
+    $ok = ($r.ExitCode -eq 1 -and (Test-Same $actualFirst $expected))
     Write-Result $label $ok @(
         ('expected: exit 1, first stderr line: ' + $expected),
         ('actual: exit ' + $r.ExitCode + ', first stderr line: ' + (Show-Text $actualFirst))
@@ -145,7 +150,7 @@ foreach ($f in Get-Cases 'check\warn' '*.es') {
     }
     $expected = (Normalize-Text $expectText).Trim()
     $actual = (Normalize-Text $r.Stderr).Trim()
-    $ok = ($r.ExitCode -eq 0 -and $actual -eq $expected)
+    $ok = ($r.ExitCode -eq 0 -and (Test-Same $actual $expected))
     Write-Result $label $ok @(
         ('expected: exit 0, stderr:' + "`n" + (Show-Text $expected)),
         ('actual: exit ' + $r.ExitCode + ', stderr:' + "`n" + (Show-Text $actual))
@@ -183,7 +188,7 @@ foreach ($f in $runCases) {
     $r = Invoke-Native $compiler @($f.Name) $f.DirectoryName $inBytes
     $expected = Normalize-Text $expectedOut
     $actual = Normalize-Text $r.Stdout
-    $ok = ($r.ExitCode -eq 0 -and $actual -eq $expected)
+    $ok = ($r.ExitCode -eq 0 -and (Test-Same $actual $expected))
     Write-Result $label $ok @(
         ('expected: exit 0, stdout:' + "`n" + (Show-Text $expected)),
         ('actual: exit ' + $r.ExitCode + ', stdout:' + "`n" + (Show-Text $actual))
@@ -206,7 +211,7 @@ foreach ($f in (Get-Cases 'fail' '*.es')) {
     $actualErr = ((Normalize-Text $r.Stderr) -split "`n")[0].Trim()
     $expectedOut = Normalize-Text $expectOut
     $actualOut = Normalize-Text $r.Stdout
-    $ok = ($r.ExitCode -eq 1 -and $actualErr -eq $expected -and $actualOut -eq $expectedOut)
+    $ok = ($r.ExitCode -eq 1 -and (Test-Same $actualErr $expected) -and (Test-Same $actualOut $expectedOut))
     Write-Result $label $ok @(
         ('expected: exit 1, stderr: ' + $expected + ', stdout:' + "`n" + (Show-Text $expectedOut)),
         ('actual: exit ' + $r.ExitCode + ', stderr: ' + (Show-Text $actualErr) + ', stdout:' + "`n" + (Show-Text $actualOut))
@@ -225,7 +230,7 @@ if (Test-Selected 'input_big') {
     $r = Invoke-Native $compiler @('input_big.es') $dir ([Text.Encoding]::ASCII.GetBytes($sb.ToString()))
     $expected = 'awal ' + $n + ' ' + ('baris{0:D6}' -f ($n - 1)) + ('x' * 40) + ' akhir'
     $actual = (Normalize-Text $r.Stdout).Trim()
-    Write-Result 'run\input_big' ($r.ExitCode -eq 0 -and $actual -eq $expected) @(
+    Write-Result 'run\input_big' ($r.ExitCode -eq 0 -and (Test-Same $actual $expected)) @(
         ('expected: exit 0, stdout: ' + $expected),
         ('actual: exit ' + $r.ExitCode + ', stdout: ' + (Show-Text $actual) + ', stderr: ' + (Normalize-Text $r.Stderr).Trim())
     )
@@ -241,13 +246,13 @@ if (Test-Selected 'cond_max') {
     }
     $r = Invoke-Native $compiler @('cond_8000.es') $dir
     $actual = (Normalize-Text $r.Stdout).Trim()
-    Write-Result 'run\cond_max' ($r.ExitCode -eq 0 -and $actual -eq 'ok') @(
+    Write-Result 'run\cond_max' ($r.ExitCode -eq 0 -and (Test-Same $actual 'ok')) @(
         ('expected: exit 0, stdout: ok'),
         ('actual: exit ' + $r.ExitCode + ', stdout: ' + (Show-Text $actual) + ', stderr: ' + (Normalize-Text $r.Stderr).Trim())
     )
     $r = Invoke-Native $compiler @('run', 'cond_8000.es') $dir
     $actual = (Normalize-Text $r.Stdout).Trim()
-    Write-Result 'run\run_again' ($r.ExitCode -eq 0 -and $actual -eq 'ok') @(
+    Write-Result 'run\run_again' ($r.ExitCode -eq 0 -and (Test-Same $actual 'ok')) @(
         ('expected: exit 0, stdout: ok'),
         ('actual: exit ' + $r.ExitCode + ', stdout: ' + (Show-Text $actual) + ', stderr: ' + (Normalize-Text $r.Stderr).Trim())
     )
@@ -272,7 +277,7 @@ if (Test-Selected 'nodes_many') {
     [IO.File]::WriteAllText((Join-Path $dir 'nodes_many.es'), "a.int = 3`nn.int = 0`n" + ($isi * 400) + "print>>n`n")
     $r = Invoke-Native $compiler @('nodes_many.es') $dir
     $actual = (Normalize-Text $r.Stdout).Trim()
-    Write-Result 'run\nodes_many' ($r.ExitCode -eq 0 -and $actual -eq '400') @(
+    Write-Result 'run\nodes_many' ($r.ExitCode -eq 0 -and (Test-Same $actual '400')) @(
         ('expected: exit 0, stdout: 400'),
         ('actual: exit ' + $r.ExitCode + ', stdout: ' + (Show-Text $actual) + ', stderr: ' + (Normalize-Text $r.Stderr).Trim())
     )
@@ -288,7 +293,7 @@ if (Test-Selected 'size_small') {
     $file = Get-ChildItem -Path (Join-Path $dir '.ender') -Force | Where-Object { $_.BaseName -eq 'size_small' }
     $max = 4096
     if ((Invoke-Native $compiler @('--version') $dir).Stdout.Contains('ARM64')) { $max = 5632 }
-    Write-Result 'run\size_small' ($r.ExitCode -eq 0 -and $actual -eq 'halo' -and $file.Length -le $max) @(
+    Write-Result 'run\size_small' ($r.ExitCode -eq 0 -and (Test-Same $actual 'halo') -and $file.Length -le $max) @(
         ('expected: exit 0, stdout: halo, at most ' + $max + ' bytes'),
         ('actual: exit ' + $r.ExitCode + ', stdout: ' + (Show-Text $actual) + ', ' + $file.Length + ' bytes')
     )
@@ -326,7 +331,7 @@ if (Test-Selected 'asm_link') {
         $r = Invoke-Native $compiler @('asm_link.es') $dir
         $expected = Normalize-Text (Read-Expect (Join-Path $src 'link.out'))
         $actual = Normalize-Text $r.Stdout
-        Write-Result 'run\asm_link' ($r.ExitCode -eq 0 -and $actual -eq $expected) @(
+        Write-Result 'run\asm_link' ($r.ExitCode -eq 0 -and (Test-Same $actual $expected)) @(
             ('expected: exit 0, stdout:' + "`n" + $expected),
             ('actual: exit ' + $r.ExitCode + ', stdout:' + "`n" + (Show-Text $actual) + ', stderr: ' + (Normalize-Text $r.Stderr).Trim())
         )
@@ -341,7 +346,7 @@ if (Test-Selected 'asm_link') {
     [IO.File]::WriteAllText((Join-Path $dir 'asm_bytes.es'), "def kali.int(a.int, b.int):`n  asm>>""kali.bin""`nprint>>kali(-6, 7)`n")
     $r = Invoke-Native $compiler @('asm_bytes.es') $dir
     $actual = (Normalize-Text $r.Stdout).Trim()
-    Write-Result 'run\asm_bytes' ($r.ExitCode -eq 0 -and $actual -eq '-42') @(
+    Write-Result 'run\asm_bytes' ($r.ExitCode -eq 0 -and (Test-Same $actual '-42')) @(
         ('expected: exit 0, stdout: -42'),
         ('actual: exit ' + $r.ExitCode + ', stdout: ' + (Show-Text $actual) + ', stderr: ' + (Normalize-Text $r.Stderr).Trim())
     )
@@ -395,7 +400,7 @@ if (Test-Selected 'file_name') {
             $got += ($r.ExitCode.ToString() + ' ' + ($r.Stdout + $r.Stderr).Trim())
         }
         $expected = @('0 ok', '0 ok', ('0 ok ' + $path), ("1 error: cannot read '" + $gone + "'")) -join "`n"
-        Write-Result ('run\file_name_' + $k) (($got -join "`n") -ceq $expected) @(
+        Write-Result ('run\file_name_' + $k) (Test-Same ($got -join "`n") $expected) @(
             ('expected:' + "`n" + $expected),
             ('actual:' + "`n" + ($got -join "`n"))
         )
@@ -432,7 +437,7 @@ if ($env:OS -eq 'Windows_NT' -and (Test-Selected 'console_text')) {
     $proc = [System.Diagnostics.Process]::Start($psi)
     if (-not $proc.WaitForExit(60000)) { $proc.Kill() }
     $actual = Read-Expect $screen
-    Write-Result 'run\console_text' ($actual -ceq $text) @(
+    Write-Result 'run\console_text' ((Test-Same $actual $text)) @(
         ('expected on screen: ' + $text),
         ('actual: ' + $actual)
     )
