@@ -58,7 +58,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Small
 
-- The compiler is a single file: 343 KB for Windows x64, 475 KB for x86, and 436 KB for ARM64.
+- The compiler is a single file: 355 KB for Windows x64, 493 KB for x86, and 454 KB for ARM64.
 - The program `print>>"halo"` becomes a 4 KB exe.
 
 ### Easy to remember
@@ -68,7 +68,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 - Short form: `if a or b is 3:` means `a is 3 or b is 3`.
 - `print>>` and `show>>` for output, with values inserted through `{ }`.
 - `loops(n):` repeats n times without a variable, and staged loops run several blocks in order.
-- No `main`, `import`, or semicolons.
+- No `main` and no semicolons.
 
 ### Safe and clear
 
@@ -156,13 +156,14 @@ jumlah 15
 
 ### Variables
 
-A variable is declared with `name.type = value`. There are four types:
+A variable is declared with `name.type = value`. There are five types:
 
 | Type | Contents | Default when empty |
 |---|---|---|
 | `int` | Signed 32-bit integer, -2147483648 to 2147483647 | `0` |
+| `uint` | 32-bit integer without a minus sign, 0 to 4294967295 | `0` |
 | `float` | Decimal number, 64-bit, about 15 digits | `0.0` |
-| `str` | Text up to 65535 bytes | `null` |
+| `str` | Text up to 16000000 bytes | `null` |
 | `bool` | `true` or `false` | `false` |
 
 ```
@@ -269,6 +270,21 @@ for i in range(1, paket.size):
 - `char(65)` makes a text of one byte. `byte(teks, 1)` reads the first byte as a number from 0 to 255, and `teks.size` is the number of bytes. `teks.len` counts characters instead, so `"é"` has `.len` 1 and `.size` 2.
 - A text can hold any bytes, including 0, so it can also be used for binary data such as network packets.
 
+Numbers larger than 255 take several bytes:
+
+```
+paket.str = char(1392, 4) + char(17091, 2)
+print>>paket.size
+print>>byte(paket, 1, 4)
+print>>byte(paket, 5, 2)
+```
+
+This prints `6`, `1392`, and `17091`.
+
+- `char(number, 4)` makes a text of 4 bytes from a number, and `byte(text, 5, 2)` reads 2 bytes as one number, starting at byte 5. The count is written as 1 to 4.
+- The largest part comes first, which is the order used in network packets. With a minus, such as `char(1392, -4)` and `byte(paket, 1, -4)`, the smallest part comes first, as in most files made on a PC.
+- 4 bytes use all 32 bits, so the result can be negative. Store it in a `uint` if it should not be.
+
 ### Decimal numbers
 
 ```
@@ -293,6 +309,30 @@ This prints `7.5`, `2`, `2.5`, and `2.75`.
 - Division by zero stops the program with the same error as for `int`.
 - A function parameter without a written type becomes `float` if one of its calls passes a `float`.
 
+### Numbers without a minus
+
+```
+def crc32.uint(teks.str):
+  h.uint = 0xFFFFFFFF
+  for i in range(teks.size):
+    h ^= byte(teks, i)
+    loops(8):
+      if h & 1 is 1:
+        h = h >> 1 ^ 0xEDB88320
+      else:
+        h = h >> 1
+  return ~h
+
+print>>crc32("123456789")
+```
+
+This prints `3421780262`.
+
+- A `uint` holds 0 to 4294967295. It is made for checksums, hashes, and counters in network packets, where all 32 bits are part of the number.
+- `+ - *` wrap around as with `int`: 0 minus 1 is 4294967295. `/`, `%`, `>>`, and comparisons treat all 32 bits as a number without a minus.
+- When an `int` meets a `uint`, the `int` becomes a `uint` first, so an `int` of -1 counts as 4294967295 there. Turn the `uint` into an `int` with `int(x)` when the minus matters.
+- `uint(x)` works like `int(x)`. A `uint` can be stored in an `int` variable and the other way around. The 32 bits stay the same.
+
 ### Joining text
 
 ```
@@ -308,7 +348,7 @@ This prints `halo budi!`.
 - Both sides must be `str`. A number is turned into text with `str(x)` first: `nama + str(17)`. When it only has to be printed, `{ }` is enough: `print>>"umur : "{umur}`.
 - `null` counts as empty text when joined.
 - `nama.len` is the number of characters in the text, so `"budi"` gives 4 and `"é"` gives 1. Empty text and `null` give 0. It also works on array elements and function results: `kota[2].len`, `sapa("budi").len`.
-- The result can be up to 65535 bytes. If it gets longer while the program runs, the program prints `runtime error: text is longer than 65535 bytes on line N` and exits with code 1.
+- The result can be up to 16000000 bytes. If it gets longer while the program runs, the program prints `runtime error: text is longer than 16000000 bytes on line N` and exits with code 1.
 
 ### Taking one letter
 
@@ -578,6 +618,48 @@ print>>nama[3]
 - Arrays are declared at the top level or directly in the body of a function, not inside `if` or a loop. Declaring the same array again with the same type and size gives a warning and resets every element.
 - Inside a `for` loop, an index such as `i` that the compiler can prove is in range is used without the run-time check.
 
+### Grouped data
+
+Like a form with several columns, copied as many times as needed:
+
+```
+type pemain[100]:
+  nama.str = "tamu"
+  gems.int = 100
+  posisi.int
+
+pemain[1].nama = "budi"
+pemain[1].gems += 50
+print>>{pemain[1].nama}" punya "{pemain[1].gems}
+print>>{pemain[2].nama}" punya "{pemain[2].gems}
+
+def cari(nama):
+  for i in range(pemain.len):
+    if pemain[i].nama is nama:
+      return i
+  return 0
+
+print>>cari("budi")
+```
+
+This prints `budi punya 150`, `tamu punya 100`, and `1`.
+
+- `type pemain[100]:` makes 100 players, numbered 1 to 100. Each line below it is one column, written as `name.type = value`. The value is what every player starts with. Without `= value` it is the default of the type.
+- `pemain[i].nama` is used like any other variable. `pemain.len` is the number of players.
+- Without a number there is only one, and it needs no index:
+
+```
+type server:
+  nama.str = "GTPS"
+  port.int = 17091
+
+print>>server.nama
+```
+
+- A column holds one value, so a column cannot be an array.
+- A column is stored as an array of its own. `pemain.gems` can be passed to a function that takes an array, and loops over a column are as fast as loops over an array.
+- `type` stands outside of functions, loops, and `if`.
+
 ### Functions
 
 ```
@@ -638,6 +720,32 @@ print>>nilai[1]
 - The compiler makes a separate version of the function for every array it is given, so using `a[i]` is exactly as fast as using `nilai[i]` directly.
 - An array created inside a function can be given to other functions too. `return` cannot send back a whole array. Let the function fill an array that it receives instead.
 
+### Using another file
+
+```
+// hitung.es
+pajak.int = 11
+
+def total(harga):
+  return harga + harga * pajak / 100
+```
+
+```
+// main.es
+use>>"hitung.es"
+
+print>>total(2000)
+print>>pajak
+```
+
+This prints `2220` and `11`.
+
+- `use>>"hitung.es"` makes everything in that file available here. The result is still one program, so nothing else has to be shipped with it. `import>>` and `include>>` do exactly the same.
+- The name starts from the folder of the file that uses it, so `use>>"lib/hitung.es"` is inside the folder `lib`.
+- Lines outside of functions in that file run at the place where it is used. A file that is used by several files is included once, the first time.
+- Using the same file twice in one file is an error, and so are two functions with the same name in different files.
+- `use` stands outside of functions, loops, and `if`. Errors show the name of the file they are in.
+
 ### Files
 
 ```
@@ -656,7 +764,7 @@ print>>readfile("tamu.txt")
 
 | Function | Result |
 |---|---|
-| `readfile("data.txt")` | everything in the file as a `str`, `null` if it cannot be read or does not fit in one text (65535 bytes) |
+| `readfile("data.txt")` | everything in the file as a `str`, `null` if it cannot be read or does not fit in one text (16000000 bytes) |
 | `readfile("data.txt", start, size)` | at most `size` bytes from byte number `start`, `""` after the end of the file |
 | `writefile("data.txt", data)` | makes the file, or replaces everything in it |
 | `writefile("data.txt", data, start)` | writes over the bytes from number `start` and keeps the rest |
@@ -675,7 +783,7 @@ print>>readfile("tamu.txt")
 p.int = 1
 bagian.str = ""
 while p <= filesize("besar.bin"):
-  bagian = readfile("besar.bin", p, 65535)
+  bagian = readfile("besar.bin", p, 1000000)
   p += bagian.size
 ```
 
@@ -766,6 +874,7 @@ print>>tambah(3, 4)
 - Comments start with `//` and run to the end of the line.
 - The program runs from the first line to the last, without a `main` function.
 - Keywords: `print show int float str bool true false null if elif else is isnot and or not for in range loops break continue input declare variable def return while`.
+- `uint`, `type`, `use`, `import`, and `include` are not keywords, so they may still be used as names.
 
 ### Error messages
 
@@ -845,7 +954,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### kecil
 
-- compilernya cuma satu file: 343 KB buat windows x64, 475 KB buat x86, 436 KB buat arm64.
+- compilernya cuma satu file: 355 KB buat windows x64, 493 KB buat x86, 454 KB buat arm64.
 - program `print>>"halo"` jadinya exe 4 KB.
 
 ### gampang diinget
@@ -855,7 +964,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 - bentuk singkat: `if a or b is 3:` artinya `a is 3 or b is 3`.
 - `print>>` sama `show>>` buat output, nilai disisipin pake `{ }`.
 - `loops(n):` ngulang n kali tanpa variabel, loop bertahap jalanin beberapa blok berurutan.
-- ga ada `main`, `import`, atau titik koma.
+- ga ada `main` atau titik koma.
 
 ### aman dan jelas
 
@@ -943,13 +1052,14 @@ jumlah 15
 
 ### Variabel
 
-Variabel dideklarasikan dengan `nama.tipe = nilai`. Ada empat tipe:
+Variabel dideklarasikan dengan `nama.tipe = nilai`. Ada lima tipe:
 
 | Tipe | Isi | Default kalau kosong |
 |---|---|---|
 | `int` | Integer 32-bit bertanda, -2147483648 sampai 2147483647 | `0` |
+| `uint` | Integer 32-bit tanpa minus, 0 sampai 4294967295 | `0` |
 | `float` | Bilangan pecahan 64-bit, sekitar 15 angka | `0.0` |
-| `str` | Teks sampai 65535 byte | `null` |
+| `str` | Teks sampai 16000000 byte | `null` |
 | `bool` | `true` atau `false` | `false` |
 
 ```
@@ -1056,6 +1166,21 @@ for i in range(1, paket.size):
 - `char(65)` membuat teks berisi satu byte. `byte(teks, 1)` membaca byte pertama sebagai angka 0 sampai 255, dan `teks.size` adalah jumlah byte-nya. `teks.len` menghitung huruf, jadi `"é"` punya `.len` 1 dan `.size` 2.
 - Teks boleh berisi byte apa saja, termasuk 0, jadi bisa juga dipakai untuk data biner seperti paket jaringan.
 
+Angka yang lebih besar dari 255 butuh beberapa byte:
+
+```
+paket.str = char(1392, 4) + char(17091, 2)
+print>>paket.size
+print>>byte(paket, 1, 4)
+print>>byte(paket, 5, 2)
+```
+
+Hasilnya `6`, `1392`, dan `17091`.
+
+- `char(angka, 4)` membuat teks 4 byte dari sebuah angka, dan `byte(teks, 5, 2)` membaca 2 byte sebagai satu angka, mulai dari byte ke-5. Banyaknya byte ditulis 1 sampai 4.
+- Bagian terbesar ditulis paling depan, sama seperti urutan di paket jaringan. Dengan minus, misalnya `char(1392, -4)` dan `byte(paket, 1, -4)`, bagian terkecil yang di depan, seperti kebanyakan file buatan PC.
+- 4 byte memakai semua 32 bit, jadi hasilnya bisa negatif. Simpan di `uint` kalau tidak boleh negatif.
+
 ### Bilangan pecahan
 
 ```
@@ -1080,6 +1205,30 @@ Hasilnya `7.5`, `2`, `2.5`, dan `2.75`.
 - Pembagian dengan nol menghentikan program dengan error yang sama seperti `int`.
 - Modal fungsi yang tipenya tidak ditulis menjadi `float` kalau salah satu pemanggilnya memberi `float`.
 
+### Angka tanpa minus
+
+```
+def crc32.uint(teks.str):
+  h.uint = 0xFFFFFFFF
+  for i in range(teks.size):
+    h ^= byte(teks, i)
+    loops(8):
+      if h & 1 is 1:
+        h = h >> 1 ^ 0xEDB88320
+      else:
+        h = h >> 1
+  return ~h
+
+print>>crc32("123456789")
+```
+
+Hasilnya `3421780262`.
+
+- `uint` menyimpan 0 sampai 4294967295. Gunanya untuk checksum, hash, dan penghitung di paket jaringan, karena di sana semua 32 bit adalah bagian dari angkanya.
+- `+ - *` berputar seperti pada `int`: 0 dikurangi 1 adalah 4294967295. `/`, `%`, `>>`, dan perbandingan membaca semua 32 bit sebagai angka tanpa minus.
+- Kalau `int` bertemu `uint`, `int`-nya diubah dulu menjadi `uint`, jadi `int` -1 di sana dihitung 4294967295. Kalau minusnya penting, ubah `uint`-nya menjadi `int` dengan `int(x)`.
+- `uint(x)` bekerja seperti `int(x)`. `uint` boleh disimpan di variabel `int` dan sebaliknya. Isi 32 bitnya tetap sama.
+
 ### Menggabungkan teks
 
 ```
@@ -1095,7 +1244,7 @@ Hasilnya `halo budi!`.
 - Kedua sisinya harus `str`. Angka diubah dulu menjadi teks dengan `str(x)`: `nama + str(17)`. Kalau cuma mau dicetak, cukup pakai `{ }`: `print>>"umur : "{umur}`.
 - `null` dianggap teks kosong saat disambung.
 - `nama.len` adalah jumlah huruf di teksnya, jadi `"budi"` menghasilkan 4 dan `"é"` menghasilkan 1. Teks kosong dan `null` menghasilkan 0. Elemen array dan hasil fungsi juga bisa: `kota[2].len`, `sapa("budi").len`.
-- Hasilnya maksimal 65535 byte. Kalau lebih panjang dari itu saat program jalan, program mencetak `runtime error: text is longer than 65535 bytes on line N` lalu keluar dengan exit code 1.
+- Hasilnya maksimal 16000000 byte. Kalau lebih panjang dari itu saat program jalan, program mencetak `runtime error: text is longer than 16000000 bytes on line N` lalu keluar dengan exit code 1.
 
 ### Mengambil satu huruf
 
@@ -1365,6 +1514,48 @@ print>>nama[3]
 - Array dideklarasikan di tingkat atas atau langsung di badan fungsi, tidak di dalam `if` atau loop. Deklarasi ulang array yang sama dengan tipe dan ukuran sama memberi warning dan mengosongkan semua elemen.
 - Di dalam loop `for`, index seperti `i` yang bisa dibuktikan compiler masih dalam batas dipakai tanpa pengecekan saat program jalan.
 
+### Data kelompok
+
+Seperti formulir dengan beberapa kolom, yang dicetak sebanyak yang diperlukan:
+
+```
+type pemain[100]:
+  nama.str = "tamu"
+  gems.int = 100
+  posisi.int
+
+pemain[1].nama = "budi"
+pemain[1].gems += 50
+print>>{pemain[1].nama}" punya "{pemain[1].gems}
+print>>{pemain[2].nama}" punya "{pemain[2].gems}
+
+def cari(nama):
+  for i in range(pemain.len):
+    if pemain[i].nama is nama:
+      return i
+  return 0
+
+print>>cari("budi")
+```
+
+Hasilnya `budi punya 150`, `tamu punya 100`, dan `1`.
+
+- `type pemain[100]:` membuat 100 pemain, bernomor 1 sampai 100. Setiap baris di bawahnya adalah satu kolom, ditulis `nama.tipe = nilai`. Nilainya adalah isi awal untuk semua pemain. Tanpa `= nilai`, isinya default dari tipenya.
+- `pemain[i].nama` dipakai seperti variabel biasa. `pemain.len` adalah banyaknya pemain.
+- Tanpa angka, isinya hanya satu dan tidak perlu index:
+
+```
+type server:
+  nama.str = "GTPS"
+  port.int = 17091
+
+print>>server.nama
+```
+
+- Satu kolom berisi satu nilai, jadi kolom tidak bisa berupa array.
+- Setiap kolom disimpan sebagai array sendiri. `pemain.gems` bisa diberikan ke fungsi yang menerima array, dan loop pada satu kolom secepat loop pada array.
+- `type` ditulis di luar fungsi, loop, dan `if`.
+
 ### Fungsi
 
 ```
@@ -1425,6 +1616,32 @@ print>>nilai[1]
 - Compiler membuat versi khusus fungsi itu untuk setiap array yang diberikan, jadi `a[i]` sama persis cepatnya dengan memakai `nilai[i]` langsung.
 - Array yang dibuat di dalam fungsi juga bisa diberikan ke fungsi lain. `return` tidak bisa mengembalikan satu array utuh. Sebagai gantinya, biarkan fungsi mengisi array yang diterimanya.
 
+### Memakai file lain
+
+```
+// hitung.es
+pajak.int = 11
+
+def total(harga):
+  return harga + harga * pajak / 100
+```
+
+```
+// main.es
+use>>"hitung.es"
+
+print>>total(2000)
+print>>pajak
+```
+
+Hasilnya `2220` dan `11`.
+
+- `use>>"hitung.es"` membuat semua isi file itu bisa dipakai di sini. Hasilnya tetap satu program, jadi tidak ada file lain yang perlu dibawa. `import>>` dan `include>>` sama persis fungsinya.
+- Namanya dimulai dari folder file yang memakainya, jadi `use>>"lib/hitung.es"` berarti di dalam folder `lib`.
+- Baris di luar fungsi pada file itu dijalankan di tempat file itu dipakai. File yang dipakai oleh beberapa file hanya dimasukkan satu kali, yaitu yang pertama.
+- Memakai file yang sama dua kali di satu file adalah error, begitu juga dua fungsi dengan nama sama di file yang berbeda.
+- `use` ditulis di luar fungsi, loop, dan `if`. Pesan error menampilkan nama file tempat kesalahannya.
+
 ### File
 
 ```
@@ -1443,7 +1660,7 @@ print>>readfile("tamu.txt")
 
 | Fungsi | Hasil |
 |---|---|
-| `readfile("data.txt")` | seluruh isi file sebagai `str`, `null` kalau tidak bisa dibaca atau tidak muat di satu teks (65535 byte) |
+| `readfile("data.txt")` | seluruh isi file sebagai `str`, `null` kalau tidak bisa dibaca atau tidak muat di satu teks (16000000 byte) |
 | `readfile("data.txt", mulai, jumlah)` | paling banyak `jumlah` byte dari byte nomor `mulai`, `""` kalau sudah lewat ujung file |
 | `writefile("data.txt", isi)` | membuat file, atau mengganti seluruh isinya |
 | `writefile("data.txt", isi, mulai)` | menimpa byte mulai dari nomor `mulai`, sisanya tetap |
@@ -1462,7 +1679,7 @@ print>>readfile("tamu.txt")
 p.int = 1
 bagian.str = ""
 while p <= filesize("besar.bin"):
-  bagian = readfile("besar.bin", p, 65535)
+  bagian = readfile("besar.bin", p, 1000000)
   p += bagian.size
 ```
 
@@ -1553,6 +1770,7 @@ print>>tambah(3, 4)
 - Komentar diawali `//` sampai akhir baris.
 - Program berjalan dari baris pertama sampai terakhir, tanpa fungsi `main`.
 - Keyword: `print show int float str bool true false null if elif else is isnot and or not for in range loops break continue input declare variable def return while`.
+- `uint`, `type`, `use`, `import`, dan `include` bukan keyword, jadi masih boleh dipakai sebagai nama.
 
 ### Pesan error
 
@@ -1632,7 +1850,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 343 KB、x86 版 475 KB、ARM64 版 436 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 355 KB、x86 版 493 KB、ARM64 版 454 KB。
 - `print>>"halo"` のプログラムは 4 KB の exe になります。
 
 ### 覚えやすい構文
@@ -1642,7 +1860,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 - 省略形: `if a or b is 3:` は `a is 3 or b is 3` を意味します。
 - 出力は `print>>` と `show>>` で、値は `{ }` で埋め込みます。
 - `loops(n):` は変数なしで n 回繰り返し、段階ループは複数のブロックを順番に実行します。
-- `main`、`import`、セミコロンは不要です。
+- `main` もセミコロンも不要です。
 
 ### 安全でわかりやすい
 
@@ -1735,8 +1953,9 @@ jumlah 15
 | 型 | 内容 | 空のときのデフォルト |
 |---|---|---|
 | `int` | 符号付き 32 ビット整数、-2147483648 から 2147483647 | `0` |
+| `uint` | 符号なし 32 ビット整数、0 から 4294967295 | `0` |
 | `float` | 64 ビットの小数、約 15 桁 | `0.0` |
-| `str` | 最大 65535 バイトのテキスト | `null` |
+| `str` | 最大 16000000 バイトのテキスト | `null` |
 | `bool` | `true` または `false` | `false` |
 
 ```
@@ -1843,6 +2062,21 @@ for i in range(1, paket.size):
 - `char(65)` は 1 バイトの文字列を作ります。`byte(teks, 1)` は最初のバイトを 0 から 255 の数として読み、`teks.size` はバイト数です。`teks.len` は文字数なので、`"é"` の `.len` は 1、`.size` は 2 です。
 - 文字列には 0 を含むどんなバイトも入れられるので、ネットワークのパケットのようなバイナリデータにも使えます。
 
+255 より大きい数には複数のバイトが必要です:
+
+```
+paket.str = char(1392, 4) + char(17091, 2)
+print>>paket.size
+print>>byte(paket, 1, 4)
+print>>byte(paket, 5, 2)
+```
+
+`6`、`1392`、`17091` と表示されます。
+
+- `char(数, 4)` は数から 4 バイトの文字列を作り、`byte(文字列, 5, 2)` は 5 バイト目から 2 バイトを 1 つの数として読みます。バイト数は 1 から 4 で書きます。
+- 大きい桁が先に来ます。ネットワークのパケットで使われる順序です。`char(1392, -4)` や `byte(paket, 1, -4)` のようにマイナスを付けると、小さい桁が先になります。PC で作られる多くのファイルと同じ順序です。
+- 4 バイトでは 32 ビットすべてを使うので、結果が負になることがあります。負にしたくない場合は `uint` に入れます。
+
 ### 小数
 
 ```
@@ -1867,6 +2101,30 @@ print>>harga
 - ゼロ除算は `int` と同じエラーでプログラムを終了します。
 - 型を書いていない関数の引数は、どれかの呼び出しが `float` を渡すと `float` になります。
 
+### 符号なしの数
+
+```
+def crc32.uint(teks.str):
+  h.uint = 0xFFFFFFFF
+  for i in range(teks.size):
+    h ^= byte(teks, i)
+    loops(8):
+      if h & 1 is 1:
+        h = h >> 1 ^ 0xEDB88320
+      else:
+        h = h >> 1
+  return ~h
+
+print>>crc32("123456789")
+```
+
+`3421780262` と表示されます。
+
+- `uint` には 0 から 4294967295 までが入ります。チェックサム、ハッシュ、ネットワークのパケットにあるカウンターなど、32 ビットすべてが数の一部であるものに使います。
+- `+ - *` は `int` と同じくラップアラウンドします。0 から 1 を引くと 4294967295 です。`/`、`%`、`>>`、比較は、32 ビットすべてを符号なしの数として扱います。
+- `int` と `uint` を一緒に使うと、`int` が先に `uint` になります。そのため `int` の -1 は 4294967295 とみなされます。符号が必要な場合は `int(x)` で `uint` を `int` に変換します。
+- `uint(x)` は `int(x)` と同じように使います。`uint` を `int` の変数に入れることも、その逆もできます。32 ビットの中身は変わりません。
+
 ### 文字列の連結
 
 ```
@@ -1882,7 +2140,7 @@ print>>nama
 - 両辺とも `str` でなければなりません。数値は先に `str(x)` で文字列にします: `nama + str(17)`。表示するだけなら `{ }` で十分です: `print>>"umur : "{umur}`。
 - 連結するとき、`null` は空の文字列として扱われます。
 - `nama.len` は文字数です。`"budi"` は 4、`"é"` は 1 になります。空の文字列と `null` は 0 です。配列の要素や関数の結果にも使えます: `kota[2].len`、`sapa("budi").len`。
-- 結果は最大 65535 バイトです。実行中にそれより長くなると、プログラムは `runtime error: text is longer than 65535 bytes on line N` を表示して終了コード 1 で終了します。
+- 結果は最大 16000000 バイトです。実行中にそれより長くなると、プログラムは `runtime error: text is longer than 16000000 bytes on line N` を表示して終了コード 1 で終了します。
 
 ### 1 文字を取り出す
 
@@ -2152,6 +2410,48 @@ print>>nama[3]
 - 配列はトップレベルか、関数本体の直下で宣言します。`if` やループの中では宣言できません。同じ型と同じサイズで同じ配列を再宣言すると warning が出て、すべての要素がリセットされます。
 - `for` ループの中で `i` のように範囲内だとコンパイラが証明できる index は、実行時の検査なしで使われます。
 
+### まとめたデータ
+
+項目のある用紙を、必要な枚数だけ用意するようなものです:
+
+```
+type pemain[100]:
+  nama.str = "tamu"
+  gems.int = 100
+  posisi.int
+
+pemain[1].nama = "budi"
+pemain[1].gems += 50
+print>>{pemain[1].nama}" punya "{pemain[1].gems}
+print>>{pemain[2].nama}" punya "{pemain[2].gems}
+
+def cari(nama):
+  for i in range(pemain.len):
+    if pemain[i].nama is nama:
+      return i
+  return 0
+
+print>>cari("budi")
+```
+
+`budi punya 150`、`tamu punya 100`、`1` と表示されます。
+
+- `type pemain[100]:` は 1 番から 100 番までのプレイヤーを 100 人分作ります。その下の各行が 1 つの項目で、`名前.型 = 値` と書きます。値は全員の最初の値です。`= 値` を省略すると、その型のデフォルト値になります。
+- `pemain[i].nama` は普通の変数と同じように使えます。`pemain.len` はプレイヤーの数です。
+- 数を書かなければ 1 つだけになり、添字は不要です:
+
+```
+type server:
+  nama.str = "GTPS"
+  port.int = 17091
+
+print>>server.nama
+```
+
+- 1 つの項目に入る値は 1 つなので、項目を配列にすることはできません。
+- 各項目はそれぞれ 1 つの配列として保存されます。`pemain.gems` は配列を受け取る関数に渡すことができ、1 つの項目に対するループは配列のループと同じ速さです。
+- `type` は関数、ループ、`if` の外に書きます。
+
 ### 関数
 
 ```
@@ -2212,6 +2512,32 @@ print>>nilai[1]
 - コンパイラは渡された配列ごとに専用の関数を作るので、`a[i]` は `nilai[i]` を直接使うのとまったく同じ速さです。
 - 関数の中で作った配列も別の関数に渡せます。`return` で配列全体を返すことはできません。代わりに、受け取った配列に関数が値を入れるようにします。
 
+### ほかのファイルを使う
+
+```
+// hitung.es
+pajak.int = 11
+
+def total(harga):
+  return harga + harga * pajak / 100
+```
+
+```
+// main.es
+use>>"hitung.es"
+
+print>>total(2000)
+print>>pajak
+```
+
+`2220` と `11` が表示されます。
+
+- `use>>"hitung.es"` と書くと、そのファイルの中身をすべてここで使えます。できあがるのは 1 つのプログラムなので、ほかのファイルを一緒に配布する必要はありません。`import>>` と `include>>` もまったく同じ働きです。
+- 名前は、使う側のファイルがあるフォルダーから始まります。`use>>"lib/hitung.es"` はフォルダー `lib` の中を指します。
+- そのファイルの関数の外にある行は、使われた場所で実行されます。複数のファイルから使われるファイルは、最初の 1 回だけ取り込まれます。
+- 1 つのファイルの中で同じファイルを 2 回使うとエラーです。別々のファイルに同じ名前の関数がある場合もエラーです。
+- `use` は関数、ループ、`if` の外に書きます。エラーには、問題のあるファイルの名前が表示されます。
+
 ### ファイル
 
 ```
@@ -2230,7 +2556,7 @@ print>>readfile("tamu.txt")
 
 | 関数 | 結果 |
 |---|---|
-| `readfile("data.txt")` | ファイルの内容全体を `str` で返します。読めない場合、または 1 つの文字列に収まらない場合 (65535 バイト超) は `null` |
+| `readfile("data.txt")` | ファイルの内容全体を `str` で返します。読めない場合、または 1 つの文字列に収まらない場合 (16000000 バイト超) は `null` |
 | `readfile("data.txt", start, size)` | `start` 番目のバイトから最大 `size` バイト。ファイルの終わりを過ぎると `""` |
 | `writefile("data.txt", data)` | ファイルを作るか、内容をすべて置き換えます |
 | `writefile("data.txt", data, start)` | `start` 番目のバイトから上書きし、残りはそのままです |
@@ -2249,7 +2575,7 @@ print>>readfile("tamu.txt")
 p.int = 1
 bagian.str = ""
 while p <= filesize("besar.bin"):
-  bagian = readfile("besar.bin", p, 65535)
+  bagian = readfile("besar.bin", p, 1000000)
   p += bagian.size
 ```
 
@@ -2340,6 +2666,7 @@ print>>tambah(3, 4)
 - コメントは `//` から行末までです。
 - プログラムは `main` 関数なしで、最初の行から最後の行まで実行されます。
 - キーワード: `print show int float str bool true false null if elif else is isnot and or not for in range loops break continue input declare variable def return while`。
+- `uint`、`type`、`use`、`import`、`include` はキーワードではないので、名前として使えます。
 
 ### エラーメッセージ
 
@@ -2419,7 +2746,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 343 KB，x86 版 475 KB，ARM64 版 436 KB。
+- 编译器只有一个文件: Windows x64 版 355 KB，x86 版 493 KB，ARM64 版 454 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 4 KB。
 
 ### 语法好记
@@ -2429,7 +2756,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 - 简写形式: `if a or b is 3:` 表示 `a is 3 or b is 3`。
 - 用 `print>>` 和 `show>>` 输出，用 `{ }` 插入值。
 - `loops(n):` 不用变量即可重复 n 次，分段循环可以按顺序运行多个代码块。
-- 不需要 `main`、`import` 或分号。
+- 不需要 `main`，也不需要分号。
 
 ### 安全清晰
 
@@ -2522,8 +2849,9 @@ jumlah 15
 | 类型 | 内容 | 为空时的默认值 |
 |---|---|---|
 | `int` | 有符号 32 位整数，-2147483648 到 2147483647 | `0` |
+| `uint` | 无符号 32 位整数，0 到 4294967295 | `0` |
 | `float` | 64 位小数，约 15 位数字 | `0.0` |
-| `str` | 最多 65535 字节的文本 | `null` |
+| `str` | 最多 16000000 字节的文本 | `null` |
 | `bool` | `true` 或 `false` | `false` |
 
 ```
@@ -2630,6 +2958,21 @@ for i in range(1, paket.size):
 - `char(65)` 生成一个字节的文本。`byte(teks, 1)` 把第一个字节读成 0 到 255 的数字，`teks.size` 是字节数。`teks.len` 计算的是字符数，所以 `"é"` 的 `.len` 是 1，`.size` 是 2。
 - 文本可以包含任何字节，包括 0，因此也可以用来存放网络数据包等二进制数据。
 
+大于 255 的数需要多个字节:
+
+```
+paket.str = char(1392, 4) + char(17091, 2)
+print>>paket.size
+print>>byte(paket, 1, 4)
+print>>byte(paket, 5, 2)
+```
+
+输出 `6`、`1392` 和 `17091`。
+
+- `char(数字, 4)` 用一个数生成 4 字节的文本，`byte(文本, 5, 2)` 从第 5 个字节开始把 2 个字节读成一个数。字节数写 1 到 4。
+- 高位在前，这是网络数据包使用的顺序。加上负号，例如 `char(1392, -4)` 和 `byte(paket, 1, -4)`，则低位在前，与 PC 上生成的大多数文件相同。
+- 4 个字节会用到全部 32 位，所以结果可能是负数。如果不想要负数，就存入 `uint`。
+
 ### 小数
 
 ```
@@ -2654,6 +2997,30 @@ print>>harga
 - 除以零会让程序停止，错误信息与 `int` 相同。
 - 没有写类型的函数参数，只要有一次调用传入 `float`，就会成为 `float`。
 
+### 无符号数
+
+```
+def crc32.uint(teks.str):
+  h.uint = 0xFFFFFFFF
+  for i in range(teks.size):
+    h ^= byte(teks, i)
+    loops(8):
+      if h & 1 is 1:
+        h = h >> 1 ^ 0xEDB88320
+      else:
+        h = h >> 1
+  return ~h
+
+print>>crc32("123456789")
+```
+
+输出 `3421780262`。
+
+- `uint` 保存 0 到 4294967295。它适合校验和、哈希以及网络数据包里的计数器，因为这些地方 32 位全部属于数值。
+- `+ - *` 和 `int` 一样会回绕: 0 减 1 是 4294967295。`/`、`%`、`>>` 和比较把全部 32 位当作无符号数处理。
+- `int` 遇到 `uint` 时会先变成 `uint`，所以值为 -1 的 `int` 在那里算作 4294967295。如果需要负号，用 `int(x)` 把 `uint` 转成 `int`。
+- `uint(x)` 的用法与 `int(x)` 相同。`uint` 可以存入 `int` 变量，反过来也可以，32 位内容保持不变。
+
 ### 拼接文本
 
 ```
@@ -2669,7 +3036,7 @@ print>>nama
 - 两边都必须是 `str`。数字要先用 `str(x)` 转换成文本: `nama + str(17)`。如果只是输出，用 `{ }` 就够了: `print>>"umur : "{umur}`。
 - 拼接时，`null` 视为空文本。
 - `nama.len` 是文本的字符数，所以 `"budi"` 是 4，`"é"` 是 1。空文本和 `null` 是 0。也可用于数组元素和函数结果: `kota[2].len`、`sapa("budi").len`。
-- 结果最长 65535 字节。如果在程序运行时超过这个长度，程序会输出 `runtime error: text is longer than 65535 bytes on line N` 并以退出码 1 结束。
+- 结果最长 16000000 字节。如果在程序运行时超过这个长度，程序会输出 `runtime error: text is longer than 16000000 bytes on line N` 并以退出码 1 结束。
 
 ### 取出单个字符
 
@@ -2939,6 +3306,48 @@ print>>nama[3]
 - 数组在顶层或直接在函数体内声明，不能在 `if` 或循环内声明。用相同类型和大小再次声明同一个数组会给出 warning，并重置所有元素。
 - 在 `for` 循环中，编译器能证明在范围内的 index (例如 `i`) 不做运行时检查。
 
+### 分组数据
+
+就像一张有几个栏目的表格，需要多少份就印多少份:
+
+```
+type pemain[100]:
+  nama.str = "tamu"
+  gems.int = 100
+  posisi.int
+
+pemain[1].nama = "budi"
+pemain[1].gems += 50
+print>>{pemain[1].nama}" punya "{pemain[1].gems}
+print>>{pemain[2].nama}" punya "{pemain[2].gems}
+
+def cari(nama):
+  for i in range(pemain.len):
+    if pemain[i].nama is nama:
+      return i
+  return 0
+
+print>>cari("budi")
+```
+
+输出 `budi punya 150`、`tamu punya 100` 和 `1`。
+
+- `type pemain[100]:` 创建 100 个玩家，编号 1 到 100。下面每一行是一个栏目，写作 `名字.类型 = 值`。这个值是所有玩家的初始值。省略 `= 值` 时使用该类型的默认值。
+- `pemain[i].nama` 的用法和普通变量一样。`pemain.len` 是玩家的数量。
+- 不写数字时只有一份，也不需要下标:
+
+```
+type server:
+  nama.str = "GTPS"
+  port.int = 17091
+
+print>>server.nama
+```
+
+- 一个栏目只存一个值，所以栏目不能是数组。
+- 每个栏目单独存成一个数组。`pemain.gems` 可以传给接收数组的函数，对一个栏目的循环与对数组的循环一样快。
+- `type` 要写在函数、循环和 `if` 之外。
+
 ### 函数
 
 ```
@@ -2999,6 +3408,32 @@ print>>nilai[1]
 - 编译器会为每个传入的数组生成专用版本的函数，所以使用 `a[i]` 与直接使用 `nilai[i]` 完全一样快。
 - 在函数内创建的数组也可以传给其他函数。`return` 不能返回整个数组。可以改为让函数填写它收到的数组。
 
+### 使用其他文件
+
+```
+// hitung.es
+pajak.int = 11
+
+def total(harga):
+  return harga + harga * pajak / 100
+```
+
+```
+// main.es
+use>>"hitung.es"
+
+print>>total(2000)
+print>>pajak
+```
+
+输出 `2220` 和 `11`。
+
+- `use>>"hitung.es"` 让该文件里的所有内容都能在这里使用。结果仍然是一个程序，不需要附带其他文件。`import>>` 和 `include>>` 的作用完全相同。
+- 名字从使用它的文件所在的文件夹开始，所以 `use>>"lib/hitung.es"` 指的是文件夹 `lib` 里面。
+- 该文件中函数之外的行，会在使用它的位置运行。被多个文件使用的文件只会在第一次时包含一次。
+- 在一个文件里两次使用同一个文件是错误，不同文件里有同名函数也是错误。
+- `use` 要写在函数、循环和 `if` 之外。错误信息会显示出错的文件名。
+
 ### 文件
 
 ```
@@ -3017,7 +3452,7 @@ print>>readfile("tamu.txt")
 
 | 函数 | 结果 |
 |---|---|
-| `readfile("data.txt")` | 以 `str` 返回文件的全部内容，无法读取或一段文本放不下 (超过 65535 字节) 时为 `null` |
+| `readfile("data.txt")` | 以 `str` 返回文件的全部内容，无法读取或一段文本放不下 (超过 16000000 字节) 时为 `null` |
 | `readfile("data.txt", start, size)` | 从第 `start` 个字节开始最多读取 `size` 个字节，超过文件末尾则为 `""` |
 | `writefile("data.txt", data)` | 创建文件，或替换其全部内容 |
 | `writefile("data.txt", data, start)` | 从第 `start` 个字节开始覆盖，其余保持不变 |
@@ -3036,7 +3471,7 @@ print>>readfile("tamu.txt")
 p.int = 1
 bagian.str = ""
 while p <= filesize("besar.bin"):
-  bagian = readfile("besar.bin", p, 65535)
+  bagian = readfile("besar.bin", p, 1000000)
   p += bagian.size
 ```
 
@@ -3127,6 +3562,7 @@ print>>tambah(3, 4)
 - 注释以 `//` 开头，直到行尾。
 - 程序从第一行运行到最后一行，不需要 `main` 函数。
 - 关键字: `print show int float str bool true false null if elif else is isnot and or not for in range loops break continue input declare variable def return while`。
+- `uint`、`type`、`use`、`import` 和 `include` 不是关键字，仍然可以用作名字。
 
 ### 错误信息
 
