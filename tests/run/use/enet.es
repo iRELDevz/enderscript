@@ -22,6 +22,7 @@ type enet:
 
 type e_host:
   sock.int = 0
+  turn.int = 0
   peers.int = 0
   channels.int = 0
   checksum.bool = false
@@ -105,6 +106,7 @@ type e_out[32768]:
   tries.int = 0
   sent.int = 0
   wait.int = 0
+  turn.int = 0
 
 type e_list[3072]:
   head.int = 0
@@ -634,6 +636,20 @@ def e_clear(p.int):
     e_chan[c].rin = 0
     e_chan[c].uin = 0
 
+// kejadian tamu p yang belum diambil dibuang, biar ga ketuker sama tamu berikutnya yang dapet nomor ini
+def e_forget(p.int):
+  i.int = e_host.first
+  n.int = 0
+  e_host.first = 0
+  e_host.last = 0
+  while i > 0:
+    n = e_in[i].next
+    if e_in[i].peer is p:
+      e_in_free(i)
+    else:
+      e_event(i, e_in[i].kind)
+    i = n
+
 def e_open(p.int, address.str, channels.int):
   c.int = 0
   j.int = 0
@@ -743,6 +759,8 @@ def e_queue.bool(p.int, kind.int, chan.int, rest.str, size.int, first.bool):
   e_out[i].usn = usn
   e_out[i].size = size
   e_out[i].first = first
+  e_host.turn += 1
+  e_out[i].turn = e_host.turn
   e_peer[p].sentall += e_out[i].data.size
   if (kind & 128) is 0:
     q += 1
@@ -830,6 +848,7 @@ def e_flush_peer(p.int, check.bool):
   room.int = 0
   n.int = 0
   i.int = 0
+  j.int = 0
   c.int = 0
   w.int = 0
   limit.int = 0
@@ -861,60 +880,63 @@ def e_flush_peer(p.int, check.bool):
         return
     if e_list[q].head is 0 and e_list[q + 2].head is 0 and e_host.now - e_peer[p].heard >= e_peer[p].ping:
       e_queue(p, 133, 255, "", 0, true)
-    // yang pasti nyampe
+    // sesuai urutan antrenya. kalo yang boleh ilang kesusul yang pasti nyampe, di sana dikira basi
     limit = e_peer[p].throttle * e_peer[p].window / 32
     if limit < e_peer[p].mtu:
       limit = e_peer[p].mtu
     i = e_list[q].head
-    while i > 0:
-      n = e_out[i].data.size
-      if e_blocked(i, p) or e_out[i].size > 0 and e_peer[p].transit + e_out[i].size > limit:
-        break
+    j = e_list[q + 1].head
+    while i > 0 or j > 0:
+      if j is 0 or i > 0 and e_out[i].turn - e_out[j].turn < 0:
+        // yang pasti nyampe
+        if e_blocked(i, p) or e_out[i].size > 0 and e_peer[p].transit + e_out[i].size > limit:
+          i = 0
+          continue
+        n = e_out[i].data.size
+        if n > room:
+          more = true
+          break
+        e_cut(q, i)
+        if e_out[i].chan isnot 255 and e_out[i].tries is 0:
+          c = e_at(p, e_out[i].chan)
+          w = e_out[i].rsn >> 12
+          e_chan[c].used |= 1 << w
+          e_windows[(c - 1) * 16 + w + 1] += 1
+        e_out[i].tries += 1
+        if e_out[i].wait is 0:
+          e_out[i].wait = e_peer[p].rtt + 4 * e_peer[p].jitter
+        e_out[i].sent = e_host.now
+        if e_list[q + 2].head is 0:
+          e_peer[p].next = e_host.now + e_out[i].wait
+        e_put(q + 2, i, 0)
+        e_peer[p].transit += e_out[i].size
+        timed = true
+        pkt += e_out[i].data
+        room -= n
+        i = e_list[q].head
+        continue
+      // yang boleh ilang
+      n = e_out[j].data.size
       if n > room:
         more = true
         break
-      e_cut(q, i)
-      if e_out[i].chan isnot 255 and e_out[i].tries is 0:
-        c = e_at(p, e_out[i].chan)
-        w = e_out[i].rsn >> 12
-        e_chan[c].used |= 1 << w
-        e_windows[(c - 1) * 16 + w + 1] += 1
-      e_out[i].tries += 1
-      if e_out[i].wait is 0:
-        e_out[i].wait = e_peer[p].rtt + 4 * e_peer[p].jitter
-      e_out[i].sent = e_host.now
-      if e_list[q + 2].head is 0:
-        e_peer[p].next = e_host.now + e_out[i].wait
-      e_put(q + 2, i, 0)
-      e_peer[p].transit += e_out[i].size
-      timed = true
-      pkt += e_out[i].data
-      room -= n
-      i = e_list[q].head
-    // yang boleh ilang
-    i = e_list[q + 1].head
-    while i > 0:
-      n = e_out[i].data.size
-      if n > room:
-        more = true
-        break
-      if e_out[i].size > 0 and e_out[i].first:
+      if e_out[j].size > 0 and e_out[j].first:
         e_peer[p].counter = (e_peer[p].counter + 7) % 32
         if e_peer[p].counter > e_peer[p].throttle:
-          rsn = e_out[i].rsn
-          usn = e_out[i].usn
-          while i > 0 and e_out[i].rsn is rsn and e_out[i].usn is usn:
-            e_cut(q + 1, i)
-            e_out_free(i)
-            i = e_list[q + 1].head
-            if i > 0 and e_out[i].first:
+          rsn = e_out[j].rsn
+          usn = e_out[j].usn
+          while j > 0 and e_out[j].rsn is rsn and e_out[j].usn is usn:
+            e_cut(q + 1, j)
+            e_out_free(j)
+            j = e_list[q + 1].head
+            if j > 0 and e_out[j].first:
               break
           continue
-      pkt += e_out[i].data
+      pkt += e_out[j].data
       room -= n
-      e_cut(q + 1, i)
-      e_out_free(i)
-      i = e_list[q + 1].head
+      e_cut(q + 1, j)
+      e_out_free(j)
+      j = e_list[q + 1].head
     if pkt.size > 0:
       e_emit(p, pkt, timed)
     else:
@@ -1726,6 +1748,7 @@ def enet_disconnect(p.int, value.uint):
   s.int = e_peer[p].state
   if s is 0 or s >= 7:
     return
+  e_forget(p)
   e_clear(p)
   if s is 5 or s is 6:
     e_host.recount = true
@@ -1749,6 +1772,7 @@ def enet_disconnect_later(p.int, value.uint):
 def enet_disconnect_now(p.int, value.uint):
   if e_peer[p].state is 0:
     return
+  e_forget(p)
   if e_peer[p].state isnot 9 and e_peer[p].state isnot 7:
     e_clear(p)
     e_queue(p, 68, 255, char(value, 4), 0, true)
@@ -1756,6 +1780,7 @@ def enet_disconnect_now(p.int, value.uint):
   e_reset(p)
 
 def enet_reset(p.int):
+  e_forget(p)
   e_reset(p)
 
 def enet_timeout(p.int, tries.int, least.int, most.int):
@@ -1817,17 +1842,20 @@ def enet_service.int(ms.int):
     wait -= e_host.now
     if wait < 0:
       wait = 0
+    // semua yang udah dateng diterima dulu dan langsung dikirimin tanda terima, baru kejadiannya dikasih.
+    // kalo kebalik, tanda terimanya nungguin programnya dan jaringannya jadi keliatan lambat
     got = 0
-    while got < 256:
+    while got < 256 and e_pool.inused < 16384:
       d = recv(e_host.sock, wait)
       if d is null:
         break
       e_host.now = time() + 1
       e_handle(d, sender())
-      if e_host.first > 0:
-        return e_take()
       wait = 0
       got += 1
+    if e_host.first > 0:
+      e_flush_all(true)
+      return e_take()
     if got is 0 and time() + 1 >= stop:
       enet.kind = 0
       return 0
