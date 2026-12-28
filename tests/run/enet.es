@@ -174,3 +174,20 @@ print>>{e_pool.outused} " " {e_pool.inused}
 print>>{enet_open(port, 2, 2)}
 p = enet_connect("localhost:" + str(port), 2, 1)
 print>>{tunggu(1)} " " {tunggu(1)}
+
+// yang boleh ilang ga kesusul yang pasti nyampe, walau dikirim barengan
+enet_throttle(p, 5000, 2, 0)
+urut = 0
+for i in range(1, 30):
+  enet_send(p, 0, "pasti", 1)
+  enet_send(p, 0, "boleh ilang", 0)
+while urut < 60 and tunggu(3):
+  urut += 1
+print>>{urut}
+
+// yang udah di-reset ga dapet kejadian lagi
+loops(3):
+  enet_send(p, 0, "antri", 1)
+print>>{tunggu(3)} " " {enet.data}
+enet_reset(enet.peer)
+print>>{enet_service(50)}
