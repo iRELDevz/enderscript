@@ -104,6 +104,13 @@
     %assign %%i 0
     %rep %0 - 1
         %rotate 1
+        %assign %%j 0
+        %rep %%i
+            %ifidni %1, XSR_%[%%j]
+                %error register argumen SYS udah ketimpa argumen sebelumnya
+            %endif
+            %assign %%j %%j + 1
+        %endrep
         X_ARG XSR_%[%%i], %1
         %assign %%i %%i + 1
     %endrep
