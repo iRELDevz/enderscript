@@ -59,11 +59,14 @@ function Invoke-Native([string]$Exe, [string[]]$Arguments, [string]$WorkingDirec
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardInput = $true
     $proc = [System.Diagnostics.Process]::Start($psi)
-    if ($InputBytes) {
-        $proc.StandardInput.BaseStream.Write($InputBytes, 0, $InputBytes.Length)
-        $proc.StandardInput.BaseStream.Flush()
-    }
-    $proc.StandardInput.Close()
+    # programnya bisa mati sebelum inputnya abis dibaca. itu urusan tesnya, bukan alasan buat berenti semua
+    try {
+        if ($InputBytes) {
+            $proc.StandardInput.BaseStream.Write($InputBytes, 0, $InputBytes.Length)
+            $proc.StandardInput.BaseStream.Flush()
+        }
+        $proc.StandardInput.Close()
+    } catch { }
     $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
     $stderrTask = $proc.StandardError.ReadToEndAsync()
     $proc.WaitForExit()
