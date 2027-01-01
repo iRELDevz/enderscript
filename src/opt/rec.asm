@@ -4306,6 +4306,7 @@ FUNC rm_new
     call rc_vnew
     mov [rdx + VR_ALEN], esi
     mov dword [rdx + VR_FN], 0
+    mov byte [rdx + VR_OURS], 1
     mov ecx, [rm_tok]
     mov [rdx + VR_TOK], ecx
     ENDF

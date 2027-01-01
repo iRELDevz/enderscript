@@ -46,7 +46,7 @@ CODE
 %define PH_REDO  18             ; bit di PT_HI: putaran yang udah jalan boleh diulang
 
 ; loop dari statement r12 (for / loops). badan = ecx..edx, r8d = jumlah putaran (node)
-FUNC b_loop, 176
+FUNC b_loop, 208
     mov [L(112)], ecx
     mov eax, [b_shift]
     mov [L(160)], eax
@@ -54,6 +54,10 @@ FUNC b_loop, 176
     mov eax, [kp_path]
     mov [L(164)], eax
     mov eax, [fc_arm]
+    and eax, 64
+    mov [L(172)], eax               ; > 0 = panggilan yang tetep udah dihitung
+    mov eax, [fc_arm]
+    and eax, ~64
     mov [L(48)], eax
     mov dword [fc_arm], 0
     and eax, ~32
@@ -136,6 +140,31 @@ FUNC b_loop, 176
     call scan_mod
     mov esi, eax
     mov edi, edx
+    ; ada panggilan fungsi yang jawabannya sama terus?
+    mov eax, [L(48)]
+    and eax, ~32
+    or eax, [L(172)]
+    or eax, [L(160)]
+    or eax, [L(80)]
+    or eax, [L(96)]
+    or eax, [sweep]
+%ifdef PAR
+    or eax, [L(156)]
+    or eax, [par_in]
+%endif
+    test eax, eax
+    jnz .no_once
+    cmp dword [ko_n], KO_MAX - KO_LOOP
+    ja .no_once
+    mov [ko_var], r14d
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    mov r8d, esi
+    mov r9d, edi
+    call ko_scan
+    test eax, eax
+    jnz .once
+.no_once:
     ; variabel for-nya ada di memori: diisi tiap putaran aja
     mov dword [L(88)], -1
     cmp r14d, -1
@@ -282,6 +311,69 @@ FUNC b_loop, 176
     MK O_ADD, r15d, eax, 0
     mov [lc_end], eax
     call loop_core
+    jmp .ret
+
+    ; dihitung di sini, terus loopnya dibangun kayak biasa. loop yang ga jalan sama sekali ga boleh manggil juga
+.once:
+    mov [L(176)], eax
+    mov eax, [ko_cand]
+    mov [L(180)], eax
+    mov eax, [ko_cand + 4]
+    mov [L(184)], eax
+    mov eax, [ko_cand + 8]
+    mov [L(188)], eax
+    mov eax, [ko_cand + 12]
+    mov [L(192)], eax
+    mov eax, [ko_n]
+    mov [L(196)], eax
+    mov dword [L(168)], 0
+    cmp dword [L(92)], 0
+    jne .on_sure
+    ND rax, r15d
+    cmp dword [rax + N_LO], 1
+    jge .on_sure
+    mov ecx, 1
+    call mk_const
+    MK O_CMP, r15d, eax, 0, C_GE
+    mov ecx, eax
+    mov edx, edi
+    mov r8d, esi
+    call b_if
+    inc dword [L(168)]
+    mov ecx, r15d
+    mov edx, 1
+    mov r8d, INT_MAX
+    call mk_pi_range
+    mov r15d, eax
+.on_sure:
+    xor r13d, r13d
+.on_l:
+    lea rax, [L(180)]
+    mov ecx, [rax + r13 * 4]
+    call b_expr
+    lea rdx, [L(180)]
+    mov ecx, [rdx + r13 * 4]
+    mov edx, [ko_n]
+    inc dword [ko_n]
+    lea r8, [ko_tab]
+    mov [r8 + rdx * 8], ecx
+    mov [r8 + rdx * 8 + 4], eax
+    inc r13d
+    cmp r13d, [L(176)]
+    jb .on_l
+    mov eax, [L(48)]
+    or eax, 64
+    mov [fc_arm], eax
+    mov ecx, [L(112)]
+    mov edx, [L(4)]
+    mov r8d, r15d
+    call b_loop
+    mov eax, [L(196)]
+    mov [ko_n], eax
+    cmp dword [L(168)], 0
+    je .ret
+    call b_else
+    call b_endif
     jmp .ret
 
 .peel:
@@ -2291,6 +2383,9 @@ FUNC loop_core, 208
     mov edx, 1
     call pj_hold
     call carry
+%ifndef CPU_X86
+    call early
+%endif
 .down:
     call down
 .leave:
