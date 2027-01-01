@@ -1,1 +1,0 @@
-use_twice_var.es:2:1: warning: variable 'versi' is already declared at line 1 of use/versi.es, the latest declaration claims the value

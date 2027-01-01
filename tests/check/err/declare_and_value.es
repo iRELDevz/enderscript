@@ -1,1 +1,0 @@
-declare.nama = str "x"

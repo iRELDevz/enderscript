@@ -1,1 +1,0 @@
-byte_one.es:1:8: semantic error: 'byte' needs two or three values, like 'byte(text, 1)' or 'byte(text, 1, 4)'

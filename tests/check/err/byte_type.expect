@@ -1,1 +1,0 @@
-byte_type.es:1:8: type error: 'byte' needs a str and an int, got int

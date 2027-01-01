@@ -1,1 +1,0 @@
-writefile("a.txt")

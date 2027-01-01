@@ -1,1 +1,0 @@
-byte_count.es:1:23: semantic error: the number of bytes must be written as 1 to 4, or as -1 to -4 for the reverse order

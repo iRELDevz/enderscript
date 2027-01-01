@@ -1,1 +1,0 @@
-find_assign.es:2:5: type error: cannot assign int to str variable 'a'
