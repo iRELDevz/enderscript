@@ -469,6 +469,9 @@ if menang:
   print>>"hore"
 if not menang:
   print>>"coba lagi"
+
+if (x < 3 or x > 10) and menang:
+  print>>"boleh"
 ```
 
 | Operator | Meaning | Types |
@@ -483,6 +486,7 @@ if not menang:
 - A `bool` can stand on its own: `if menang:` is the same as `if menang is true:`. This also works for array elements and function results.
 - `not` binds tightest: `not a is 3 and b` means `(not (a is 3)) and b`.
 - `and` binds tighter than `or`. Evaluation stops as soon as the result is known.
+- Parentheses group conditions: in `(x < 3 or x > 10) and menang`, the `or` is worked out first. `not (a is 1 or b is 1)` reverses everything inside. Each value is compared inside the parentheses, so `(a or b) is 1` is an error.
 - One condition can hold up to 8000 comparisons.
 - Short form: `x or y is Z` means `x is Z or y is Z`, and `x and y is Z` means `x is Z and y is Z`.
 - Strings are compared by content and can be compared with `null`.
@@ -1365,6 +1369,9 @@ if menang:
   print>>"hore"
 if not menang:
   print>>"coba lagi"
+
+if (x < 3 or x > 10) and menang:
+  print>>"boleh"
 ```
 
 | Operator | Arti | Tipe |
@@ -1379,6 +1386,7 @@ if not menang:
 - `bool` boleh berdiri sendiri: `if menang:` sama dengan `if menang is true:`. Elemen array dan hasil fungsi juga bisa.
 - `not` paling kuat: `not a is 3 and b` artinya `(not (a is 3)) and b`.
 - `and` lebih kuat dari `or`. Pengecekan berhenti begitu hasilnya sudah pasti.
+- Tanda kurung mengelompokkan kondisi: di `(x < 3 or x > 10) and menang`, `or`-nya dihitung lebih dulu. `not (a is 1 or b is 1)` membalik semua yang ada di dalamnya. Perbandingannya ditulis di dalam kurung, jadi `(a or b) is 1` itu error.
 - Satu kondisi bisa berisi sampai 8000 perbandingan.
 - Bentuk singkat: `x or y is Z` artinya `x is Z or y is Z`, dan `x and y is Z` artinya `x is Z and y is Z`.
 - Str dibandingkan isinya, dan boleh dibandingkan dengan `null`.
@@ -2261,6 +2269,9 @@ if menang:
   print>>"hore"
 if not menang:
   print>>"coba lagi"
+
+if (x < 3 or x > 10) and menang:
+  print>>"boleh"
 ```
 
 | 演算子 | 意味 | 型 |
@@ -2275,6 +2286,7 @@ if not menang:
 - `bool` は単独で条件にできます: `if menang:` は `if menang is true:` と同じです。配列の要素や関数の結果にも使えます。
 - `not` が最も優先されます: `not a is 3 and b` は `(not (a is 3)) and b` を意味します。
 - `and` は `or` より優先されます。結果が確定した時点で評価を止めます。
+- かっこで条件をまとめられます: `(x < 3 or x > 10) and menang` では `or` が先に評価されます。`not (a is 1 or b is 1)` はかっこの中全体を反転します。比較はかっこの中に書くので、`(a or b) is 1` はエラーです。
 - 1 つの条件に書ける比較は 8000 個までです。
 - 省略形: `x or y is Z` は `x is Z or y is Z`、`x and y is Z` は `x is Z and y is Z` を意味します。
 - 文字列は内容で比較され、`null` と比較することもできます。
@@ -3157,6 +3169,9 @@ if menang:
   print>>"hore"
 if not menang:
   print>>"coba lagi"
+
+if (x < 3 or x > 10) and menang:
+  print>>"boleh"
 ```
 
 | 运算符 | 含义 | 类型 |
@@ -3171,6 +3186,7 @@ if not menang:
 - `bool` 可以单独作为条件: `if menang:` 等同于 `if menang is true:`。数组元素和函数结果也可以。
 - `not` 的优先级最高: `not a is 3 and b` 表示 `(not (a is 3)) and b`。
 - `and` 的优先级高于 `or`。结果一旦确定就停止求值。
+- 可以用括号给条件分组: 在 `(x < 3 or x > 10) and menang` 中，先计算 `or`。`not (a is 1 or b is 1)` 会将括号内的全部内容取反。比较要写在括号里面，所以 `(a or b) is 1` 是错误的。
 - 一个条件最多可以有 8000 个比较。
 - 简写形式: `x or y is Z` 表示 `x is Z or y is Z`，`x and y is Z` 表示 `x is Z and y is Z`。
 - 字符串按内容比较，也可以与 `null` 比较。
