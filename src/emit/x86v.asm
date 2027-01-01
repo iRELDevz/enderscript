@@ -1691,7 +1691,7 @@ v_info:
     mov ecx, [rbx + N_A]
     add rcx, [ir]
     test byte [rcx + N_FL], FL_VEC
-    jz .r
+    jz w_info
     mov dword [ci_flag], CI_EARLY
     jmp .x1
 .splat:

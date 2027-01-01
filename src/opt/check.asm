@@ -327,13 +327,23 @@ FUNC fc_worth
     cmp word [rbx + N_AUX], SQ_CHARF
     jne .l
     ND rcx, [rbx + N_A]
+    cmp word [rcx + N_AUX], SQ_BLEN
+    je .window
     cmp word [rcx + N_AUX], SQ_FLAT
     jne .l
+.char_idx:
     mov eax, [rbx + N_B]
 .slope:
     call fc_slope
     or edi, eax
     jmp .l
+    ; byte teks: bisa lewat jendelanya?
+.window:
+    mov ecx, [rbx + N_C]
+    call win_get
+    test eax, eax
+    jz .l
+    jmp .char_idx
 .loop:
     xor edi, edi
 .done:

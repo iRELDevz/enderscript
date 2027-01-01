@@ -1520,6 +1520,8 @@ FUNC tx_read
     jb .got
     mov dword [rax + N_LO], 0
     mov dword [rax + N_HI], TX_MAX
+    cmp r12d, SQ_BLEN
+    je .window
     cmp r12d, SQ_FLAT
     jne .got
     mov dword [rax + N_HI], TX_FLAT
@@ -1529,6 +1531,20 @@ FUNC tx_read
     mov ecx, [rcx + r14 * 4]
     mov [rax + N_D], ecx
     call mem_bump
+    mov edx, esi
+    jmp .got
+    ; jendelanya jadi ngeliatin isi yang sekarang
+.window:
+    test r13d, r13d
+    jnz .got
+    mov esi, edx
+    mov ecx, r14d
+    call win_get
+    test eax, eax
+    jz .win_no
+    mov ecx, eax
+    call mem_bump
+.win_no:
     mov edx, esi
 .got:
     mov eax, edx
@@ -1704,6 +1720,18 @@ FUNC b_char, 16
 ; langsung error
 FUNC b_byte, 16
     PART rbx, ecx
+    mov eax, [tx_probe]
+    mov [L(8)], eax
+    mov dword [tx_probe], 0
+    test eax, eax
+    jz .real
+    ; dari cond_cost: cuma nyoba, 0 kalo ga bisa dibaca tanpa cek
+    cmp byte [rbx + V_NEG], OP_BYTE
+    jne .fail
+    PART rax, [rbx + V_DATA]
+    cmp byte [rax + V_KIND], VK_VAR
+    jne .fail
+.real:
     mov eax, [tmp_str]
     mov [L(0)], eax
     mov ecx, [rbx + V_DATA]
@@ -1781,12 +1809,43 @@ FUNC b_byte, 16
 .where:
     mov ecx, edi
     call tx_home
+    mov [L(4)], eax
     mov ecx, eax
     mov edx, SQ_BLEN
     xor r8d, r8d
     mov r9d, edi
     call tx_read
     mov esi, eax
+    ; loop versi tanpa cek, teksnya ga berubah di dalemnya: nomornya udah dicek sebelum loopnya mulai
+    cmp dword [fc_phi], 0
+    je .checked
+    cmp dword [L(4)], 0
+    je .checked
+    test r13d, r13d
+    jnz .checked
+    mov ecx, edi
+    call win_get
+    test eax, eax
+    jz .checked
+    mov r14d, eax
+    mov ecx, r12d
+    mov edx, esi
+    neg edx
+    call fc_try
+    test eax, eax
+    jz .checked
+    mov ecx, r12d
+    mov edx, 1
+    mov r8d, TX_MAX
+    call mk_pi_range
+    MK O_LOAD, eax, 0, r14d
+    jmp .r
+.fail:
+    xor eax, eax
+    jmp .r
+.checked:
+    cmp dword [L(8)], 0
+    jne .fail
     mov ecx, O_STREQ
     call nd_new
     mov [rax + N_A], esi
@@ -1811,6 +1870,7 @@ FUNC b_byte, 16
     mov ecx, [bl_line]
     mov [rax + N_D], ecx
     mov eax, edx
+.r:
     ENDF
 
 BSS
@@ -3536,6 +3596,8 @@ FUNC cond_cost, 16
     je .one
     cmp eax, OP_CHAR
     je .char
+    cmp eax, OP_BYTE
+    je .char
     cmp eax, OP_BAND
     jae .two
     cmp eax, OP_RAND
@@ -3559,7 +3621,13 @@ FUNC cond_cost, 16
     mov rcx, rbx
     sub rcx, [g_parts]
     shr ecx, 4
+    cmp byte [rbx + V_NEG], OP_BYTE
+    jne .ch_go
+    call b_byte
+    jmp .ch_got
+.ch_go:
     call b_char
+.ch_got:
     test eax, eax
     jz .bad
     jmp .inside

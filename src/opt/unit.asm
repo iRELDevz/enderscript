@@ -144,7 +144,11 @@ FUNC layout
     mov edx, [rsi + VR_ALEN]
     test edx, edx
     jz .kind_ok
+    lea ecx, [rbx - 1]
+    call is_win
     mov eax, 2
+    mov ecx, 0
+    jnz .kind_ok                    ; jendela teks: isinya numpang
     lea ecx, [rbx - 1]
     push rdx
     call el_size
@@ -366,7 +370,7 @@ FUNC flat_vars, 8
     jns .zero
     mov edx, dword [g_nvars]
     shl edx, 5
-    lea r8d, [edx + (FLAT_MAX + PILE_VARS * 2 + 5) * VR_SIZE]
+    lea r8d, [edx + (FLAT_MAX + WIN_MAX + PILE_VARS * 2 + 5) * VR_SIZE]
     lea rcx, [g_vars]
     call rc_grow
     xor esi, esi
@@ -411,9 +415,105 @@ FUNC flat_vars, 8
     mov dword [rdx + VR_ALEN], TX_FLAT + 65
     jmp .l
 .piles:
+    call win_vars
     call pile_vars
 .none:
     ENDF
+
+; jendela teks: array byte bayangan yang isinya ya isi teksnya langsung, jadi ga punya tempat sendiri. dipake
+; byte() di loop versi tanpa cek: buat optimizer sama aja kayak array biasa. yang kepake dibagi win_get
+BSS
+g_nw0    resd 1         ; nomor variabel jendela pertama
+win_n    resd 1         ; 0 = programnya ga pake byte()
+win_tab  resd WIN_MAX   ; teks yang diliatin, -1 = masih nganggur
+CODE
+FUNC win_vars
+    xor esi, esi
+.l:
+    cmp esi, dword [g_nparts]
+    jae .r
+    PART rbx, esi
+    inc esi
+    cmp word [rbx + V_KIND], VK_EXPR | OP_BYTE << 8
+    jne .l
+    mov eax, dword [g_nvars]
+    mov [g_nw0], eax
+    xor esi, esi
+.new:
+    mov eax, dword [g_nvars]
+    inc dword [g_nvars]
+    VARP rdx, eax
+    ZERO8 rdx
+    ZERO8 rdx + 8
+    ZERO8 rdx + 16
+    ZERO8 rdx + 24
+    mov word [rdx + VR_TYPE], TY_INT
+    mov dword [rdx + VR_ALEN], TX_MAX
+    lea rcx, [win_tab]
+    mov dword [rcx + rsi * 4], -1
+    inc esi
+    cmp esi, WIN_MAX
+    jb .new
+    mov [win_n], esi
+.r:
+    ENDF
+
+; variabel ecx itu jendela? nz kalo iya, eax = yang keberapa
+is_win:
+    mov eax, ecx
+    sub eax, [g_nw0]
+    cmp eax, [win_n]
+    jae .no
+    cmp eax, -1
+    ret
+.no:
+    cmp eax, eax
+    ret
+; sama, eax = variabel teksnya
+win_text:
+    call is_win
+    jz .r
+    lea rdx, [win_tab]
+    mov eax, [rdx + rax * 4]
+    cmp eax, -1
+.r:
+    ret
+
+; jendela buat teks ecx -> eax, 0 kalo ga dapet
+win_get:
+    cmp ecx, [g_nv0]
+    jae .no
+    VARP rax, ecx
+    cmp dword [rax + VR_ALEN], 0
+    jne .no
+    ; punya fungsi rekursif: isinya bisa ganti di panggilan yang di dalam
+    mov eax, [rax + VR_FN]
+    test eax, eax
+    jz .look
+    dec eax
+    FNP rdx, eax
+    test dword [rdx + FN_FLAG], FF_REC
+    jnz .no
+.look:
+    lea rdx, [win_tab]
+    xor eax, eax
+.l:
+    cmp eax, [win_n]
+    jae .no
+    cmp [rdx + rax * 4], ecx
+    je .hit
+    cmp dword [rdx + rax * 4], -1
+    je .new
+    inc eax
+    jmp .l
+.new:
+    mov [rdx + rax * 4], ecx
+.hit:
+    add eax, [g_nw0]
+    ret
+.no:
+    xor eax, eax
+    ret
 
 FUNC codegen, 16
     call pool_compact
@@ -500,6 +600,16 @@ FUNC codegen, 16
     inc esi
     jmp .flats
 .flats_done:
+    mov esi, [g_nw0]
+    mov edi, [win_n]
+.wins:
+    dec edi
+    js .wins_done
+    mov rax, [av_range]
+    mov dword [rax + rsi * 8 + 4], 255
+    inc esi
+    jmp .wins
+.wins_done:
     call vars_read
     ; satu variabel tambahan buat optimizernya sendiri, ga pernah punya tempat di memori
     VARP rax, ebx
@@ -1115,6 +1225,7 @@ FUNC do_unit
 %ifdef CPU_X64
     call recip
 %endif
+    call late_run
     call ra_run
     cmp dword [ra_vspill], 0
     je .fits

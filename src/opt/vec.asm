@@ -390,6 +390,16 @@ FUNC dep_run, 40
     mov eax, [rsi + N_A]
     test eax, eax
     jz .no
+    ; indexnya sama persis, bedanya cuma angkanya (a[i] sama a[i - 1]): jaraknya udah ketauan dari sekarang,
+    ; dicek pas jalan juga bakal tetep ga aman
+    call strip
+    mov edi, eax
+    mov eax, [rbx + N_A]
+    test eax, eax
+    jz .no
+    call strip
+    cmp eax, edi
+    je .no
     mov eax, [fc_phi]
     mov [L(0)], eax
     mov eax, [fc_rg]
@@ -1900,6 +1910,9 @@ FUNC vec_analyze, 32
 %ifndef AVX2
     jmp .no
 %else
+    mov ecx, [rbx + N_C]
+    call is_win
+    jnz .no
     inc dword [L(20)]
     sub dword [L(16)], 6
     mov ecx, 4

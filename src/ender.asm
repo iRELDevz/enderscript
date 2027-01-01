@@ -88,8 +88,10 @@ CODE
 %ifdef PAR
 %include "opt/par.asm"
 %endif
+%include "opt/kupas.asm"
 %include "opt/loop.asm"
 %include "opt/array.asm"
+%include "opt/late.asm"
 %include "opt/ra.asm"
 %include "opt/tile.asm"
 %ifdef CPU_X64

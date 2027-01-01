@@ -1653,6 +1653,26 @@ FUNC ra_clean
     call ra_flags
     test eax, eax
     jnz .c1
+%else
+    ; dua perbandingan pecahan: ngumpulin hasilnya di register kemahalan, mending dites satu-satu
+    ND rcx, [rbx + N_A]
+    xor edx, edx
+    cmp byte [rcx + N_OP], O_OR
+    je .c_flt
+    inc edx
+    cmp byte [rcx + N_OP], O_AND
+    jne .c_use
+.c_flt:
+    ND rax, [rcx + N_A]
+    cmp byte [rax + N_OP], O_FCMP
+    jne .c_use
+    ND rax, [rcx + N_B]
+    cmp byte [rax + N_OP], O_FCMP
+    jne .c_use
+    mov ecx, [rbx + N_A]
+    call ra_chain
+    test eax, eax
+    jnz .c1
 %endif
     jmp .c_use
 .c_sure:
@@ -2120,6 +2140,8 @@ FUNC ra_clean
     call .single
     jne .sh_r
     cmp byte [rcx + N_OP], O_SHL
+    jne .sh_r
+    cmp word [rcx + N_AUX], 0
     jne .sh_r
 %ifndef CPU_ARM64
     cmp dword [rcx + N_C], 3

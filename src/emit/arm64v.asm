@@ -562,6 +562,9 @@ CODE_AFTER_RODATA
 FUNC v_addr
     mov r13d, ecx
     mov ecx, [rbx + N_C]
+    call win_text
+    jnz .window
+    mov ecx, [rbx + N_C]
     call el_size
     shr eax, 1
     mov edi, eax
@@ -595,6 +598,21 @@ FUNC v_addr
     mov edx, eax
     mov eax, 2
     sub eax, edi
+    ENDF
+.window:
+    mov r12d, eax
+    mov ecx, [rbx + N_A]
+    mov edx, X17
+    call reg_of
+    mov esi, eax
+    mov ecx, r12d
+    mov edx, [rbx + N_D]
+    dec edx
+    call win_base
+    RRR 0x8B204000 | (2 << 13), X8, X8, esi
+    mov dword [ea_reg], X8
+    mov eax, 2
+    xor edx, edx
     ENDF
 
 ; lebarin isi v ecx dari lajur edx jadi lajur r8d (0 = 32, 1 = 16, 2 = 8). r9d = 1 kalo bertanda

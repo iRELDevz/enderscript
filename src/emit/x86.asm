@@ -1317,6 +1317,15 @@ FUNC c_cond
 
 ; ---- info buat pembagi register
 
+; baca array node rbx: yang lewat jendela teks butuh scratch sebelum indexnya kebaca
+w_info:
+    mov ecx, [rbx + N_C]
+    call is_win
+    jz .r
+    mov dword [ci_first], R_A
+.r:
+    ret
+
 ; node rbx: register apa aja yang rusak, hasilnya di mana
 cpu_info:
     mov dword [ci_first], 0
@@ -1336,6 +1345,8 @@ cpu_info:
     jbe .div
     cmp eax, O_SEL
     je .sel
+    cmp eax, O_LOAD
+    je w_info
     cmp eax, O_GCD
     je .gcd
 %ifdef CPU_X64
@@ -2289,6 +2300,8 @@ FUNC c_value, 16
     lea rdx, [sh_ops]
     movzx r15d, byte [rdx + rax - O_SHL]
     mov r14d, [rbx + N_C]
+    cmp word [rbx + N_AUX], 0
+    jne .turn
     cmp r15d, 4
     jne .shift_mov
     cmp r14d, 1
@@ -2321,6 +2334,15 @@ FUNC c_value, 16
     mov r8d, r14d
     call sh_ri
     jmp .flagged
+.turn:
+    mov ecx, r12d
+    mov edx, esi
+    call mov_rn
+    mov ecx, r12d
+    xor edx, edx                    ; rol
+    mov r8d, r14d
+    call sh_ri
+    jmp .store
 
 .cmp:
     ; kebalikan bool: x ^ 1
@@ -3140,6 +3162,9 @@ rm_elem:
     push rdi
     mov rbx, rcx
     mov ecx, [rbx + N_C]
+    call win_text
+    jnz .window
+    mov ecx, [rbx + N_C]
     call el_size
     call bit_size
     mov esi, eax
@@ -3190,6 +3215,58 @@ rm_elem:
     pop rsi
     pop rbx
     ret
+    ; jendela teks: alamat isinya diambil dulu ke scratch (cpu_info udah tau)
+.window:
+    mov esi, eax
+    mov edi, [rbx + N_D]
+    dec edi
+    mov ecx, [rbx + N_A]
+    test ecx, ecx
+    jz .w_fixed
+    ND rax, ecx
+    cmp byte [rax + N_OP], O_CONST
+    jne .w_var
+    add edi, [rax + N_LO]
+.w_fixed:
+    call .w_slot
+    mov ecx, 0x8B | XW
+.w_done:
+    mov edx, SCRATCH
+    call ins
+    mov ecx, SCRATCH
+    mov edx, edi
+    call rm_base
+    jmp .r
+.w_var:
+    mov eax, [rax + N_LOC]
+    cmp eax, LOC_STACK
+    jb .w_reg
+    mov edx, ecx
+    mov ecx, SCRATCH
+    call mov_rn
+    xor eax, eax
+    mov [fl_node], eax
+    mov [fl_val], eax
+    call .w_slot
+    mov ecx, 0x03 | XW              ; add rax, [teks]
+    jmp .w_done
+.w_reg:
+    push rax
+    call .w_slot
+    mov edx, SCRATCH
+    mov ecx, 0x8B | XW
+    call ins
+    pop rdx
+    mov ecx, SCRATCH
+    xor r8d, r8d
+    call rm_bi
+    mov [m_disp], edi
+    jmp .r
+.w_slot:
+    mov ecx, esi
+    call var_va
+    mov ecx, eax
+    jmp rm_abs
 
 ; eax = 1 2 4 8 -> eax = log2
 bit_size:

@@ -55,6 +55,7 @@ pt_reset:
     mov dword [pl_try], 0
     mov dword [pl_chg], 0
     mov dword [pl_round], 0
+    mov dword [kp_any], 0
     lea rax, [pt_head]
     mov ecx, PT_HASH
 .l:
