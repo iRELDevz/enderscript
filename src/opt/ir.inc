@@ -43,7 +43,8 @@
 %define O_OR      7
 %define O_XOR     8
 %define O_NEG     9
-%define O_SHL     10    ; c = geseran
+%define O_SHL     10    ; c = geseran. aux SHL_TURN: yang keluar di atas masuk lagi dari bawah (cuma dari late.asm)
+%define SHL_TURN  1
 %define O_SHR     11
 %define O_SAR     12
 %define O_DIV     13
@@ -174,6 +175,7 @@
 %define O_CUT     70    ; w = potongan teks d (VW_*, belum disalin), a = mulai dari mana, b = banyaknya
                         ; aux 0: per byte, 1: per huruf, 2: sama, tapi c = SQ_ONE teksnya, 3: teksnya punya
                         ; catatan (tc_var). yang 2 juga punya
+%define WIN_MAX 32              ; jendela teks paling banyak (win_vars)
 %define VW_BASE 0x1000000       ; nomor variabel potongan: segini di atas banyak variabel
 %define O_END     127
 

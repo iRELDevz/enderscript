@@ -1420,11 +1420,21 @@ FUNC c_value, 16
     mov ecx, esi
     mov edx, SCRATCH
     call reg_of
+    cmp word [rbx + N_AUX], 0
+    jne .turn
     mov edx, eax
     mov ecx, r12d
     mov r8d, [rbx + N_C]
     mov eax, r13d
     call shift_ri
+    jmp .store
+.turn:
+    mov edx, eax
+    mov r15d, 32
+    sub r15d, [rbx + N_C]
+    shl r15d, 10
+    or r15d, 0x13800000             ; extr w, x, x, 32 - geseran
+    RRR r15d, r12d, edx, eax
     jmp .store
 
 .cmp:
@@ -2249,6 +2259,9 @@ FUNC elem
     mov r12d, ecx
     mov r13d, edx
     mov ecx, [rbx + N_C]
+    call win_text
+    jnz .window
+    mov ecx, [rbx + N_C]
     call el_size
     shr eax, 1
     cmp eax, 4
@@ -2354,6 +2367,73 @@ FUNC elem
     RRR esi, r12d, r15d, r13d
 .r:
     ENDF
+    ; jendela teks: selalu dibaca, satu byte
+.window:
+    mov edi, eax
+    mov r15d, [rbx + N_D]
+    dec r15d
+    mov r13d, -1
+    mov ecx, [rbx + N_A]
+    test ecx, ecx
+    jz .w_base
+    call is_const
+    jne .w_var
+    add r15d, eax
+    jmp .w_base
+.w_var:
+    mov ecx, [rbx + N_A]
+    mov edx, X17
+    call reg_of
+    mov r13d, eax
+.w_base:
+    mov ecx, edi
+    mov edx, r15d
+    call win_base
+    cmp r13d, -1
+    je .w_fixed
+    RRR 0x38604800, r12d, X8, r13d  ; ldrb w, [x8, w, uxtw]
+    jmp .r
+.w_fixed:
+    RRR 0x39400000, r12d, X8, 0
+    jmp .r
+
+; x8 = isi teks ecx + edx. x16 rusak
+win_base:
+    push rdx
+    push rdx
+    call var_va
+    mov edx, eax
+    mov ecx, X8
+    mov r8d, 3
+    mov eax, 0xF9400000
+    call mem_abs
+    pop rdx
+    pop rdx
+    test edx, edx
+    jz .r
+    mov eax, 0x91000000 | (X8 << 5) | X8    ; add x8, x8, ?
+    test edx, edx
+    jns .size
+    neg edx
+    mov eax, 0xD1000000 | (X8 << 5) | X8
+.size:
+    cmp edx, 4096
+    jae .far
+    shl edx, 10
+    or eax, edx
+    jmp o4
+.far:
+    push rax
+    push rax
+    mov ecx, 16
+    call mov_ri
+    pop rax
+    pop rax
+    and eax, 0x40000000
+    or eax, 0x8B304000 | (X8 << 5) | X8     ; add / sub x8, x8, w16, uxtw
+    jmp o4
+.r:
+    ret
 
 ; alamat elemen yang masih ada di register. dipake lagi buat elemen tetangganya yang indexnya dari register
 ; yang sama. biasanya di x8, tapi kalo loopnya gantian buka beberapa array tiap array dapet register sendiri

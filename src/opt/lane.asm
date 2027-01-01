@@ -640,6 +640,17 @@ FUNC ln_check, 32
     test ecx, LV_VARY
     jnz .no
 .f_go:
+    ; jendela teks: lajur yang udah berenti bisa baca di luar teksnya
+    cmp r12d, O_LOAD
+    jne .f_mask
+    push rcx
+    push rcx
+    mov ecx, [rbx + N_C]
+    call is_win
+    pop rcx
+    pop rcx
+    jnz .no
+.f_mask:
     cmp dword [ln_msk], 0
     je .l
     or dword [rdi], LV_MASK

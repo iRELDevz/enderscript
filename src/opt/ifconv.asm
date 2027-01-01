@@ -746,6 +746,9 @@ node_cost:
     ret
 .load:
     ; indexnya harus udah pasti aman tanpa ngandelin kondisi cabangnya
+    mov ecx, [rbx + N_C]
+    call is_win
+    jnz .load_ok                    ; jendela teks: udah dicek buat semua putaran
     mov eax, [rbx + N_C]
     shl rax, 5
     add rax, [g_vars]
@@ -1100,13 +1103,45 @@ FUNC if_needs
     jne .deep
     cmp dword [ic_want], 0
     jne .no
-    mov eax, [rbx + N_D]
+    mov edx, [rbx + N_B]
+    ND rax, edx
+    cmp byte [rax + N_OP], O_LOOP
+    jne .join
+    ; N_D itu urutan di daftar variabel loopnya. loopnya masih kebuka, jadi daftarnya ada di framenya
+    mov esi, [rbx + N_D]
+    test esi, esi
+    js .no
+    mov rcx, [cf_top]
+.frame:
+    cmp rcx, [cf_stack]
+    jbe .no
+    cmp [rcx + CF_MARK], edx
+    je .found
+    sub rcx, CF_SIZE
+    jmp .frame
+.found:
+    cmp esi, [rcx + CF_N]
+    jae .no
+    ND rax, [rcx + CF_SLOT]
+    mov eax, [rax + rsi * 4]
     cmp eax, [ic_slot]
     jne .no
-    mov eax, [rbx + N_B]
-    add rax, [ir]
-    cmp byte [rax + N_OP], O_LOOP
-    jne .no
+    jmp .yes
+    ; gabungan dua cabang (putaran yang udah disalin): salah satunya aja cukup
+.join:
+    dec esi
+    js .no
+    mov ebx, [rbx + N_A]
+.arg:
+    test ebx, ebx
+    jz .no
+    ND rax, ebx
+    mov ebx, [rax + N_C]
+    mov ecx, [rax + N_A]
+    mov edx, esi
+    call if_needs
+    test eax, eax
+    jz .arg
 .yes:
     mov eax, 1
     jmp .r
@@ -1148,6 +1183,25 @@ FUNC if_queue
     mov ebx, ecx
     call strip
     mov esi, eax
+    ; n = n * 10 + c, di cabang satunya n = 0: lompatannya mutus antrian perkaliannya
+    mov edx, [rcx + N_OP]
+    mov eax, ebx
+    call strip
+    mov ecx, [rcx + N_OP]
+    cmp dl, O_CONST
+    je .reset
+    cmp cl, O_CONST
+    jne .both
+    mov eax, esi
+.reset:
+    call .times
+    jz .no
+    mov dword [ic_want], 0
+    mov edx, 5
+    call if_needs
+    jmp .r
+.both:
+    ND rcx, esi
     call .big
     jne .no
     mov eax, ebx
@@ -1189,6 +1243,40 @@ FUNC if_queue
     xor eax, eax
 .r:
     ENDF
+; node eax = perkalian / sisa bagi, ditambah ini itu? nz kalo iya, ecx = perkaliannya
+.times:
+    mov edx, 4
+.t_l:
+    call strip
+    movzx r8d, byte [rcx + N_OP]
+    cmp r8d, O_MUL
+    je .t_yes
+    cmp r8d, O_MOD
+    je .t_yes
+    cmp r8d, O_ADD
+    je .t_in
+    cmp r8d, O_SUB
+    jne .t_no
+.t_in:
+    dec edx
+    jz .t_no
+    push rdx
+    push qword [rcx + N_B]
+    mov eax, [rcx + N_A]
+    call .t_l
+    pop rax
+    pop rdx
+    jnz .t_r
+    jmp .t_l
+.t_no:
+    xor eax, eax
+    test eax, eax
+    ret
+.t_yes:
+    mov ecx, eax
+    test ecx, ecx
+.t_r:
+    ret
 ; node rcx bagi / sisa bagi? z kalo iya
 .big:
     cmp byte [rcx + N_OP], O_MOD

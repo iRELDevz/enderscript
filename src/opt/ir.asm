@@ -1027,6 +1027,84 @@ strip:
 .r:
     ret
 
+; x is 97 or x is 101: bedanya satu bit doang, jadi cukup (x | 4) is 101. isnot .. and isnot .. juga.
+; node ecx sama edx dua-duanya perbandingan jenis r8d kayak gitu? eax = x-nya (0 = bukan), edx = bit bedanya,
+; r8d = angkanya kalo bit itu nyala
+FUNC eq_pair
+    mov r12d, r8d
+    mov esi, ecx
+    mov eax, edx
+    call .side
+    jnz .no
+    mov edi, eax
+    mov ebx, edx
+    mov eax, esi
+    call .side
+    jnz .no
+    cmp eax, edi
+    jne .no
+    mov r8d, edx
+    or r8d, ebx
+    xor edx, ebx
+    lea ecx, [rdx - 1]
+    test edx, edx
+    jz .no
+    test edx, ecx
+    jnz .no
+    jmp .r
+.no:
+    xor eax, eax
+.r:
+    ENDF
+; node eax = x dibanding angka? z kalo iya: eax = x, edx = angkanya
+.side:
+    call strip
+    cmp byte [rcx + N_OP], O_CMP
+    jne .s_r
+    cmp [rcx + N_AUX], r12w
+    jne .s_r
+    ND rdx, [rcx + N_B]
+    mov eax, [rcx + N_A]
+    cmp byte [rdx + N_OP], O_CONST
+    jne .s_r
+    mov edx, [rdx + N_LO]
+    call strip
+    cmp eax, eax
+.s_r:
+    ret
+
+; nilai node ecx kalo kondisi edx benar: eax = 0 benar (itu kondisinya sendiri), 1 salah (kebalikannya), 2 ga ketauan
+arm_known:
+    mov eax, ecx
+    call strip
+    mov r8d, eax
+    mov r9, rcx
+    mov eax, edx
+    call strip
+    cmp byte [rcx + N_OP], O_CMP
+    jne .no
+    cmp byte [r9 + N_OP], O_CMP
+    jne .no
+    mov al, [r9 + N_FL]
+    or al, [rcx + N_FL]
+    test al, FL_VEC
+    jnz .no
+    mov eax, [rcx + N_A]
+    cmp eax, [r9 + N_A]
+    jne .no
+    mov eax, [rcx + N_B]
+    cmp eax, [r9 + N_B]
+    jne .no
+    movzx eax, word [rcx + N_AUX]
+    movzx ecx, word [r9 + N_AUX]
+    xor eax, ecx
+    cmp eax, 1
+    ja .no
+    ret
+.no:
+    mov eax, 2
+    ret
+
 ; bikin nilai. ecx = op | aux << 8, edx = a, r8d = b, r9d = c, [mk_d] = d (balik nol sendiri).
 ; yang manggil boleh nitip jangkauan yang udah ketauan di mk_lo/mk_hi lewat mk_r.
 BSS
@@ -1819,6 +1897,31 @@ FUNC mk_r, 32
     jne .bits_flat
     TO_A
 .bits_flat:
+    mov ecx, r13d
+    mov edx, r14d
+    mov r8d, C_EQ
+    cmp r12d, O_OR
+    je .bits_pair
+    mov r8d, C_NE
+.bits_pair:
+    mov ebx, r8d
+    call eq_pair
+    test eax, eax
+    jz .bits_no
+    mov r13d, eax
+    mov edi, r8d
+    mov ecx, edx
+    call mk_const
+    mov r14d, eax
+    IMK O_OR, r13d, r14d, 0
+    mov r13d, eax
+    mov ecx, edi
+    call mk_const
+    mov r14d, eax
+    mov r12d, O_CMP
+    jmp .again
+.bits_no:
+    xor ebx, ebx
     cmp dword [pj_flat], 0
     je .gvn
     mov eax, [mk_lo]
@@ -1959,6 +2062,28 @@ FUNC mk_r, 32
 .sel_b:
     TO_B
 .sel_1:
+    ; isi cabangnya kondisi itu sendiri, atau kebalikannya: di cabang itu udah pasti
+    mov ecx, r14d
+    mov edx, r13d
+    call arm_known
+    cmp eax, 1
+    ja .sel_known
+    xor eax, 1
+    mov ecx, eax
+    call mk_const
+    mov r14d, eax
+    jmp .again
+.sel_known:
+    mov ecx, r15d
+    mov edx, r13d
+    call arm_known
+    cmp eax, 1
+    ja .sel_arms
+    mov ecx, eax
+    call mk_const
+    mov r15d, eax
+    jmp .again
+.sel_arms:
     mov eax, r14d
     call strip
     mov edx, eax
@@ -2130,6 +2255,38 @@ FUNC mk_r, 32
     jmp .again
 .sel_abs_no:
     mov r12d, O_SEL
+    ; x kalo benar, x + y kalo salah: kondisinya dibalik, jadi bentuk yang di bawah
+    cmp byte [rsi + N_OP], O_CMP
+    jne .sel_side
+    mov eax, r14d
+    call strip
+    mov edx, eax
+    mov eax, r15d
+    call strip
+    cmp byte [rcx + N_OP], O_ADD
+    jne .sel_side
+    mov r8, rcx
+    mov eax, [r8 + N_A]
+    call strip
+    cmp eax, edx
+    je .sel_turn
+    mov eax, [r8 + N_B]
+    call strip
+    cmp eax, edx
+    jne .sel_side
+.sel_turn:
+    ND rcx, edx
+    cmp byte [rcx + N_OP], O_CONST
+    je .sel_side
+    mov ecx, 1
+    call mk_const
+    mov edi, eax
+    IMK O_XOR, r13d, edi, 0
+    mov r13d, eax
+    xchg r14d, r15d
+    xor ebx, ebx
+    jmp .again
+.sel_side:
     BASE_B
     ; x + y kalo benar, x kalo salah = x + (y atau 0)
     cmp byte [rdi + N_OP], O_ADD
@@ -2801,7 +2958,29 @@ FUNC mk_r, 32
     jmp .again
 .f_add:
     cmp edx, 0x80000000             ; x + -0
+    je .f_a
+    ; uint jadi pecahan: (x ^ 0x80000000) + 2147483648.0. kalo x-nya pasti muat di int, langsung aja
+    cmp edx, 0x41E00000
     jne .gvn
+    cmp byte [rsi + N_OP], O_I2F
+    jne .gvn
+    mov eax, [rsi + N_A]
+    call strip
+    cmp byte [rcx + N_OP], O_XOR
+    jne .gvn
+    mov eax, [rcx + N_A]
+    ND rdx, [rcx + N_B]
+    cmp byte [rdx + N_OP], O_CONST
+    jne .gvn
+    cmp dword [rdx + N_LO], INT_MIN
+    jne .gvn
+    ND rcx, eax
+    cmp dword [rcx + N_LO], 0
+    jl .gvn
+    mov r13d, eax
+    xor r14d, r14d
+    mov r12d, O_I2F
+    jmp .again
 .f_a:
     TO_A
 .f_sub:
@@ -3372,10 +3551,20 @@ find_home:
     jne .ok
     cmp ebx, SH_DIV
     jae .div
+    jmp .ok
+    ; jendela teks: yang ngejamin indexnya cek di depan versi loop ini, jadi jangan keluar dari versinya
+.window:
+    cmp dword [fc_phi], 0
+    je .here
+    mov r8d, [fc_rg]
+    ND rax, r8d
+    mov r9d, [rax + RG_LVL]
+    jmp .ok_deep
 .ok:
     ; region operand paling dalam
     mov r8d, H_ROOT
     mov r9d, 0
+.ok_deep:
     mov eax, [L(8) + 8]
     call .deep
     cmp r12d, O_LOAD
@@ -3445,6 +3634,8 @@ find_home:
 .load:
     ; cuma boleh pindah kalo indexnya pasti di dalam array
     mov ecx, r15d
+    call is_win
+    jnz .window
     shl rcx, 5
     add rcx, [g_vars]
     mov ecx, [rcx + VR_ALEN]
