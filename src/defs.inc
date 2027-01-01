@@ -123,6 +123,9 @@
 %define CMP_SHARE   0x40      ; numpang perbandingan di belakangnya: 'a or b is 3'
 ; asalnya kebalikan (dari not). buat int udah beres di kodenya, buat float beda kalo ada nan
 %define CMP_FLIP    8
+; V_NEG kondisi yang ditulis di dalam kurung
+%define CG_PAREN    0x20
+%define CG_NOT      0x10      ; ada not di depan kurungnya
 %define VB_LIT      1
 %define VB_FAIL     2
 %define VB_UNS      4         ; int tanpa minus. dibuang lagi begitu sema selesai

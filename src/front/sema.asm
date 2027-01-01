@@ -3525,28 +3525,28 @@ pool_equal:
 FUNC check_if
     mov ebx, ecx
     mov rax, [g_roots]
-    mov esi, [rax + rbx * 4]
-    mov ecx, esi
+    mov ecx, [rax + rbx * 4]
     call cond_types
+    mov esi, edx
     test eax, eax
     jz .check
-    mov dword [cj_and], -1
-    mov dword [cj_or], -1
     mov ecx, esi
-    call cond_join
-    call cond_flush
-    mov esi, [cj_or]
+    call cond_order
+    mov esi, eax
+.check:
     mov rax, [g_roots]
     mov [rax + rbx * 4], esi
-.check:
     PART rcx, esi
     call check_cond
     ENDF
 
 ; periksa semua perbandingan di node ecx. eax = 1 kalo ada bool yang ternyata berdiri sendiri:
-; 'menang or x is 3' itu menang atau x is 3, soalnya menang ga bisa dibandingin sama 3
+; 'menang or x is 3' itu menang atau x is 3, soalnya menang ga bisa dibandingin sama 3.
+; yang di dalam kurung diberesin di situ juga. edx = nodenya, bisa pindah kalo isinya disusun ulang
 FUNC cond_types
+    mov edi, ecx
     PART rbx, ecx
+    movzx r12d, byte [rbx + V_NEG]
     movzx eax, byte [rbx + V_KIND]
     cmp eax, VK_OR
     je .pair
@@ -3555,20 +3555,46 @@ FUNC cond_types
     mov dword [sm_lone], 0
     mov rcx, rbx
     call check_cond
-    mov eax, [sm_lone]
-    jmp .r
+    mov esi, [sm_lone]
+    jmp .whole
 .pair:
     mov ecx, [rbx + V_DATA]
     call cond_types
+    mov [rbx + V_DATA], edx
     mov esi, eax
     mov ecx, [rbx + V_DATA + 4]
     call cond_types
-    or eax, esi
-    test eax, eax
-    jz .r
+    mov [rbx + V_DATA + 4], edx
+    or esi, eax
+    test esi, esi
+    jz .whole
     mov byte [rbx + V_NEG], 0       ; kelompoknya bubar
+    test r12d, CG_PAREN
+    jz .whole
+    mov ecx, edi
+    call cond_order
+    mov edi, eax
+    PART rcx, eax
+    mov byte [rcx + V_NEG], 1
+    xor esi, esi
+.whole:
+    test r12d, CG_NOT
+    jz .r
+    mov ecx, edi
+    call rc_cond.flip
 .r:
+    mov eax, esi
+    mov edx, edi
     ENDF
+
+; and/or di node ecx disusun ulang -> eax = nodenya
+cond_order:
+    mov dword [cj_and], -1
+    mov dword [cj_or], -1
+    call cond_join
+    call cond_flush
+    mov eax, [cj_or]
+    ret
 
 ; susun ulang and/or di node ecx: and duluan, kelompok yang masih utuh ga dibongkar
 FUNC cond_join

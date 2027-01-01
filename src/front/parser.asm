@@ -48,6 +48,7 @@ s_exp_colon_e db "expected ':' after 'else'", 0
 s_exp_blk_els db "expected an indented block after 'else'", 0
 s_else_no_if  db "'else' must follow an 'if' block", 0
 s_too_many_or db "more than 64 values joined with 'or' or 'and'", 0
+s_cmp_group   db "compare inside the parentheses, like '(a is 1 or b is 1)'", 0
 s_long_cond   db "condition has more than 8000 comparisons", 0
 s_nest_blocks db "blocks are nested more than 100 levels deep", 0
 s_exp_loopvar db "expected a variable name after 'for'", 0
@@ -118,6 +119,7 @@ pf_tok   resd 1         ; range(a, b, c): token variabelnya, node masing-masing
 pf_a     resd 1
 pf_b     resd 1
 pf_s     resd 1
+pg_par   resd 1         ; lagi di dalam berapa kurung kondisi
 ps_while resd 1         ; 1 = lagi baca kondisi while
 ps_ncall resd 1         ; banyak panggilan sebelum index elemennya
 ps_ret   resq 1         ; lompatan dari return yang langsung di badan fungsi
@@ -2491,6 +2493,8 @@ new_pair:
 
 parse_cond:
     mov qword [pg_ncmp], 0
+    mov dword [pg_par], 0
+parse_or:
     call parse_and
 .loop:
     push rax
@@ -2532,6 +2536,62 @@ parse_and:
     pop rax
     ret
 
+; token eax itu perbandingan? z kalo iya
+is_cmp:
+    cmp eax, TK_IS
+    je .r
+    cmp eax, TK_ISNOT
+    je .r
+    cmp eax, TK_LT
+    je .r
+    cmp eax, TK_GT
+    je .r
+    cmp eax, TK_LE
+    je .r
+    cmp eax, TK_GE
+.r:
+    ret
+
+; token rcx itu kurung yang isinya kondisi, bukan hitungan? nz kalo iya
+opens_cond:
+    mov rdx, rcx
+    xor r8d, r8d
+.token:
+    mov rax, rdx
+    shl rax, 4
+    movzx eax, word [r12 + rax]
+    inc rdx
+    cmp eax, TK_LPAREN
+    je .in
+    test r8d, r8d
+    jz .no
+    cmp eax, TK_RPAREN
+    je .out
+    cmp eax, TK_AND
+    je .yes
+    cmp eax, TK_OR
+    je .yes
+    cmp eax, TK_NOT
+    je .yes
+    call is_cmp
+    je .yes
+    cmp eax, TK_EOF
+    je .no
+    cmp eax, TK_NL
+    jne .token
+.no:
+    xor eax, eax
+.yes:
+    test eax, eax
+    ret
+.in:
+    inc r8d
+    jmp .token
+.out:
+    dec r8d
+    jnz .token
+    jmp .no
+
 parse_group:
     mov qword [pg_nops], 0
     ; sema sama codegen jalan rekursif per 'or'/'and', jadi harus ada batesnya
@@ -2548,6 +2608,9 @@ parse_group:
     inc r13
     jmp .nots
 .first:
+    mov rcx, r13
+    call opens_cond
+    jnz .group
     test dword [pg_not], 1
     jnz .single
     call .scan
@@ -2567,7 +2630,11 @@ parse_group:
     cmp eax, TK_OR
     je .lone
     cmp eax, TK_NL
+    je .lone
+    cmp eax, TK_RPAREN
     jne .compare
+    cmp dword [pg_par], 0
+    je .compare
 .lone:
     mov ecx, VK_CMP
     xor r8d, r8d
@@ -2578,27 +2645,59 @@ parse_group:
 .lone_go:
     mov eax, [pg_ops]
     jmp new_pair
-; dari sini sampai ujung kondisinya (atau not berikutnya) ada perbandingan? ZF = ga ada
+; "(a is 1 or b is 3)": isinya kondisi sendiri, baru digabung sama yang di luar
+.group:
+    dec qword [pg_ncmp]
+    inc dword [pg_par]
+    cmp dword [pg_par], MAX_DEPTH
+    ja .too_deep
+    mov eax, [pg_not]
+    push rax
+    inc r13
+    call parse_or
+    mov r8d, eax
+    pop rdx
+    CUR
+    cmp eax, TK_RPAREN
+    je .group_end
+    SYNERR s_exp_rparen
+.group_end:
+    dec dword [pg_par]
+    inc r13
+    CUR
+    call is_cmp
+    je .cmp_group
+    mov eax, r8d
+    PART rcx, eax
+    movzx r8d, byte [rcx + V_NEG]
+    or r8d, CG_PAREN
+    test edx, 2
+    jz .group_set
+    xor r8d, CG_NOT
+.group_set:
+    mov [rcx + V_NEG], r8b
+    ret
+.cmp_group:
+    SYNERR s_cmp_group
+.too_deep:
+    SYNERR s_too_deep
+; dari sini sampai ujung kondisinya (atau not atau kurung kondisi berikutnya) ada perbandingan?
+; ZF = ga ada
 .scan:
     mov rcx, r13
     cmp rcx, [pg_lone]
     jb .scan_none
+    xor r9d, r9d                    ; lagi di dalam berapa kurung
 .scan_l:
     mov rax, rcx
     shl rax, 4
     movzx eax, word [r12 + rax]
     inc rcx
-    cmp eax, TK_IS
-    je .scan_yes
-    cmp eax, TK_ISNOT
-    je .scan_yes
-    cmp eax, TK_LT
-    je .scan_yes
-    cmp eax, TK_GT
-    je .scan_yes
-    cmp eax, TK_LE
-    je .scan_yes
-    cmp eax, TK_GE
+    cmp eax, TK_LPAREN
+    je .scan_in
+    cmp eax, TK_RPAREN
+    je .scan_out
+    call is_cmp
     je .scan_yes
     cmp eax, TK_NOT
     je .scan_end
@@ -2615,6 +2714,28 @@ parse_group:
 .scan_yes:
     test eax, eax
     ret
+.scan_in:
+    test r9d, r9d
+    jnz .scan_deep
+    mov rax, rcx
+    shl rax, 4
+    movzx eax, word [r12 + rax - 2 * T_SIZE]
+    cmp eax, TK_AND
+    je .scan_group
+    cmp eax, TK_OR
+    jne .scan_deep
+.scan_group:
+    dec rcx
+    call opens_cond
+    jnz .scan_end
+    inc rcx
+.scan_deep:
+    inc r9d
+    jmp .scan_l
+.scan_out:
+    dec r9d
+    jns .scan_l
+    jmp .scan_end
 .operand:
     mov rax, [pg_nops]
     cmp rax, MAX_OR
