@@ -1,0 +1,1 @@
+uint_float.es:1:10: type error: cannot assign float to uint variable 'a'

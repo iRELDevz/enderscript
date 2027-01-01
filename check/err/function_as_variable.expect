@@ -1,0 +1,1 @@
+function_as_variable.es:3:8: semantic error: 'f' is a function, call it like 'f()'

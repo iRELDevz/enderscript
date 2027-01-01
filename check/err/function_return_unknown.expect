@@ -1,0 +1,1 @@
+function_return_unknown.es:3:8: semantic error: cannot tell what 'f' returns, write the type like 'def f.int(...)'

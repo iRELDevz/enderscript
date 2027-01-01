@@ -1,0 +1,1 @@
+function_call_variable.es:2:1: semantic error: 'x' is a variable, not a function

@@ -1,0 +1,1 @@
+array_param_index_zero.es:3:12: semantic error: index 0 is outside 1..3 of array 'a'

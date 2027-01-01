@@ -1,0 +1,1 @@
+parens_int.es:3:5: type error: condition needs a bool or a comparison like 'x is 1', got int

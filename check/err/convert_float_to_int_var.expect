@@ -1,0 +1,1 @@
+convert_float_to_int_var.es:1:9: type error: cannot assign float to int variable 'x'

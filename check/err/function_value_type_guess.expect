@@ -1,0 +1,1 @@
+function_value_type_guess.es:4:3: type error: cannot give str to 'a' of 'f', it is int

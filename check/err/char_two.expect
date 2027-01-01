@@ -1,0 +1,1 @@
+char_two.es:1:8: semantic error: 'char' needs one or two values, like 'char(65)' or 'char(1000, 4)'

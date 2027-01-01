@@ -1,0 +1,1 @@
+random_str_var.es:1:9: type error: cannot assign int to str variable 'x'

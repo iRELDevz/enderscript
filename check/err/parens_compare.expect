@@ -1,0 +1,1 @@
+parens_compare.es:3:13: syntax error: compare inside the parentheses, like '(a is 1 or b is 1)'

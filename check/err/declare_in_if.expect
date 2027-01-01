@@ -1,0 +1,1 @@
+declare_in_if.es:2:11: semantic error: variable 'a' must be declared before the if block

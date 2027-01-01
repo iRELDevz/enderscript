@@ -1,0 +1,1 @@
+random_one_value.es:1:9: semantic error: 'random' needs two values, like 'random(1, 6)'

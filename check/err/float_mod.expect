@@ -1,0 +1,1 @@
+float_mod.es:2:14: type error: operator '%' needs int operands, got float
