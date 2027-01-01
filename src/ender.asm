@@ -71,6 +71,7 @@ CODE
 %include "opt/rec.asm"
 %include "opt/vec.asm"
 %include "opt/lane.asm"
+%include "opt/sekali.asm"
 %include "opt/hoist.asm"
 %include "opt/check.asm"
 %include "opt/pile.asm"
@@ -89,6 +90,7 @@ CODE
 %include "opt/par.asm"
 %endif
 %include "opt/kupas.asm"
+%include "opt/duluan.asm"
 %include "opt/loop.asm"
 %include "opt/array.asm"
 %include "opt/late.asm"

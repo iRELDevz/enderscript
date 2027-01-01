@@ -907,6 +907,12 @@ FUNC b_expr, 16
     call mk_fconst
     jmp .r
 .call:
+    ; udah dihitung sebelum loopnya?
+    mov esi, ecx
+    call ko_find
+    test eax, eax
+    jnz .r
+    mov ecx, esi
     call b_call
     jmp .r
 .fop:

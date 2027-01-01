@@ -1035,6 +1035,7 @@ FUNC do_unit
     call par_try
 %endif
     call ir_reset
+    mov dword [ko_n], 0
     mov rax, [cf_stack]
     mov [cf_top], rax
     mov dword [rax + CF_KIND], 0
