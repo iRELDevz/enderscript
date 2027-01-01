@@ -1,3 +1,5 @@
+// outer loops that only add: the total is computed first, so one pass over the array is enough
+// 加算だけの外側ループ: 先に合計量を計算し、配列の走査は 1 回で済ませる
 // loop luar yang cuma nambahin: jumlahnya dihitung dulu, array-nya cukup dilewatin sekali
 n.int = input
 declare.i = int

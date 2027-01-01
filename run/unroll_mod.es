@@ -1,3 +1,5 @@
+// loops unrolled to match an i % m pattern, merged % chains, and divisibility checks without division
+// i % m の周期に合わせて展開したループ、統合した % の連鎖、除算を使わない割り切れ判定
 // loop yang dibuka sesuai pola i % m, rantai % yang digabung, sama cek habis dibagi tanpa bagi
 a.int = 0
 b.int = 0

@@ -1,3 +1,5 @@
+// reading and writing files. everything goes in the .ender folder to keep things tidy
+// ファイルの読み書き。散らからないよう、すべて .ender フォルダに置く
 // baca sama tulis file. semuanya di folder .ender biar ga berantakan
 f.str = ".ender/uji file é.txt"
 deletefile(f)

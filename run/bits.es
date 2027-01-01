@@ -1,3 +1,5 @@
+// bitwise operations: & | ^ ~ << >>
+// ビット演算: & | ^ ~ << >>
 // operasi per bit: & | ^ ~ << >>
 a.int = 0xF0
 b.int = 0b1100

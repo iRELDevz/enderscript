@@ -1,3 +1,5 @@
+// what is allowed to be written
+// 書いてよい構文
 // yang boleh ditulis
 declare.i = int
 declare.While = int

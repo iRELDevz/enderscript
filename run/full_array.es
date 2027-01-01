@@ -1,3 +1,5 @@
+// an array fully filled before it is read never shows its zeros. reading too early still gives zero
+// 読む前に全要素が埋まる配列では、初期値の 0 は見えない。早すぎる読み出しでは 0 のまま
 // array yang keisi semua sebelum dibaca ga pernah keliatan nolnya. yang bacanya kecepetan tetep dapet nol
 i.int = 0
 j.int = 0

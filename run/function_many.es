@@ -1,3 +1,5 @@
+// a very large number of recursive functions: those that do not get a slot still run the normal way
+// 大量の再帰関数: 枠が割り当てられなかったものも通常どおり動く
 // fungsi rekursifnya banyak banget: yang ga kebagian tempat tetep jalan kayak biasa
 def f0(x, y, z):
   if x <= y:

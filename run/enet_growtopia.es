@@ -1,5 +1,7 @@
-use>>"use/enet.es"
+// packets of a Growtopia client: 6 bytes in front, a random number, random ^ port, and a number that may not repeat
+// Growtopia クライアントのパケット: 先頭に 6 バイト。乱数、乱数 ^ ポート、続けて同じ値にならない番号
 // paket dari client growtopia: 6 byte di depan, isinya acak, acak ^ port, sama nomor yang ga boleh kembar
+use>>"use/enet.es"
 declare.port = int
 declare.jalur = int
 declare.p = int

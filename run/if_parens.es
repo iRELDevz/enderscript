@@ -1,3 +1,5 @@
+// conditions grouped with parentheses
+// 括弧でまとめた条件
 // kondisi yang dikelompokin pake kurung
 a.int = 1
 b.int = 2

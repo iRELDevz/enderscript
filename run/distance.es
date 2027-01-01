@@ -1,3 +1,5 @@
+// two accesses to the same array whose distance is only known at run time. if they are too close, simd is not allowed
+// 同じ配列への 2 つのアクセスで、間隔は実行時に初めて分かる。近すぎる場合は simd 禁止
 // dua akses ke array yang sama, jaraknya baru ketauan pas jalan. yang kedeketan ga boleh simd
 i.int = 0
 d.int = 0

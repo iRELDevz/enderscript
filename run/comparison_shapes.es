@@ -1,3 +1,5 @@
+// comparison forms the compiler rewrites: quotients, shifts, two sides that both change, and / or chains
+// コンパイラが書き換える比較の形: 商、シフト、両辺とも変化する比較、and / or の連鎖
 // bentuk perbandingan yang ditulis ulang compiler: hasil bagi, geser, dua sisi yang sama-sama berubah, rantai and / or
 a.int[40] = 0.all
 i.int = 0

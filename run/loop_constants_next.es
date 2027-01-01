@@ -1,3 +1,5 @@
+// the next loop uses the same number, but that register already holds something else
+// 次のループも同じ数を使うが、前のレジスタにはすでに別の値が入っている
 // loop berikutnya pake angka yang sama, tapi register yang tadi udah diisi yang lain
 a.int = 0
 b.int = 0

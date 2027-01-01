@@ -1,3 +1,5 @@
+// more variables than registers: large numbers in a loop must not overwrite what is being loaded from memory
+// レジスタより変数が多い場合: ループ内の大きな数が、メモリから読み込み中の値を上書きしてはいけない
 // variabelnya lebih banyak dari register: angka gede di dalem loop ga boleh nimpa yang lagi diambil dari memori
 a.int = 0
 b.int = 0

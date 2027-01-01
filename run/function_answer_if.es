@@ -1,3 +1,5 @@
+// the result of a small function (true / false, 0 / 1, or other numbers) used directly by an if
+// 小さな関数の結果 (true / false、0 / 1、その他の数) を if で直接使う
 // jawaban fungsi kecil (true / false, 0 / 1, atau angka lain) yang langsung dipakai if
 declare.k = int
 papan.int[12] = 3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8

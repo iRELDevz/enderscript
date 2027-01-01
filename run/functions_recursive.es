@@ -1,3 +1,5 @@
+// functions that call themselves: each call has its own parameters, variables, texts and arrays
+// 自分自身を呼ぶ関数: 呼び出しごとに引数、変数、テキスト、配列を別々に持つ
 // fungsi yang manggil dirinya sendiri: tiap panggilan punya modal, variabel, teks, sama arraynya sendiri
 def fib(n):
   if n < 2:

@@ -1,3 +1,5 @@
+// the number of rounds can be computed up front: any step up or down, with the limit from input
+// 周回数を事前に計算できるループ: 増減幅は任意で、上限は入力から受け取る
 // jumlah putarannya bisa dihitung duluan: naik turunnya berapa aja, batasnya dari input
 declare.n = int
 declare.i = int

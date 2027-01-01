@@ -1,3 +1,5 @@
+// declare.nama = type, after that the bare name is enough
+// declare.nama = 型、その後は名前だけで使える
 // declare.nama = tipe, abis itu cukup namanya doang
 declare.nama = str
 declare.umur = int

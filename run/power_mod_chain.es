@@ -1,3 +1,5 @@
+// modular exponentiation: a remainder used directly by the next remainder, and squares that overflow int
+// べき剰余: 剰余の結果をそのまま次の剰余に使う場合と、int を超える 2 乗
 // pangkat modulo: hasil sisa bagi yang langsung dipakai sisa bagi berikutnya, dan kuadrat yang kelewatan int
 def pk(x, n):
   h.int = 0

@@ -1,3 +1,5 @@
+// x / d and x % d with the same d: one division is enough. x % m for x < 2m: one subtraction is enough
+// 同じ d による x / d と x % d: 除算は 1 回で済む。x < 2m のときの x % m: 減算 1 回で済む
 // x / d sama x % d dengan d yang sama: baginya cukup sekali. x % m buat x < 2m: cukup dikurangin sekali
 i.int = 0
 c.int = 0

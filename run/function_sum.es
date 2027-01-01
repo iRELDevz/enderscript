@@ -1,3 +1,5 @@
+// a return that adds to, subtracts from, or multiplies a call to itself
+// 自分自身の呼び出しに加算、減算、乗算をする return
 // return yang ditambah, dikurang, atau dikali sama panggilannya sendiri
 def tambah(n):
   if n < 1:

@@ -1,3 +1,5 @@
+// one-way partitioning: elements that pass are swapped to the front one by one. the final order, i and j must be exact
+// 一方向の分割: 条件を満たす要素を 1 つずつ前へ交換する。最終的な並び、i、j は正確に一致すること
 // partisi satu arah: yang lolos dituker ke depan satu-satu. urutan akhirnya, i sama j harus persis
 a.int[5000] = 0
 b.int[300] = 0

@@ -1,3 +1,5 @@
+// byte(teks, n), char(n) and teks.size
+// byte(teks, n)、char(n)、teks.size の動作
 // byte(teks, n), char(n), sama teks.size
 t.str = "Aé" + char(0) + char(200) + "z"
 print>>t.size

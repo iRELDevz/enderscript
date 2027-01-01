@@ -1,3 +1,5 @@
+// the same float computation in both if branches: done only once, with exactly the same result
+// if の両分岐にある同じ浮動小数点計算: 計算は 1 回だけで、結果は完全に同じ
 // hitungan pecahan yang sama di dua cabang if: dihitung sekali aja, hasilnya tetep sama persis
 declare.n0 = int
 a.float = 0.0

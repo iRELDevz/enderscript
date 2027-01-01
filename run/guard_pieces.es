@@ -1,4 +1,6 @@
-//loop yang tiap putarannya ngecek penjaga (i <= m, j > hi, ..) yang jawabannya jarang ganti
+// loops that check a guard every round (i <= m, j > hi, ..) whose result rarely changes
+// 結果がめったに変わらないガード条件 (i <= m, j > hi, ..) を毎周調べるループ
+// loop yang tiap putarannya ngecek penjaga (i <= m, j > hi, ..) yang jawabannya jarang ganti
 a.int[600] = 0
 t.int[600] = 0
 w.int[600] = 0

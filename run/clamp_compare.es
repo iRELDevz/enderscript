@@ -1,3 +1,5 @@
+// narrow arrays against limits that can be far outside the range of their elements
+// 要素の範囲を大きく外れうる境界値と、幅の狭い配列との比較
 // array sempit lawan batas yang bisa jauh di luar jangkauan isinya
 p.int[1000] = 0
 q.int[1000] = 0

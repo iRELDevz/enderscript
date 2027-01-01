@@ -1,3 +1,5 @@
+// using other files: use, import and include are all the same
+// 他のファイルの利用: use、import、include はどれも同じ
 // berkas lain dipake: use, import, sama include itu sama aja
 use>>"use/../use//./satu.es"
 print>>"mulai"

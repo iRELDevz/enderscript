@@ -1,3 +1,5 @@
+// inner loops that strip a number digit by digit, with varying lengths: via recursion, while, and a divisor of two
+// 数を 1 桁ずつ削る、長さの変わる内側ループ: 再帰、while、除数が 2 の場合
 // loop dalam yang motong angka digit demi digit, panjangnya beda-beda: lewat rekursi, while, sama yang pembaginya dua
 declare.n = int
 declare.r = int

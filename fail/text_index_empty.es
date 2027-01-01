@@ -1,3 +1,5 @@
+// an empty text can have the same address as another text that was just read
+// 空のテキストが、直前に読んだ別のテキストと同じアドレスになる場合
 // teks kosong bisa beralamat sama kayak teks lain yang baru dibaca
 a.str = ""
 b.str = "ñandú"

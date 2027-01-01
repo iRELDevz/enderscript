@@ -1,3 +1,5 @@
+// an index counting down runs out of bounds in the middle of an or condition: must be an error, not a crash
+// 減っていく index が or 条件の途中で範囲外になる: クラッシュではなくエラーにする
 // index mundur kelewatan di tengah kondisi or: harus jadi error, bukan crash
 a.int[257] =
 b.int[257] =

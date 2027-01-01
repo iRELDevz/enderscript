@@ -1,3 +1,5 @@
+// the simplest case: setting a variable outside the function
+// 最も単純な例: 関数の外の変数に代入する
 // yang paling sederhana: ngisi variabel di luar fungsi
 declare.akujawa = str
 

@@ -1,3 +1,5 @@
+// two rounds both fail: the earlier one must be reported, even if the later one finishes sooner
+// 2 つの周回がどちらも失敗: 後の周回が先に終わっても、報告するのは先の周回
 // dua putaran salah semua: yang dilaporin harus yang duluan, walaupun yang belakang kelar lebih cepet
 a.int[5000] = 1
 i.int = 0

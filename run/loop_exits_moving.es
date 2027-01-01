@@ -1,3 +1,5 @@
+// exit conditions where both sides change
+// 両辺とも変化する脱出条件
 // syaratnya dua-duanya gerak
 i.int = 0
 j.int = 0

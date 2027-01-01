@@ -1,3 +1,5 @@
+// the divisor reaches zero before a match is found: still an error, even though the match comes later
+// 見つかる前に除数が 0 になる: 探す値がその先にあってもエラーのまま
 // pembaginya nyampe nol sebelum ketemu: tetep error, padahal yang dicari ada di belakangnya
 def cari(x):
   j.int = 20

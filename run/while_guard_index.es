@@ -1,3 +1,5 @@
+// the while condition is tested again at the end of each round, where the index may already be past the end of the array
+// while 条件は各周の終わりに再判定され、その時点で index が配列の末尾を超えていることがある
 // kondisi while dites lagi di ujung tiap putaran, di situ indexnya bisa udah kelewat ujung array
 a.int[5] = 0
 for k in range(5):

@@ -1,3 +1,5 @@
+// if inside if: the inner condition is only checked when the outer one is true
+// if の中の if: 外側が真のときだけ内側の条件を調べる
 // if di dalem if: syarat dalemnya baru dicek kalo yang luar bener
 a.int[10] = 0
 b.int[10] = 0

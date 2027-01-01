@@ -1,3 +1,5 @@
+// an array fully reversed every round only needs a note of whether it is reversed, with one real reversal at the end
+// 毎周まるごと反転する配列は、反転状態かどうかだけを記録し、実際の反転は最後に 1 回だけ行う
 // array yang dibalik utuh tiap putaran cukup dicatet lagi kebalik apa engga, dibaliknya beneran sekali di akhir
 a.int[300] = 0
 b.int[301] = 0

@@ -1,3 +1,5 @@
+// finding primes one by one: several divisors at once, still stopping at the first one
+// 素数を 1 つずつ探す: 複数の除数をまとめて試し、止まるのは最初に割り切れた除数
 // bilangan prima dicari satu-satu: beberapa pembagi sekaligus, berentinya tetep di yang pertama
 n.int = input
 declare.j = int

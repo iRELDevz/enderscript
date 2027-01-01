@@ -1,3 +1,5 @@
+// += -= *= on variables: the whole right side is computed first
+// 変数への += -= *=: 右辺全体を先に計算する
 // += -= *= di variabel: yang kanan dihitung dulu semuanya
 declare.uang = int
 uang = 500

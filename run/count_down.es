@@ -1,3 +1,5 @@
+// loops with an unused counter count down, plus stacks and queues whose bounds can be worked out automatically
+// カウンタを使わないループは逆向きに数える。範囲を自動で導けるスタックとキューも対象
 // loop yang counternya ga dipake dihitung mundur, tumpukan sama antrian yang batasnya ketauan sendiri
 i.int = 0
 j.int = 0

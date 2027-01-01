@@ -1,3 +1,5 @@
+// multiply then add or subtract, several arrays at once, and selections inside the loop
+// 乗算に続く加算や減算、複数配列の同時処理、ループ内の選択
 // kali terus ditambah atau dikurang, beberapa array sekaligus, sama pilihan di dalam loop
 a.int[500] = 0.all
 b.int[500] = 0.all

@@ -1,3 +1,5 @@
+// printed output is shown before a long loop starts. the simd values must not get corrupted
+// 長いループの前に、出力済みの内容を表示する。simd の値を壊してはいけない
 // yang udah dicetak ditampilin dulu sebelum loop panjang. nilai simd-nya ga boleh ikut rusak
 p.int = input
 r.int = 1

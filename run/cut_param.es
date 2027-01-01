@@ -1,3 +1,5 @@
+// a text parameter that is only read is not copied: it must still hold what was passed at the time of the call
+// 読むだけのテキスト引数はコピーしない: それでも内容は呼び出し時に渡されたもののまま
 // modal teks yang cuma dibaca ga disalin: isinya tetep harus yang dikirim waktu itu
 g.str = "a|b"
 

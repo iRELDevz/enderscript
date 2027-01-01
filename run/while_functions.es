@@ -1,3 +1,5 @@
+// while conditions that call a function: called again every round, including the last check
+// 関数を呼ぶ while 条件: 最後の判定も含め、毎周呼び直す
 // kondisi while yang manggil fungsi: dipanggil lagi tiap putaran, juga yang terakhir
 declare.kali = int
 def sisa(x):

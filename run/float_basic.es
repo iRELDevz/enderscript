@@ -1,3 +1,5 @@
+// creating float variables, three ways
+// float 変数の 3 通りの作り方
 // bikin variabel float, tiga cara
 harga.float = 2.5
 declare.diskon = float

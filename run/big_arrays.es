@@ -1,4 +1,6 @@
 // arrays that do not fit the smallest cache: sum, largest, smallest and counting
+// 最小のキャッシュに収まらない配列: 合計、最大、最小、個数の集計
+// array yang ga muat di cache paling kecil: jumlah, paling gede, paling kecil, sama ngitung
 a.int[30000] = 0
 b.int[18432] = 0
 c.int[18431] = 0

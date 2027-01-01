@@ -1,3 +1,5 @@
+// heavy outer loops: rounds do not affect each other, so several cores may share the work. the result must stay the same
+// 重い外側ループ: 各周回は互いに独立なので複数コアで分担できる。結果は変わらないこと
 // loop luar yang berat: tiap putaran ga saling nyenggol, jadi boleh dikerjain beberapa inti. hasilnya harus tetep sama
 t.int[40000] =
 u.int[40000] =

@@ -1,3 +1,5 @@
+// functions with a declared result type that take an array parameter
+// 戻り値の型を明示した、配列を引数に取る関数
 // hasil yang jenisnya ditulis, modalnya array
 def jumlah.int(a.int[]):
   s.int = 0

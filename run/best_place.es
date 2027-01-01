@@ -1,3 +1,5 @@
+// the smallest / largest value together with its position
+// 最小値 / 最大値とその位置を同時に求める
 // yang paling kecil / paling gede sekalian tempatnya
 i.int = 0
 j.int = 0

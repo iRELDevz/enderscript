@@ -1,3 +1,5 @@
+// text inside a function that calls itself: each call has its own contents
+// 再帰関数内のテキスト: 呼び出しごとに別々の内容を持つ
 // teks di dalam fungsi yang manggil dirinya: tiap panggilan punya isinya sendiri
 declare.k = int
 declare.total = int

@@ -1,3 +1,5 @@
+// loops that are merged, then split across cores: notes about one region must not be used for another
+// 結合してから複数コアに分割するループ: ある領域の記録を別の領域で使ってはいけない
 // loop yang digabung, terus dibagi ke beberapa inti: catatan daerah yang satu ga boleh kepake di daerah lain
 pz.int = 0
 print>>"p0"

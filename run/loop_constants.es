@@ -1,3 +1,5 @@
+// large numbers in a loop go into idle registers: array bounds, adds, compares, up to having too many variables
+// ループ内の大きな数を空きレジスタに置く: 配列の境界、加算、比較、変数が多すぎる場合まで
 // angka gede di dalem loop nempatin register yang nganggur: batas array, tambah, banding, sampe variabelnya kebanyakan
 i.int = 0
 j.int = 0

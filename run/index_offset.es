@@ -1,3 +1,5 @@
+// large numbers in an index: the sum is still inside the array, while the number itself is far outside
+// index の中の大きな数: 合計は配列の範囲内だが、その数自体は範囲のはるか外
 // angka gede di index: jumlahnya masih di dalem array, angkanya sendiri jauh di luar
 a.int[5] = 11, 22, 33, 44, 55
 x.int = 0

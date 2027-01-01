@@ -1,3 +1,5 @@
+// queens on a chessboard: three stacked conditions around a recursive call
+// チェス盤のクイーン問題: 3 重の条件の中で自分自身を呼び出す
 // ratu di papan catur: tiga syarat bertumpuk, isinya manggil diri sendiri
 kol.int[40] = 0
 d1.int[40] = 0

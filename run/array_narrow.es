@@ -1,3 +1,5 @@
+// array elements are stored in 1 or 2 bytes when they fit. exactly at the limit, one past it, and mixed signs
+// 収まる配列要素は 1 または 2 バイトで格納。上限ちょうど、1 つ超過、符号の混在
 // isi array disimpen 1 atau 2 byte kalo muat. batasnya pas, lewat satu, sama campur tanda
 a.int[300] =
 b.int[300] =

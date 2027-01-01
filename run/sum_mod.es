@@ -1,3 +1,5 @@
+// s = (s + x) % m: several x values are summed at once
+// s = (s + x) % m: 複数の x をまとめて加算する
 // s = (s + x) % m: x-nya dijumlahin beberapa sekaligus
 n.int = input
 declare.s = int

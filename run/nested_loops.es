@@ -1,5 +1,6 @@
-// loops inside loops: several columns are worked on at once, whatever the size, the distance between
-// the array elements that are read and written, or how the inner loop walks
+// loops inside loops: several columns are worked on at once, whatever the size, the distance between the array elements that are read and written, or how the inner loop walks
+// ループの中のループ: 大きさ、読み書きする配列要素の間隔、内側ループの進み方によらず、複数の列をまとめて処理する
+// loop di dalem loop: beberapa kolom dikerjain sekaligus, berapa pun ukurannya, jarak elemen array yang dibaca sama ditulis, atau cara jalan loop dalamnya
 a.int[1700] = 0
 b.int[1700] = 0
 c.int[1700] = 0

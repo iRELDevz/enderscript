@@ -1,3 +1,5 @@
+// a for whose variable is unused, and which stops based on the array contents
+// 変数を使わず、配列の中身によって止まる for
 // for yang variabelnya ga kepake, berentinya dari isi arraynya
 a.int[2000] = 0
 s.int = 7

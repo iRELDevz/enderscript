@@ -1,3 +1,5 @@
+// an element value that the next round reads: the first one still comes from the array, even when the loop is split into threes
+// 次の周回が読む要素の値: ループを 3 つずつに分割しても、最初の値は配列から読む
 // isi elemen yang dibaca putaran berikutnya: yang pertama tetep dari array, biarpun loopnya dipecah per tiga
 a.int[600] = 0
 s.int = 0

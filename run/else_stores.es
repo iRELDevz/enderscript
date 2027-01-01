@@ -1,3 +1,5 @@
+// both if branches write the same array: the stores in else must not be swapped with those in the true branch
+// if の両方の分岐が同じ配列に書き込む: else 側の書き込みを真の側と取り違えてはいけない
 // dua cabang if ngisi array yang sama: yang di else ga boleh ketuker sama yang di cabang benar
 a.int[200] = 0
 b.int[200] = 0

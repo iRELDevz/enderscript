@@ -1,3 +1,5 @@
+// several 'if ..: return ..' in a row at the start of a function that calls itself, with local variables above them
+// 再帰関数の先頭に連続する 'if ..: return ..' と、その上にあるローカル変数
 // beberapa 'if ..: return ..' berurutan di depan fungsi yang manggil dirinya, di atasnya ada variabel lokal
 g.int[64] = 0.all
 jejak.int = 0

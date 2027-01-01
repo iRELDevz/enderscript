@@ -1,3 +1,5 @@
+// return from inside nested loops: leaves all loops at once
+// 入れ子ループの中からの return: すべてのループを一度に抜ける
 // return dari dalam loop bersarang: keluar dari semua loop sekaligus
 g.int = 7
 a.int[64] =

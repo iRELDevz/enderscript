@@ -1,3 +1,5 @@
+// division by a number that stays fixed during the loop, with a value only known at run time
+// ループ中は変わらないが、値は実行時に初めて分かる数による除算
 // bagi sama angka yang tetap selama loop, isinya baru ketauan pas jalan
 i.int = 0
 j.int = 0

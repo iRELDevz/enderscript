@@ -1,3 +1,5 @@
+// time and sleep, plus user-defined names that match the network functions
+// 時刻と sleep、およびネットワーク関数と同じ名前を自分で定義した場合
 // waktu sama tidur, sama nama yang dipake sendiri
 def send.int(a.int):
   return a * 2

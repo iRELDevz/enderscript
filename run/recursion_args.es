@@ -1,3 +1,5 @@
+// range and values of function parameters: negatives, passing through five parameters, mutual calls, floats that are always the same or sometimes differ
+// 関数の引数の範囲と値: 負数、5 つの引数の受け渡し、相互呼び出し、常に同じまたは時々変わる浮動小数点数
 // jangkauan dan isi modal fungsi: minus, lewat lima modal, saling panggil, pecahan yang selalu sama atau kadang beda
 declare.k = int
 papan.int[8] = 0.all

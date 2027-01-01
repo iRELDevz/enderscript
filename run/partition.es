@@ -1,3 +1,5 @@
+// partitioning from both ends: the swaps, i and j must be exactly as if done one by one
+// 両端からの分割: 交換結果、i、j は 1 つずつ処理した場合と完全に一致すること
 // partisi dari dua ujung: hasil tukar, i, sama j-nya harus persis kayak dikerjain satu-satu
 a.int[6000] = 0
 s.int[6000] = 0

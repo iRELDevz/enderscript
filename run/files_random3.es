@@ -1,3 +1,5 @@
+// random order, expected results computed with python
+// ランダムな順序。期待結果は python で計算
 // urutan acak, jawabannya dihitung pake python
 deletefile(".ender/acak a.txt")
 deletefile(".ender/acak b.txt")

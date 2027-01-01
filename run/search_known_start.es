@@ -1,3 +1,5 @@
+// two searches in a function whose parameters have a known range, with loop limits larger than the array
+// 引数の範囲が分かっている関数内の 2 つの探索。ループの上限は配列の要素数より大きい
 // dua pencarian di dalam fungsi yang modalnya ketauan dari mana sampai mana, batas loopnya lebih dari isi array
 angka.int[3000] = 0
 benih.int = 77

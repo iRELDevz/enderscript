@@ -1,3 +1,5 @@
+// calls itself two or more times
+// 自分自身を 2 回以上呼び出す関数
 // manggil dirinya dua kali atau lebih
 def fib(n):
   if n < 2:

@@ -1,3 +1,5 @@
+// several divisor searches in the same loop body: each one stops at its own divisor
+// 同じループ本体にある複数の約数探索: それぞれ自分の約数で止まる
 // beberapa pencarian pembagi di badan loop yang sama: tiap pencarian berenti di pembaginya sendiri
 two.int = 0
 odd.int = 0

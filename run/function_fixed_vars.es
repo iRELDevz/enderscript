@@ -1,3 +1,5 @@
+// program variables set to a known number before the first function call, and ones that turn out to change later
+// 最初の関数呼び出しより前に定数が入るプログラム変数と、実は後で変更される変数
 // variabel program yang diisi angka pasti sebelum fungsi pertama dipanggil, dan yang ternyata masih diganti
 declare.batas = int
 declare.kali = float

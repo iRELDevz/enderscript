@@ -1,3 +1,5 @@
+// bitwise operations in a loop: computing several at once must match doing them one by one
+// ループ内のビット演算: まとめて計算しても 1 つずつの結果と一致すること
 // operasi per bit di loop: yang dihitung barengan harus sama kayak satu-satu
 p.int[1000] = 0.all
 q.int[1000] = 0.all

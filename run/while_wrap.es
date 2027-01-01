@@ -1,3 +1,5 @@
+// the edge of int: numbers wrap around, and the number of rounds can exceed two billion
+// int の端: 値は一周して戻り、周回数は 20 億を超えることがある
 // ujung int: angkanya muter balik, jumlah putarannya bisa lewat dua miliar
 declare.i = int
 declare.n = int

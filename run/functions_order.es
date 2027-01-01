@@ -1,3 +1,5 @@
+// evaluation is always left to right, and changes made by a function are visible right away
+// 評価は常に左から右。関数による変更はすぐに反映される
 // urutan hitungnya selalu dari kiri, sama yang diubah fungsinya langsung kebaca
 g.int = 1
 def f(n.int):

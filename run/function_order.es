@@ -1,3 +1,5 @@
+// ordering: print and program variables must run exactly as written
+// 順序: print とプログラム変数は書かれたとおりの順に実行する
 // urutan: print dan variabel program harus jalan persis kayak ditulis
 total.int = 0
 

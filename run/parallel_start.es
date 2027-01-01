@@ -1,5 +1,6 @@
-// jumlahan di loop yang dibagi: tiap inti mulai dari isi aslinya. dulu mulai dari nol, jadi "c < 40"
-// yang harusnya ga pernah kejadian malah jalan
+// sums in a split loop: each core starts from the original value. it used to start from zero, so "c < 40", which should never be true, ran anyway
+// 分割したループ内の合計: 各コアは元の値から始める。以前は 0 から始めていたため、成り立たないはずの "c < 40" が実行されていた
+// jumlahan di loop yang dibagi: tiap inti mulai dari isi aslinya. dulu mulai dari nol, jadi "c < 40" yang harusnya ga pernah kejadian malah jalan
 def tambah(m):
   for z in range(3):
     m = m + z % 2

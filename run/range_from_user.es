@@ -1,3 +1,5 @@
+// bounds and step come from input
+// 範囲と増分を入力から受け取る
 // batas sama lompatnya dari input
 declare.dari = int
 declare.sampai = int

@@ -1,3 +1,5 @@
+// uint division and remainder: fixed divisors, changing ones, and ones guarded by an if
+// uint の除算と剰余: 固定の除数、変化する除数、if で保護された除数
 // bagi dan sisa uint: pembagi tetap, berubah, sama yang dijaga if
 x.uint[24] = 0, 1, 2, 9, 10, 59, 60, 999, 1000, 65535, 65536, 2147483646, 2147483647, 2147483648, 2147483649, 2999999999, 3000000000, 4000000000, 4294966999, 4294967000, 4294967236, 4294967286, 4294967294, 4294967295
 h.uint = 0

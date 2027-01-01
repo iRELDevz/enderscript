@@ -1,3 +1,5 @@
+// each lane reads from a different place: by column, and through another array. elements are 1, 2 and 4 bytes
+// レーンごとに別の場所から読む: 列方向と、別の配列経由。要素は 1、2、4 バイト
 // tiap lajur baca dari tempat yang beda: per kolom, sama lewat array lain. elemennya 1, 2, 4 byte
 i.int = 0
 j.int = 0

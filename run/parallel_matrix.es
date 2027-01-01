@@ -1,3 +1,5 @@
+// matrix multiplication inside a loop split across cores: values set aside by each core must not get mixed up
+// 複数コアに分割したループ内の行列積: 各コアが一時保存した値が混ざってはいけない
 // perkalian matriks di dalam loop yang dibagi ke beberapa inti: titipannya ga boleh kecampur
 s.int = 0
 h.int = 0

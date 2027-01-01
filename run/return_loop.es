@@ -1,3 +1,5 @@
+// return in the middle of a loop: the value must be exactly the one from that round
+// ループ途中の return: 値はちょうどその周回のものであること
 // return di tengah loop: nilainya harus yang persis di putaran itu
 a.int[300] = 0
 b.int[300] = 0

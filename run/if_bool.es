@@ -1,3 +1,5 @@
+// a bool can be used directly as a condition, and not is its opposite
+// bool はそのまま条件にでき、not はその否定
 // bool boleh langsung jadi kondisi, not itu kebalikannya
 declare.menang = bool
 declare.n = int

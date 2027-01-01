@@ -1,3 +1,5 @@
+// parameters with no written type: if any caller passes a float, they become float
+// 型を書いていない引数: float を渡す呼び出しがあれば float になる
 // jenis modal yang ga ditulis: kalo ada yang ngasih float, jadi float
 n.int = 3
 h.float = 2.5

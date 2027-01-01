@@ -1,3 +1,5 @@
+// text passed through functions, including ones that call themselves
+// 関数を介したテキストの受け渡し。自分自身を呼ぶ関数も含む
 // teks lewat fungsi, juga yang manggil dirinya sendiri
 def sapa(n):
   return "hai " + n + "!"

@@ -1,3 +1,5 @@
+// an if that only multiplies: the multiplier is selected, not the result
+// 乗算だけを行う if: 結果ではなく乗数のほうを選択する
 // if yang isinya cuma ngali: yang dipilih pengalinya, bukan hasilnya
 declare.m = int
 declare.i = int

@@ -1,3 +1,5 @@
+// loops that run many rounds at once: 8, 16 and 32 bit lanes, plus the leftover rounds
+// 多数の周回をまとめて実行するループ: 8、16、32 ビットのレーンと、余りの周回
 // loop yang dijalanin banyak putaran sekaligus: lajur 8, 16, 32 bit, plus sisa putarannya
 a.int[1000] =
 b.int[1000] =

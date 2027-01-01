@@ -1,3 +1,5 @@
+// max / min under a condition: each lane keeps its own, and lanes that do not match get a value that can never win
+// 条件付きの max / min: レーンごとに値を持ち、条件に合わないレーンには決して選ばれない値を入れる
 // max / min di bawah kondisi: tiap lajur punya sendiri, yang ga kena diisi nilai yang ga mungkin menang
 i.int = 0
 j.int = 0

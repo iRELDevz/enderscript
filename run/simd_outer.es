@@ -1,3 +1,5 @@
+// matrix multiplication: the outer loop runs in 4 lanes, sharing the inner loop
+// 行列積: 外側ループを 4 レーンで実行し、内側ループを一緒に進める
 // kali matriks: loop luarnya yang dijalanin 4 lajur, loop dalamnya bareng
 a.int[1600] =
 b.int[1600] =

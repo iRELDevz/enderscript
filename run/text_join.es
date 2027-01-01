@@ -1,3 +1,5 @@
+// + joins text
+// + によるテキストの連結
 // + nyambungin teks
 declare.nama = str
 nama = "budi"

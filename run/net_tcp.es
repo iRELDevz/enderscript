@@ -1,3 +1,5 @@
+// tcp to the local machine
+// 自分のコンピュータへの tcp 通信
 // tcp ke komputer sendiri
 l.int = 0
 port.int = 0

@@ -1,3 +1,5 @@
+// while: repeats as long as the condition is true
+// while: 条件が真の間繰り返す
 // while: diulang selama kondisinya bener
 declare.air = int
 air = 0

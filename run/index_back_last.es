@@ -1,3 +1,5 @@
+// an index that runs backwards, with its value still used after the loop
+// 逆向きに進む index で、ループ後もその値を使う
 // index yang jalan mundur, nilainya masih dipake sesudah loopnya
 a.int[1000] = 0
 b.int[1000] = 0

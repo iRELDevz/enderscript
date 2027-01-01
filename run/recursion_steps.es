@@ -1,3 +1,5 @@
+// recursive functions with their lower levels unrolled: counting down, counting up, steps of two, base cases written in various ways
+// 下位の段を展開した再帰関数: 減少、増加、2 つ飛ばし、さまざまな書き方の基底条件
 // fungsi rekursif yang tangga bawahnya dibuka: turun, naik, lompat dua, dasar yang ditulis macem-macem
 declare.catat = int
 papan.int[9] = 0.all

@@ -1,3 +1,5 @@
+// memoized results of recursive functions: must not go stale when a variable the function reads has changed
+// メモ化した再帰関数の結果: 関数が読む変数が変わったら、古い結果を使ってはいけない
 // hasil fungsi rekursif yang dicatat: ga boleh basi kalo variabel yang dibaca fungsinya udah ganti
 declare.geser = int
 declare.hitung = int

@@ -1,3 +1,5 @@
+// the result of a call becomes the argument of the next call
+// 呼び出しの結果を次の呼び出しの引数にする
 // hasil panggilannya jadi modal panggilan berikutnya
 def tak(x, y, z):
   if x <= y:

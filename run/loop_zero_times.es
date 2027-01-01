@@ -1,3 +1,5 @@
+// loops that may run zero times, then variables that go up / down with the counter are used again afterwards
+// 0 回で終わりうるループと、カウンタと一緒に増減する変数のループ後の再利用
 // loop yang bisa jalan nol kali, terus variabel yang naik / turun bareng counternya dipakai lagi sesudahnya
 t.int[5] = 9, 0, 1, 0, 3
 g.float[40] = 0.0

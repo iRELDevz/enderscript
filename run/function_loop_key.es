@@ -1,3 +1,5 @@
+// a loop inside a function that is called from inside another loop
+// 別のループの中から呼ばれる関数内のループ
 // loop di dalam fungsi yang dipanggil dari dalam loop lain
 def habis(m):
   loops(2147483647):

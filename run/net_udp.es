@@ -1,3 +1,5 @@
+// udp to the local machine
+// 自分のコンピュータへの udp 通信
 // udp ke komputer sendiri
 a.int = 0
 port.int = 0

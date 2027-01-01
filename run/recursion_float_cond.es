@@ -1,3 +1,5 @@
+// float conditions in a function that calls itself, including nan: "not x > y" is not the same as "x <= y"
+// 再帰関数内の浮動小数点の条件、nan を含む: "not x > y" と "x <= y" は別物
 // kondisi pecahan di fungsi yang manggil dirinya, termasuk nan: "not x > y" beda sama "x <= y"
 declare.k = int
 def f(x.float, n):

@@ -1,3 +1,5 @@
+// a condition that can never be true inside the loop: the counter comparison after it must not be taken for the loop bound
+// ループ内で決して成り立たない条件: その後ろのカウンタ比較をループの上限と誤認しない
 // syarat yang ga mungkin kejadian di dalam loop: perbandingan counter di belakangnya jangan dikira batas loopnya
 arr.int[9] = 0
 x.int = 0

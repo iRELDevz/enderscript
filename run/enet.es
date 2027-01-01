@@ -1,3 +1,6 @@
+// ENet written in EnderScript: server and client in one program, also over a bad network
+// EnderScript で書いた ENet: 1 つのプログラムでサーバーとクライアントを動かし、品質の悪いネットワークでも確認する
+// ENet yang ditulis pake EnderScript: server sama client di satu program, juga di jaringan jelek
 use>>"use/enet.es"
 // server sama client di satu program, nyambung ke diri sendiri
 declare.port = int
@@ -115,10 +118,14 @@ recv(e_host.sock, 1000)
 d = sender()
 hilang = 10
 p = enet_connect(d, 2, 9)
+// 10% ilang: enam kali gagal berturut-turut itu kadang kejadian, jangan sampai diputus gara-gara itu
+enet_timeout(p, 1048576, 60000, 60000)
 mulai = time()
 while urut < 40 and time() - mulai < 60000:
   terus()
   k = enet_service(1)
+  if k is 1:
+    enet_timeout(enet.peer, 1048576, 60000, 60000)
   if k is 2:
     print>>"putus"
     break

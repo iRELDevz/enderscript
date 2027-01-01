@@ -1,3 +1,5 @@
+// range(a, b): from a to b
+// range(a, b): a から b まで
 // range(a, b): dari a sampai b
 declare.i = int
 for i in range(3, 6):

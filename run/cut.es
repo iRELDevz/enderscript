@@ -1,3 +1,5 @@
+// cutting and searching text. cut and find count characters, cutbyte and findbyte count bytes
+// テキストの切り出しと検索。cut と find は文字単位、cutbyte と findbyte はバイト単位
 // potong teks sama cari teks. cut dan find ngitung huruf, cutbyte dan findbyte ngitung byte
 pesan.str = "requestedName|budi" + char(10) + "protocol|209" + char(10) + "tankIDName|agus" + char(10) + "tankIDPass|rahasia1"
 

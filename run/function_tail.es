@@ -1,3 +1,5 @@
+// calls at the end of a function: must not grow the stack, and the order stays the same
+// 関数末尾の呼び出し: スタックを増やさず、順序も保つ
 // panggilan di ujung fungsi: ga boleh nambah stack, urutannya tetep
 def jumlah(n, hasil):
   if n is 0:

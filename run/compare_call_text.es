@@ -1,3 +1,5 @@
+// the text on the left is read first, even if the function on the right changes it
+// 右側の関数が内容を変えても、左側のテキストを先に読む
 // teks di kiri dibaca duluan, biarpun fungsi di kanan ngubah isinya
 nama.str = "awal"
 isi.str = "a"
