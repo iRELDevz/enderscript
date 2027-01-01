@@ -1,1 +1,0 @@
-find_from.es:2:8: type error: 'find' needs two str values and maybe an int, got str

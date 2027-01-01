@@ -1,1 +1,0 @@
-x.float = float(null)

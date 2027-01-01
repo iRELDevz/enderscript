@@ -1,1 +1,0 @@
-declare.float = int

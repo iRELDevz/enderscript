@@ -1,1 +1,0 @@
-bit_bool.es:1:10: type error: operator '|' needs int operands, got bool

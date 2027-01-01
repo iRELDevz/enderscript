@@ -1,2 +1,0 @@
-byte_lone.es:1:1: warning: the result of 'byte' is not used
-byte_lone.es:2:1: warning: the result of 'char' is not used

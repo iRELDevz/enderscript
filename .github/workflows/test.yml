@@ -24,6 +24,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: tests (their own branch)
+        uses: actions/checkout@v4
+        with:
+          ref: tests
+          path: tests
+
       - name: nasm (linux)
         if: matrix.os == 'linux'
         run: |

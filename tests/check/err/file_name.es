@@ -1,1 +1,0 @@
-print>>readfile(5)

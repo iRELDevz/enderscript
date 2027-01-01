@@ -1,1 +1,0 @@
-div_assign_float_to_int.es:2:1: type error: cannot assign float to int variable 'x'

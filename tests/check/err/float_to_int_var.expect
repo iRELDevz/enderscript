@@ -1,1 +1,0 @@
-float_to_int_var.es:3:10: type error: cannot assign float to int variable 'jumlah'
