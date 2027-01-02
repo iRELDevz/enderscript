@@ -1123,6 +1123,16 @@ FUNC mk_r, 32
     mov eax, [mk_d]
     mov [L(0)], eax
     mov dword [mk_d], 0
+    cmp r12d, O_LOAD
+    jne .again
+    cmp dword [hd_n], 0
+    je .again
+    mov ecx, r13d
+    mov edx, [L(0)]
+    mov r8d, r15d
+    call hd_load
+    test eax, eax
+    jnz .held
 .again:
     ; tukar kalo konstantanya di kiri
     mov esi, r13d
@@ -3176,6 +3186,19 @@ FUNC mk_r, 32
     jmp .find
 
 .create:
+    cmp r12d, O_LOAD
+    jne .fresh
+    test r14d, r14d
+    jz .fresh
+    cmp dword [sweep], 0
+    jne .fresh
+    mov ecx, r13d
+    mov edx, [L(0)]
+    mov r8d, r15d
+    call fw_walk
+    test eax, eax
+    jnz .wrap
+.fresh:
     call find_home
     mov esi, eax
     mov ecx, r12d
@@ -3287,6 +3310,7 @@ FUNC mk_r, 32
 .wrap:
     call mk_narrow
 .ret:
+.held:
     ENDF
 
 ; ecx = marker loop -> eax = tempat nyisipin sebelum loop itu (sebelum salinan awal phi-nya)

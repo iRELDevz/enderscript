@@ -3,6 +3,7 @@
 ;   x >= 48 and x <= 57      -> x - 48 < 10 tanpa tanda, cukup satu perbandingan
 ;   x = (x + a) & 0xFFFF     -> rantainya ga usah nunggu topengnya, kalo yang kepake emang cuma bit bawahnya
 ;   n * 10 + c - 48          -> n * 10 + (c - 48): n-nya dibawa antar putaran, jadi yang nempel ke dia harus sesedikit mungkin
+;   d + f(a) + g(a) + w      -> (d + w) + f(a) + g(a): yang udah siap dijumlahin duluan, yang nunggu putaran sebelumnya belakangan
 ;   x * 10                   -> x * 5, terus dobel. dua instruksi enteng, lebih cepet dari satu perkalian (x86)
 
 %define LT_ROUNDS 12
@@ -20,6 +21,7 @@ FUNC late_run
     call lt_bits
     call lt_chains
     call lt_shapes
+    call lt_sums
     ; yang kepake dihitung lagi sama ra_run
     mov esi, H_FIRST
 .l:
@@ -958,3 +960,316 @@ lt_muls:
     db 0
 CODE_AFTER_RODATA
 %endif
+
+%define LS_MOST 8               ; suku paling banyak
+%define LS_LATE 12              ; nilai yang baru kelar di ujung putaran sebelumnya
+
+BSS
+ls_leaf resd LS_MOST            ; sukunya
+ls_time resd LS_MOST            ; siapnya kapan
+ls_n    resd 1
+ls_op   resd 1                  ; O_ADD atau O_XOR
+ls_rg   resd 1
+ls_fuel resd 1
+CODE
+
+; jumlah (atau xor) yang sukunya tiga atau lebih, dan nunggu putaran sebelumnya: disusun ulang biar nunggunya sependek
+; mungkin. hasilnya sama, cuma urutannya
+FUNC lt_sums, 16
+    mov esi, H_FIRST
+.l:
+    ND rax, esi
+    mov esi, [rax + N_NEXT]
+    cmp esi, H_LAST
+    je .r
+    ND rbx, esi
+    call .kind
+    jne .l
+    ; ujungnya doang: pemakainya bukan jumlah lain yang bakal nyedot dia
+    mov eax, esi
+    shr eax, 6
+    mov rcx, [lt_dep]
+    cmp eax, [lt_dep_n]
+    jae .l
+    cmp byte [rcx + rax], 0
+    je .l
+    movzx eax, byte [rbx + N_OP]
+    mov [ls_op], eax
+    mov eax, [rbx + N_RG]
+    mov [ls_rg], eax
+    cmp dword [rbx + N_USE], 1
+    jne .top
+    ND rcx, [rbx + N_NEXT]
+    mov r8d, 24
+.user:
+    movzx eax, byte [rcx + N_OP]
+    cmp eax, [ls_op]
+    jne .u_n
+    test byte [rcx + N_FL], FL_LIVE
+    jz .u_n
+    cmp [rcx + N_A], esi
+    je .u_same
+    cmp [rcx + N_B], esi
+    jne .u_n
+.u_same:
+    mov eax, [rcx + N_RG]
+    cmp eax, [ls_rg]
+    je .l
+.u_n:
+    mov ecx, [rcx + N_NEXT]
+    cmp ecx, H_LAST
+    je .top
+    add rcx, [ir]
+    dec r8d
+    jnz .user
+.top:
+    mov dword [ls_n], 0
+    mov ecx, [rbx + N_A]
+    call ls_take
+    mov r12d, eax
+    mov ecx, [rbx + N_B]
+    call ls_take
+    cmp eax, r12d
+    jae .now
+    mov eax, r12d
+.now:
+    inc eax
+    mov [L(0)], eax                 ; kelarnya sekarang
+    mov eax, [ls_n]
+    cmp eax, 3
+    jb .l
+    cmp eax, LS_MOST
+    ja .l
+    ; kelarnya kalo disusun ulang
+    mov dword [L(4)], 0
+    call .best
+    cmp eax, [L(0)]
+    jae .l
+    mov dword [ls_n], 0
+    mov ecx, [rbx + N_A]
+    call ls_take
+    mov ecx, [rbx + N_B]
+    call ls_take
+    mov [ins_at], esi
+    mov eax, [ls_rg]
+    mov [rg_cur], eax
+    mov dword [L(4)], 1
+    call .best
+    jmp .l
+.r:
+    ENDF
+; node rbx jumlah atau xor biasa? z kalo iya
+.kind:
+    test byte [rbx + N_FL], FL_LIVE
+    jz .k_no
+    test byte [rbx + N_FL], FL_VEC
+    jnz .k_no
+    cmp byte [rbx + N_OP], O_ADD
+    je .k_r
+    cmp byte [rbx + N_OP], O_XOR
+.k_r:
+    ret
+.k_no:
+    test rsp, rsp
+    ret
+; dua yang paling duluan siap digabung terus sampai abis -> eax = kapan kelar. [L(4)] = 1: nodenya beneran dibikin
+.best:
+    call .first
+    mov r12d, ecx
+    mov r13d, edx
+    call .first
+    cmp r13d, edx
+    jae .b_t
+    mov r13d, edx
+.b_t:
+    inc r13d
+    cmp dword [ls_n], 0
+    jne .b_mid
+    cmp dword [L(4) + 8], 0
+    je .b_r
+    ND rbx, esi
+    mov [rbx + N_A], r12d
+    mov [rbx + N_B], ecx
+.b_r:
+    mov eax, r13d
+    ret
+.b_mid:
+    cmp dword [L(4) + 8], 0
+    je .b_put
+    mov r14d, ecx
+    mov ecx, [ls_op]
+    call nd_raw
+    mov [rax + N_A], r12d
+    mov [rax + N_B], r14d
+    mov ecx, [ls_rg]
+    mov [rax + N_RG], ecx
+    mov byte [rax + N_FL], FL_LIVE
+    mov dword [rax + N_USE], 1
+    mov dword [rax + N_LO], INT_MIN
+    mov dword [rax + N_HI], INT_MAX
+    mov r12d, edx
+    call nd_link
+.b_put:
+    mov eax, [ls_n]
+    lea rcx, [ls_leaf]
+    mov [rcx + rax * 4], r12d
+    lea rcx, [ls_time]
+    mov [rcx + rax * 4], r13d
+    inc dword [ls_n]
+    jmp .best
+; suku yang paling duluan siap dikeluarin dari daftar -> ecx = nodenya, edx = kapan
+.first:
+    lea r8, [ls_time]
+    xor r9d, r9d
+    mov eax, 1
+.f_l:
+    cmp eax, [ls_n]
+    jae .f_r
+    mov edx, [r8 + rax * 4]
+    cmp edx, [r8 + r9 * 4]
+    jae .f_n
+    mov r9d, eax
+.f_n:
+    inc eax
+    jmp .f_l
+.f_r:
+    dec dword [ls_n]
+    mov eax, [ls_n]
+    mov edx, [r8 + r9 * 4]
+    push rdx
+    mov edx, [r8 + rax * 4]
+    mov [r8 + r9 * 4], edx
+    lea r8, [ls_leaf]
+    mov ecx, [r8 + r9 * 4]
+    mov edx, [r8 + rax * 4]
+    mov [r8 + r9 * 4], edx
+    pop rdx
+    ret
+
+; node ecx masuk daftar suku, atau dibuka kalo jumlah juga -> eax = kapan siapnya
+FUNC ls_take
+    mov esi, ecx
+    ND rbx, esi
+    movzx eax, byte [rbx + N_OP]
+    cmp eax, [ls_op]
+    jne .leaf
+    cmp dword [rbx + N_USE], 1
+    jne .leaf
+    test byte [rbx + N_FL], FL_VEC
+    jnz .leaf
+    mov eax, [rbx + N_RG]
+    cmp eax, [ls_rg]
+    jne .leaf
+    mov ecx, [rbx + N_A]
+    call ls_take
+    mov edi, eax
+    mov ecx, [rbx + N_B]
+    call ls_take
+    cmp eax, edi
+    jae .max
+    mov eax, edi
+.max:
+    inc eax
+    jmp .r
+.leaf:
+    mov dword [ls_fuel], 24
+    mov ecx, esi
+    call ls_when
+    mov ecx, [ls_n]
+    inc dword [ls_n]
+    cmp ecx, LS_MOST
+    jae .r
+    lea rdx, [ls_leaf]
+    mov [rdx + rcx * 4], esi
+    lea rdx, [ls_time]
+    mov [rdx + rcx * 4], eax
+.r:
+    ENDF
+
+; node ecx kira-kira siap kapan, diitung dari awal putaran -> eax
+FUNC ls_when
+    mov eax, ecx
+    call strip
+    mov rbx, rcx
+    dec dword [ls_fuel]
+    js .zero
+    movzx esi, byte [rbx + N_OP]
+    cmp esi, O_PHI
+    je .phi
+    mov eax, [rbx + N_RG]
+    cmp eax, [ls_rg]
+    jne .zero
+    cmp esi, O_LOAD
+    je .load
+    cmp esi, O_ADD
+    jb .zero
+    cmp esi, O_SEL
+    ja .zero
+    mov eax, esi
+    call op_uses
+    mov r12d, eax
+    xor edi, edi
+    mov ecx, [rbx + N_A]
+    call ls_when
+    mov edi, eax
+    test r12d, 2
+    jz .lat
+    mov ecx, [rbx + N_B]
+    call ls_when
+    cmp eax, edi
+    jbe .b_ok
+    mov edi, eax
+.b_ok:
+    test r12d, 4
+    jz .lat
+    mov ecx, [rbx + N_C]
+    call ls_when
+    cmp eax, edi
+    jbe .lat
+    mov edi, eax
+.lat:
+    lea eax, [edi + 1]
+    cmp esi, O_MUL
+    je .mul
+    cmp esi, O_DIV
+    je .div
+    cmp esi, O_MOD
+    jne .r
+.div:
+    add eax, 10
+    jmp .r
+.mul:
+    add eax, 2
+    jmp .r
+.load:
+    mov eax, 5
+    mov ecx, [rbx + N_A]
+    test ecx, ecx
+    jz .r
+    call ls_when
+    add eax, 5
+    jmp .r
+    ; dibawa dari putaran sebelumnya: kalo cuma geseran dari yang lain udah siap dari tadi
+.phi:
+    ND rcx, [rbx + N_B]
+    cmp byte [rcx + N_OP], O_LOOP
+    jne .zero
+    mov ecx, eax
+    call lt_chain
+    jz .zero
+    ND rcx, [rbx + N_A]
+    mov eax, [rcx + N_C]
+    test eax, eax
+    jz .zero
+    ND rcx, eax
+    mov eax, [rcx + N_A]
+    call strip
+    mov eax, LS_LATE / 2
+    cmp byte [rcx + N_OP], O_PHI
+    je .r
+    mov eax, LS_LATE
+    jmp .r
+.zero:
+    xor eax, eax
+.r:
+    ENDF

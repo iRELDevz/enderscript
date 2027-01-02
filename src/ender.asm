@@ -90,6 +90,9 @@ CODE
 %include "opt/par.asm"
 %endif
 %include "opt/kupas.asm"
+%include "opt/selisih.asm"
+%include "opt/pegang.asm"
+%include "opt/buka.asm"
 %include "opt/duluan.asm"
 %include "opt/loop.asm"
 %include "opt/array.asm"
