@@ -82,6 +82,7 @@ VQ_MAX equ 16
 vq_tab   resd VQ_MAX * 4        ; hasil bagi yang udah ada: x, k, hasil, region
 vq_n     resd 1
 vm_u     resd 1                 ; badan loopnya ada berapa salinan
+vm_pin   resd 1                 ; putarannya pasti, segini kali selebar lajurnya. 0 = biasa
 vm_n     resd 1
 vm_all   resq 1                 ; per salinan: node asli -> salinannya (0 = sama aja)
 vm_tab   resq 1
@@ -2138,9 +2139,18 @@ FUNC vec_analyze, 32
     je .p5_fine
     cmp dword [vx_errs], 3
     je .no
-    ; penjumlahan satu-satu itu yang bikin lama: x-nya harus cukup berat
+    ; penjumlahan satu-satu itu yang bikin lama: x-nya harus cukup berat. rantainya jalan barengan, jadi yang kedua dan
+    ; seterusnya cuma nambah ongkos misahin lajurnya
     mov eax, [vx_nsum]
-    imul eax, eax, 12
+    test eax, eax
+    jz .p5_light
+    ; putarannya dikit banget: ongkos buka tutupnya lebih gede dari untungnya
+    ND rcx, [vx_mark]
+    ND rcx, [rcx + N_A]
+    cmp dword [rcx + N_HI], 8
+    jl .no
+    lea eax, [eax * 4 + 8]
+.p5_light:
     cmp [vx_cost], eax
     jb .no
     mov eax, 8
@@ -4734,6 +4744,18 @@ FUNC vec_many, 16
     inc r13d
     jmp .l
 .count:
+    mov ecx, [vm_pin]
+    test ecx, ecx
+    jz .free
+    cmp dword [vec_off], 2
+    jae .free
+    mov eax, ecx
+    imul eax, r13d
+    cmp eax, 160
+    ja .free
+    mov r15d, ecx
+    jmp .done
+.free:
     cmp r13d, 20
     ja .done
     cmp r13d, 10

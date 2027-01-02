@@ -46,7 +46,7 @@ CODE
 %define PH_REDO  18             ; bit di PT_HI: putaran yang udah jalan boleh diulang
 
 ; loop dari statement r12 (for / loops). badan = ecx..edx, r8d = jumlah putaran (node)
-FUNC b_loop, 208
+FUNC b_loop, 224
     mov [L(112)], ecx
     mov eax, [b_shift]
     mov [L(160)], eax
@@ -54,10 +54,10 @@ FUNC b_loop, 208
     mov eax, [kp_path]
     mov [L(164)], eax
     mov eax, [fc_arm]
-    and eax, 64
-    mov [L(172)], eax               ; > 0 = panggilan yang tetep udah dihitung
+    and eax, 64 | 128
+    mov [L(172)], eax               ; 64 = panggilan yang tetep udah dihitung, 128 = elemennya udah dipegang
     mov eax, [fc_arm]
-    and eax, ~64
+    and eax, ~(64 | 128)
     mov [L(48)], eax
     mov dword [fc_arm], 0
     and eax, ~32
@@ -81,6 +81,17 @@ FUNC b_loop, 208
     mov [L(0)], ecx
     mov [L(4)], edx
     mov r15d, r8d
+    cmp dword [bu_on], 0
+    je .not_in
+    mov eax, [L(48)]
+    or eax, [L(172)]
+    or eax, [L(160)]
+    or eax, [L(80)]
+    or eax, [L(96)]
+    test eax, eax
+    jnz .not_in
+    call bu_add
+.not_in:
     ; takedata
     cmp dword [L(48)], 0
     jne .no_take
@@ -143,13 +154,16 @@ FUNC b_loop, 208
     ; ada panggilan fungsi yang jawabannya sama terus?
     mov eax, [L(48)]
     and eax, ~32
-    or eax, [L(172)]
     or eax, [L(160)]
     or eax, [L(80)]
     or eax, [L(96)]
     or eax, [sweep]
 %ifdef PAR
     or eax, [L(156)]
+%endif
+    mov [L(200)], eax
+    or eax, [L(172)]
+%ifdef PAR
     or eax, [par_in]
 %endif
     test eax, eax
@@ -165,6 +179,28 @@ FUNC b_loop, 208
     test eax, eax
     jnz .once
 .no_once:
+    ; elemen array yang itu-itu lagi?
+    mov eax, [L(172)]
+    and eax, 128
+    or eax, [L(200)]
+    or eax, [hd_n]
+    or eax, [ln_on]
+    test eax, eax
+    jnz .no_held
+    mov [ko_var], r14d
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    mov r8d, esi
+    mov r9d, edi
+    call hd_scan
+    test eax, eax
+    jz .no_held
+    call hd_at
+    test rax, rax
+    jz .no_held
+    cmp dword [rax + PT_LO], 2
+    jne .held
+.no_held:
     ; variabel for-nya ada di memori: diisi tiap putaran aja
     mov dword [L(88)], -1
     cmp r14d, -1
@@ -213,6 +249,7 @@ FUNC b_loop, 208
     or eax, [ln_on]
     or eax, [fs_dry]
     or eax, [L(160)]
+    or eax, [hd_n]
     test eax, eax
     jnz .alone
     cmp dword [L(88)], -1
@@ -273,6 +310,37 @@ FUNC b_loop, 208
     cmp dword [rax + PT_LO], 1
     je .peel
 .whole:
+    ; putarannya dikit, isinya loop kecil-kecil: dibuka semua?
+    mov eax, [L(200)]
+    or eax, [ln_on]
+    or eax, [hd_n]
+    or eax, [bu_on]
+    test eax, eax
+    jnz .closed
+    cmp r14d, -1
+    je .closed
+    ND rax, r15d
+    mov ecx, [rax + N_LO]
+    cmp ecx, [rax + N_HI]
+    jne .closed
+    cmp ecx, 2
+    jl .closed
+    cmp ecx, BU_TRIP
+    jg .closed
+    ND rcx, [rg_cur]
+    cmp dword [rcx + RG_DEP], 0
+    je .closed
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    call bu_scan
+    test eax, eax
+    jz .closed
+    call bu_at
+    test rax, rax
+    jz .closed
+    cmp dword [rax + PT_LO], 2
+    jne .full
+.closed:
     ; udah diputusin mau diapain?
     mov r13d, 1
     xor ebx, ebx
@@ -326,26 +394,7 @@ FUNC b_loop, 208
     mov [L(192)], eax
     mov eax, [ko_n]
     mov [L(196)], eax
-    mov dword [L(168)], 0
-    cmp dword [L(92)], 0
-    jne .on_sure
-    ND rax, r15d
-    cmp dword [rax + N_LO], 1
-    jge .on_sure
-    mov ecx, 1
-    call mk_const
-    MK O_CMP, r15d, eax, 0, C_GE
-    mov ecx, eax
-    mov edx, edi
-    mov r8d, esi
-    call b_if
-    inc dword [L(168)]
-    mov ecx, r15d
-    mov edx, 1
-    mov r8d, INT_MAX
-    call mk_pi_range
-    mov r15d, eax
-.on_sure:
+    call .sure
     xor r13d, r13d
 .on_l:
     lea rax, [L(180)]
@@ -362,6 +411,7 @@ FUNC b_loop, 208
     cmp r13d, [L(176)]
     jb .on_l
     mov eax, [L(48)]
+    or eax, [L(172)]
     or eax, 64
     mov [fc_arm], eax
     mov ecx, [L(112)]
@@ -370,18 +420,20 @@ FUNC b_loop, 208
     call b_loop
     mov eax, [L(196)]
     mov [ko_n], eax
+.sure_end:
     cmp dword [L(168)], 0
     je .ret
     call b_else
     call b_endif
     jmp .ret
-
-.peel:
-    mov r13d, [bl_path]
-    mov dword [L(168)], 0
+; loopnya dibungkus if kalo belum tentu jalan sama sekali
+.sure:
+    mov dword [L(168) + 8], 0
+    cmp dword [L(92) + 8], 0
+    jne .su_r
     ND rax, r15d
     cmp dword [rax + N_LO], 1
-    jge .pl_sure
+    jge .su_r
     mov ecx, 1
     call mk_const
     MK O_CMP, r15d, eax, 0, C_GE
@@ -389,13 +441,78 @@ FUNC b_loop, 208
     mov edx, edi
     mov r8d, esi
     call b_if
-    inc dword [L(168)]
+    inc dword [L(168) + 8]
     mov ecx, r15d
     mov edx, 1
     mov r8d, INT_MAX
     call mk_pi_range
     mov r15d, eax
-.pl_sure:
+.su_r:
+    ret
+
+.held:
+    call .sure
+    call hd_open
+    mov eax, [L(48)]
+    or eax, [L(172)]
+    or eax, 128
+    mov [fc_arm], eax
+    mov ecx, [L(112)]
+    mov edx, [L(4)]
+    mov r8d, r15d
+    call b_loop
+    call hd_shut
+    jmp .sure_end
+
+.full:
+    mov eax, [bl_path]
+    mov [L(176)], eax
+    ND rax, r15d
+    mov eax, [rax + N_LO]
+    mov [L(180)], eax
+    mov dword [bu_on], 1
+    mov dword [bu_hot], 1
+    mov dword [bu_sum], 0
+    mov dword [bu_bad], 0
+    xor r13d, r13d
+.fu_l:
+    imul eax, [L(176)], 0x9E3779B1
+    lea ecx, [r13d + 1]
+    imul ecx, ecx, 0x2C1B3C6D
+    add eax, ecx
+    mov [bl_path], eax
+    test r13d, r13d
+    jz .fu_first
+    mov ecx, r13d
+    call mk_const
+    mov [b_shift], eax
+.fu_first:
+    mov ecx, 1
+    call mk_const
+    mov r8d, eax
+    mov dword [fc_arm], 4
+    mov ecx, [L(0)]
+    mov edx, [L(4)]
+    call b_loop
+    inc r13d
+    cmp r13d, [L(180)]
+    jb .fu_l
+    mov eax, [L(176)]
+    mov [bl_path], eax
+    mov dword [bu_on], 0
+    cmp dword [bu_bad], 0
+    je .ret
+    call bu_at
+    test rax, rax
+    jz .ret
+    mov dword [rax + PT_LO], 2
+    mov dword [rax + PT_CNT], 1
+    mov dword [pl_new], 1
+    jmp .ret
+
+.peel:
+    mov r13d, [bl_path]
+    call .sure
     imul eax, r13d, 0x9E3779B1
     add eax, 0x7A3B19C5
     mov [bl_path], eax
@@ -423,11 +540,7 @@ FUNC b_loop, 208
     mov r8d, r15d
     call b_loop
     mov [bl_path], r13d
-    cmp dword [L(168)], 0
-    je .ret
-    call b_else
-    call b_endif
-    jmp .ret
+    jmp .sure_end
 
 .endless:
     ; while selalu tanpa counter. dianggap ga bakal lewat INT_MAX putaran dulu, loop_core yang buktiin
@@ -3225,6 +3338,26 @@ FUNC carry, 48
     jne .f
     cmp eax, O_FILL
     je .no
+    ; elemen lain, sekarang atau putaran depan? biarin
+    mov ecx, [rbx + N_A]
+    mov edx, [rbx + N_D]
+    ND rax, [L(4)]
+    mov r8d, [rax + N_A]
+    mov r9d, [rax + N_D]
+    call ix_apart
+    test eax, eax
+    jz .f_near
+    mov ecx, [rbx + N_A]
+    mov edx, [rbx + N_D]
+    ND rax, [L(4)]
+    mov r8d, [rax + N_A]
+    mov r9d, [rax + N_D]
+    add r9d, r14d
+    sub r9d, r13d
+    call ix_apart
+    test eax, eax
+    jnz .f
+.f_near:
     mov eax, [rbx + N_A]
     xor ecx, ecx
     xor edx, edx
@@ -4147,6 +4280,17 @@ FUNC loop_plan, 16
 .no_check:
     ; simd dulu. lajurnya dilebarin kalo putarannya sedikit
     xor r13d, r13d
+    ND rax, [vx_mark]
+    ND rax, [rax + N_A]
+    mov ecx, [rax + N_HI]
+    cmp ecx, 8
+    jg .smooth
+    cmp ecx, [rax + N_LO]
+    jne .smooth
+    call fw_stall
+    test eax, eax
+    jnz .no_kp
+.smooth:
     mov ecx, 1
     call jp_fit
     mov [dr_want], r13d
@@ -4162,6 +4306,11 @@ FUNC loop_plan, 16
     ND rax, [rbx + CF_MARK]
     ND rax, [rax + N_A]
     mov r8d, [rax + N_HI]
+    mov dword [L(0)], 0
+    cmp r8d, [rax + N_LO]
+    jne .v_loose
+    inc dword [L(0)]
+.v_loose:
     mov r9d, [vec_max]
     mov edi, ecx
 .v_w:
@@ -4170,6 +4319,20 @@ FUNC loop_plan, 16
     div ecx
     cmp r8d, eax
     jge .v_ok
+    ; putarannya pasti, dan pas (atau sisa satu): sekali jalan juga udah untung
+    cmp dword [L(0)], 0
+    je .v_narrow
+    mov [L(4)], eax
+    shr eax, 1
+    cmp r8d, eax
+    je .v_fit
+    inc eax
+    cmp r8d, eax
+    jne .v_narrow
+.v_fit:
+    mov eax, [L(4)]
+    jmp .v_ok
+.v_narrow:
     shl ecx, 1
     cmp ecx, 4
     jbe .v_w
@@ -4195,7 +4358,23 @@ FUNC loop_plan, 16
     or edx, ecx
     mov [r12 + PT_HI], edx
     mov dword [pl_new], 1
+    ; putarannya pasti dan dikit: salinannya sebanyak putarannya, jadi ga ada loopnya lagi
     mov ecx, eax
+    mov dword [vm_pin], 0
+    cmp dword [L(0)], 0
+    je .v_many
+    mov eax, r8d
+    xor edx, edx
+    div ecx
+    cmp edx, 1
+    ja .v_many
+    cmp eax, 2
+    je .v_pin
+    cmp eax, 4
+    jne .v_many
+.v_pin:
+    mov [vm_pin], eax
+.v_many:
     mov edx, r8d
     call vec_many
     mov [r12 + PT_CNT], eax
@@ -4244,6 +4423,7 @@ FUNC loop_plan, 16
     jne .kp_done
     mov dword [rax + PT_LO], 2
     mov dword [pl_new], 1
+.no_kp:
 .kp_done:
 %ifdef AVX2
     cmp dword [far_hit], 0
@@ -4403,7 +4583,12 @@ FUNC loop_plan, 16
     ja .many
     mov eax, r14d
     imul eax, edi
-    cmp eax, 80
+    mov ecx, 80
+    cmp dword [bu_on], 0
+    je .all
+    mov ecx, 200
+.all:
+    cmp eax, ecx
     ja .many
     mov esi, r14d
     jmp .set

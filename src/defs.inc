@@ -188,7 +188,7 @@
 %define VR_TOK      8
 %define VR_TYPE     12
 %define VR_UNS      14        ; VB_UNS = uint
-%define VR_OURS     15        ; 1 = variabel bikinan rec.asm, ga kelihatan dari programnya
+%define VR_OURS     15        ; 1 = variabel bikinan rec.asm, ga kelihatan dari programnya. 2 = punya pegang.asm
 %define VR_OFF      16
 %define VR_LINE     20
 %define VR_ALEN     24

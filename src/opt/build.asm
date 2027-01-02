@@ -481,10 +481,22 @@ FUNC scan_mod, 16
     cmp eax, SK_ASSIGN
     je .var
     cmp eax, SK_ASET
-    je .var
+    je .elem
     cmp eax, SK_INPUT
     je .var
     jmp .loop
+.elem:
+    mov ecx, [hd_n]
+    test ecx, ecx
+    jz .var
+.held:
+    call hd_slot
+    cmp ecx, -1
+    je .var
+    mov r14d, edx
+    call .add
+    mov ecx, r14d
+    jmp .held
 .group:
     test word [rsi + S_MODE], 1
     jz .loop
@@ -937,6 +949,11 @@ FUNC b_expr, 16
     MK O_FNEG, esi, 0, 0
     jmp .r
 .fdiv:
+    mov ecx, edi
+    mov edx, 6
+    call fl_pos
+    cmp eax, 2
+    je .fdiv_ok
     ; pembagi nol dicek lewat perbandingannya, jadi semua urusan cek int kepake juga
     xor ecx, ecx
     xor edx, edx
@@ -945,6 +962,7 @@ FUNC b_expr, 16
     mov ecx, eax
     mov edx, [bl_line]
     call mk_divchk
+.fdiv_ok:
     MK O_FDIV, esi, edi, 0
     jmp .r
 .zero:
@@ -4460,6 +4478,12 @@ FUNC mk_store, 16
     mov r13d, ecx
     mov ebx, edx
     mov r15d, r8d
+    cmp dword [hd_n], 0
+    je .free
+    call hd_store
+    test eax, eax
+    jnz .held
+.free:
     mov dword [L(0)], 0
     call index_fold
     mov ecx, r13d
@@ -4467,6 +4491,7 @@ FUNC mk_store, 16
     mov r8d, r15d
     mov r9d, [L(0)]
     call store_new
+.held:
     ENDF
 
 ; node simpan: ecx = index (0 = ga ada), edx = nilai, r8d = array, r9d = angka tambahan index
@@ -4529,6 +4554,10 @@ FUNC store_new
 .sh_go:
     mov r13d, eax
     mov r14d, 32
+    cmp dword [bu_hot], 0
+    je .sh_far
+    mov r14d, FW_FAR
+.sh_far:
     ND rdx, [ins_at]
 .sh:
     dec r14d

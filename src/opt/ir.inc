@@ -239,6 +239,10 @@
 %define D_r14 r14d
 %define D_r15 r15d
 
+%define HD_MAX   4      ; elemen array yang dipegang sekaligus (pegang.asm)
+%define FW_NEAR  64     ; isi elemen yang barusan ditulis dicari ke belakang sejauh ini (selisih.asm)
+%define FW_FAR   600    ; sama, di unit yang loopnya ada yang dibuka habis
+
 %macro STMT 2           ; %1 = alamat statement nomor %2
     %ifnidn D_%1, %2
     mov D_%1, %2

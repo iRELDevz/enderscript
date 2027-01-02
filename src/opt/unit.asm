@@ -163,6 +163,10 @@ FUNC layout
     ja .old
     mov eax, 3
 .old:
+    cmp byte [rsi + VR_OURS], 2
+    jne .kinds
+    mov eax, 3
+.kinds:
     cmp eax, r12d
     jne .v
     cmp dword [g_rec], 0
@@ -338,6 +342,13 @@ FUNC vars_read
     mov dword [rax + rcx * 4], 1
     jmp .l
 .r:
+    mov ecx, [hd_v0]
+    mov edx, HD_MAX * 2
+.held:
+    mov dword [rax + rcx * 4], 1
+    inc ecx
+    dec edx
+    jnz .held
     ; salinan sama tumpukan teks dibaca lewat runtime
     mov ecx, [g_nv0]
 .hidden:
@@ -356,6 +367,7 @@ g_nv0    resd 1         ; mulai sini isinya array salinan teks
 flat_of  resq 1         ; per variabel teks: nomor array salinannya, 0 = ga punya
 CODE
 FUNC flat_vars, 8
+    call hd_vars
     mov eax, dword [g_nvars]
     mov [g_nv0], eax
     cmp dword [g_extra], 0
@@ -1036,6 +1048,7 @@ FUNC do_unit
 %endif
     call ir_reset
     mov dword [ko_n], 0
+    mov dword [bu_hot], 0
     mov rax, [cf_stack]
     mov [cf_top], rax
     mov dword [rax + CF_KIND], 0

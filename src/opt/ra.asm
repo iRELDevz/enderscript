@@ -2510,6 +2510,24 @@ FUNC ra_run, 32
     jz .w_def
     call ra_use
 .w_def:
+%ifndef CPU_ARM64
+    ; cmov nulisnya di tempat: hasilnya enaknya di register salah satu lengannya
+    cmp r12d, O_SEL
+    jne .w_info
+    test byte [rbx + N_FL], FL_VEC
+    jnz .w_info
+    mov edx, [L(0)]
+    ND rcx, [rbx + N_B]
+    cmp dword [rcx + N_MAP], 0
+    jne .w_arm
+    mov [rcx + N_MAP], edx
+.w_arm:
+    ND rcx, [rbx + N_C]
+    cmp dword [rcx + N_MAP], 0
+    jne .w_info
+    mov [rcx + N_MAP], edx
+.w_info:
+%endif
     mov rsi, rbx
     call cpu_info
     ; register yang rusak
@@ -3298,6 +3316,26 @@ FUNC ra_pick
     mov esi, [rsi + N_C]
     jmp .p_l
 .operand:
+%ifndef CPU_ARM64
+    cmp byte [rbx + N_OP], O_SEL
+    jne .left
+    test byte [rbx + N_FL], FL_VEC
+    jnz .left
+    mov eax, [rbx + N_B]
+    call ra_root
+    mov ecx, [rax + N_LOC]
+    call .try
+    test eax, eax
+    jnz .r
+    mov eax, [rbx + N_C]
+    call ra_root
+    mov ecx, [rax + N_LOC]
+    call .try
+    test eax, eax
+    jnz .r
+    jmp .any
+.left:
+%endif
     movzx eax, byte [rbx + N_OP]
     call op_uses
     test eax, 1

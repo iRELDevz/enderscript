@@ -2,7 +2,11 @@
 ; layout: header, satu section kode (sekalian teks konstan + import), terus data kosong (bss).
 
 ; tempat buat kode + teks konstan. kepenuhan: buildnya gagal (dicek di ujung ender.asm), tinggal digedein
+%ifdef CPU_X86
+%define TEXT_MAX 0xA0000
+%else
 %define TEXT_MAX 0x80000
+%endif
 
 %ifdef OS_WINDOWS
 
