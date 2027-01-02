@@ -1115,6 +1115,56 @@ refine_val:
     pop rbx
     ret
 
+; variabel yang barusan diisi node ecx: ada kondisi yang udah pasti soal hitungan itu (while i * 2 <= n: c = i * 2)?
+; jangkauannya ikut
+FUNC refine_old
+    mov eax, ecx
+    call strip
+    mov esi, eax
+    movzx eax, byte [rcx + N_OP]
+    cmp eax, O_ADD
+    jb .r
+    cmp eax, O_SAR
+    ja .r
+    mov edi, [kc_top]
+    mov r13d, 16                    ; yang terakhir-terakhir aja
+.l:
+    dec edi
+    js .r
+    dec r13d
+    js .r
+    lea rax, [kc_tab]
+    mov ecx, [rax + rdi * 8]
+    mov r14d, [rax + rdi * 8 + 4]
+    ND rbx, ecx
+    cmp byte [rbx + N_OP], O_CMP
+    jne .l
+    movzx r12d, word [rbx + N_AUX]
+    test r14d, r14d
+    jnz .sure
+    xor r12d, 1
+.sure:
+    mov eax, [rbx + N_A]
+    call strip
+    mov edx, r12d
+    mov r8d, [rbx + N_B]
+    cmp eax, esi
+    je .go
+    mov eax, [rbx + N_B]
+    call strip
+    cmp eax, esi
+    jne .l
+    mov ecx, r12d
+    call cond_swap
+    mov edx, eax
+    mov r8d, [rbx + N_A]
+.go:
+    mov ecx, esi
+    call refine_val
+    jmp .l
+.r:
+    ENDF
+
 ; node ecx pasti ada di [edx, r8d]: semua variabel yang isinya node itu ikut dipersempit
 FUNC refine_rng
     mov r12d, edx

@@ -3869,6 +3869,17 @@ FUNC b_ifstmt, 32
     cmp word [rax + V_KIND], VK_AND | AND_JUMP << 8
     je .jumps_go
     mov ecx, ebx
+    call ip_guard
+    test eax, eax
+    jz .whole
+    mov ecx, r13d
+    mov edx, r14d
+    mov r8d, r15d
+    call ip_try
+    test eax, eax
+    jnz .r
+.whole:
+    mov ecx, ebx
     mov edx, 1
     call cond_cost
     cmp eax, 12
@@ -4145,7 +4156,10 @@ FUNC b_range, 32
     call fit_var
     mov ecx, esi
     mov edx, eax
+    mov edi, eax
     call var_write
+    mov ecx, edi
+    call refine_old
     jmp .next
 ; akar ke-ecx punya statement r12 -> eax = nomor node
 .root:

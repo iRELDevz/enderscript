@@ -361,6 +361,8 @@ FUNC v_value, 16
     je .dot
     cmp eax, O_VREV
     je .rev
+    cmp eax, O_VMIX
+    je .mix
     cmp eax, O_SQRT
     jne .last
     VR1 0x5B | X0F, r12d, esi
@@ -832,8 +834,57 @@ FUNC v_value, 16
     VRR 0xEF | VX, r12d, edi
     jmp .r
 
+.mix:
+    movzx eax, word [rbx + N_AUX]
+    cmp eax, MX_PERM
+    je .mix_perm
+    mov r14d, 0x20
+    cmp eax, MX_LOW
+    je .mix_low
+    ; lajur terakhir a, terus b: separo atas a sama separo bawah b dulu, baru digeser satu lajur
+    mov dword [e_ilen], 1
+    VR3 0x46 | X3A | X66, VEC0, esi, edi
+    mov eax, 0x21
+    call o1
+    cmp edi, LOC_VMEM
+    jb .mix_go
+    mov ecx, r12d
+    mov edx, edi
+    call v_mov
+    mov edi, r12d
+.mix_go:
+    mov dword [e_ilen], 1
+    VR3 0x0F | X3A | X66, r12d, edi, VEC0
+    mov eax, 12
+    call o1
+    jmp .r
+.mix_low:
+    mov dword [e_ilen], 1
+    VR3 0x46 | X3A | X66, r12d, esi, edi
+    mov eax, r14d
+    call o1
+    jmp .r
+.mix_perm:
+    cmp edi, LOC_VMEM
+    jb .mix_idx
+    mov ecx, VEC0
+    mov edx, edi
+    call v_mov
+    mov edi, VEC0
+.mix_idx:
+    VR3 0x36 | X38 | X66, r12d, edi, esi
+    jmp .r
+
 .rot:
     movzx r14d, word [rbx + N_AUX]
+    cmp r14d, RT_LAST
+    je .rot_last
+    cmp r14d, RT_HALF
+    je .rot_half
+    cmp r14d, RT_UP
+    jae .rot_up
+    cmp r14d, RT_SHUF
+    jae .rot_shuf
     cmp r14d, 16
     je .rot_16
     cmp r14d, 2
@@ -842,6 +893,31 @@ FUNC v_value, 16
     cmp r14d, 4
     je .rot_4
     VRI 0x70 | VX, r12d, esi, 0x4E
+    jmp .r
+.rot_shuf:
+    and r14d, 0xFF
+    VRI 0x70 | VX, r12d, esi, r14d
+    jmp .r
+.rot_up:
+    and r14d, 0xFF
+    mov ecx, esi
+    call rm_reg
+    mov [v_src], r12d
+    mov edx, 7
+    mov ecx, 0x73 | VX
+    call vins_go
+    mov eax, r14d
+    call o1
+    jmp .r
+.rot_half:
+    mov dword [e_ilen], 1
+    VR3 0x46 | X3A | X66, r12d, esi, esi
+    mov eax, 8
+    call o1
+    jmp .r
+.rot_last:
+    VRI 0x00 | X3A | XW | X66, r12d, esi, 0xFF
+    VRI 0x70 | VX, r12d, r12d, 0xFF
     jmp .r
 .rot_16:
     VRI 0x00 | X3A | XW | X66, r12d, esi, 0x4E

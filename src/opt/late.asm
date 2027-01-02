@@ -4,6 +4,8 @@
 ;   x = (x + a) & 0xFFFF     -> rantainya ga usah nunggu topengnya, kalo yang kepake emang cuma bit bawahnya
 ;   n * 10 + c - 48          -> n * 10 + (c - 48): n-nya dibawa antar putaran, jadi yang nempel ke dia harus sesedikit mungkin
 ;   d + f(a) + g(a) + w      -> (d + w) + f(a) + g(a): yang udah siap dijumlahin duluan, yang nunggu putaran sebelumnya belakangan
+;   j + (a[j + 1] > a[j])    -> a[j + 1] > a[j] ? j + 1 : j. j + 1-nya dihitung duluan, jadi yang nunggu tinggal milihnya (x86)
+;   a[i * 2]                 -> i-nya langsung jadi alamat, skalanya yang dobel (x86)
 ;   x * 10                   -> x * 5, terus dobel. dua instruksi enteng, lebih cepet dari satu perkalian (x86)
 
 %define LT_ROUNDS 12
@@ -467,6 +469,8 @@ FUNC lt_shapes, 16
 %ifndef CPU_ARM64
     cmp r12d, O_MUL
     je .mul
+    cmp r12d, O_LOAD
+    je .twice
 %endif
     jmp .l
 
@@ -492,7 +496,11 @@ FUNC lt_shapes, 16
 .add:
     ND rcx, [rbx + N_B]
     cmp byte [rcx + N_OP], O_CONST
+%ifdef CPU_ARM64
     jne .turn
+%else
+    jne .step
+%endif
     mov r13d, [rcx + N_LO]
     mov eax, [rbx + N_A]
     mov [L(0)], eax
@@ -547,6 +555,81 @@ FUNC lt_shapes, 16
     mov eax, [rbx + N_USE]
     mov [rdi + N_USE], eax
     jmp .l
+
+%ifndef CPU_ARM64
+    ; x + perbandingan yang nunggu x
+.step:
+    mov r13d, [rbx + N_A]
+    mov edi, [rbx + N_B]
+    cmp byte [rcx + N_OP], O_CMP
+    je .st_go
+    xchg r13d, edi
+    ND rcx, edi
+    cmp byte [rcx + N_OP], O_CMP
+    jne .turn
+.st_go:
+    test byte [rcx + N_FL], FL_VEC
+    jnz .turn
+    mov r14, rcx
+    mov eax, [r14 + N_A]
+    call .leans
+    je .st_yes
+    mov eax, [r14 + N_B]
+    call .leans
+    jne .turn
+.st_yes:
+    mov ecx, 1
+    call mk_const
+    mov ecx, O_ADD
+    mov edx, r13d
+    mov r8d, eax
+    call .new
+    mov byte [rbx + N_OP], O_SEL
+    mov word [rbx + N_AUX], 0
+    mov [rbx + N_A], edi
+    mov [rbx + N_B], eax
+    mov [rbx + N_C], r13d
+    ND rcx, r13d
+    inc dword [rcx + N_USE]
+    jmp .l
+
+    ; i * 2 yang dipake buat index, i-nya sendiri masih dipake juga
+.twice:
+    cmp word [rbx + N_AUX], 0
+    jne .l
+    mov eax, [rbx + N_A]
+    test eax, eax
+    jz .l
+    ND rdi, eax
+    cmp byte [rdi + N_OP], O_SHL
+    jne .l
+    cmp dword [rdi + N_C], 1
+    jne .l
+    test byte [rdi + N_FL], FL_VEC
+    jnz .l
+    ND r13, [rdi + N_A]
+    cmp byte [r13 + N_OP], O_CONST
+    je .l
+    cmp dword [r13 + N_USE], 2
+    jl .l
+    cmp dword [r13 + N_LO], 0
+    jl .l
+    cmp dword [r13 + N_HI], INT_MAX >> 1
+    jg .l
+    mov ecx, [rbx + N_C]
+    call is_win
+    jnz .l
+    mov ecx, [rbx + N_C]
+    call el_size
+    cmp eax, 4
+    ja .l
+    mov eax, [rdi + N_A]
+    mov [rbx + N_A], eax
+    mov word [rbx + N_AUX], LD_TWICE
+    inc dword [r13 + N_USE]
+    dec dword [rdi + N_USE]
+    jmp .l
+%endif
 
     ; dua geseran berlawanan yang jumlahnya 32
 .turn:
@@ -907,6 +990,27 @@ FUNC lt_shapes, 16
     pop rax
     pop rax
     ret
+%ifndef CPU_ARM64
+; node eax itu x (r13d), atau elemen array yang indexnya x? z kalo iya
+.leans:
+    cmp eax, r13d
+    je .ln_r
+    ND rcx, eax
+    cmp byte [rcx + N_OP], O_LOAD
+    jne .ln_r
+    mov eax, [rcx + N_A]
+    cmp word [rcx + N_AUX], LD_TWICE
+    je .ln_twice
+    cmp eax, r13d
+    ret
+.ln_twice:
+    ND rdx, r13d
+    cmp byte [rdx + N_OP], O_SHL
+    jne .ln_r
+    cmp eax, [rdx + N_A]
+.ln_r:
+    ret
+%endif
 ; node edx = eax ^ -1? z kalo iya. register lain tetep
 .is_not:
     mov r9d, edx

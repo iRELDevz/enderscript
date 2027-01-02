@@ -3202,6 +3202,13 @@ rm_elem:
     mov ecx, SCRATCH
 .go:
     mov edx, esi
+    ; index-nya masih harus dikali dua?
+    cmp byte [rbx + N_OP], O_LOAD
+    jne .scale
+    test word [rbx + N_AUX], LD_TWICE
+    jz .scale
+    inc edx
+.scale:
     test edx, edx
     jnz .scaled
     ; skala 1 sama aja kayak basis, sebyte lebih pendek
