@@ -483,7 +483,19 @@ FUNC lt_shapes, 16
     jnz .l
     ND rcx, [rdi + N_B]
     cmp byte [rcx + N_OP], O_CONST
-    je .l
+    jne .a_vars
+    ; (x + angka) + angka: topeng di tengahnya baru aja dilewatin
+    mov eax, [rdi + N_A]
+    mov [rbx + N_A], eax
+    ND rax, eax
+    inc dword [rax + N_USE]
+    dec dword [rdi + N_USE]
+    mov ecx, [rcx + N_LO]
+    add ecx, r13d
+    call mk_const
+    mov [rbx + N_B], eax
+    jmp .add
+.a_vars:
     mov ecx, [rdi + N_A]
     call lt_chain
     mov r14d, eax
