@@ -199,7 +199,7 @@ use_tab:
     db 1, 1, 0, 3, 3, 1, 3          ; load pi phi mulh vquo sqrt gcd
     db 0, 3, 3, 3, 3, 3, 1, 3, 1    ; fconst fadd fsub fmul fdiv fneg i2f fcmp f2i
     db 1, 1                         ; vsplat vsum
-    db 7, 3, 1, 3, 3, 1, 7, 1       ; input streq vlast vacc vmm vrot vdot vrev
+    db 7, 3, 1, 3, 3, 1, 7, 1, 3    ; input streq vlast vacc vmm vrot vdot vrev vmix
     db 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 ; arg if else endif loop endloop exit block endblk br
     db 1, 3, 3, 1                   ; storev store check divchk
     db 0, 1, 1, 1, 1, 3, 1, 3       ; ptext pint pbool pstr strset strcpy instr fill
@@ -1572,7 +1572,7 @@ FUNC ra_clean
     ND r8, ecx
     mov ecx, [r8 + N_PREV]
     movzx eax, byte [r8 + N_OP]
-    cmp eax, O_VREV
+    cmp eax, O_VMIX
     jbe .v_back
     cmp eax, O_CHECK
     je .v_back

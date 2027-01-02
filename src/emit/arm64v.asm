@@ -103,6 +103,8 @@ FUNC v_value, 16
     je .dot
     cmp eax, O_VREV
     je .rev
+    cmp eax, O_VMIX
+    je .mix
     cmp eax, O_SQRT
     jne .last
     RRR 0x4E21D800, r12d, esi, 0    ; scvtf
@@ -275,6 +277,16 @@ FUNC v_value, 16
     RRR r14d, r12d, esi, edi
     or r15d, 0x4E005800
     RRR r15d, r12d, V31, r12d
+    jmp .r
+
+.mix:
+    ; ext: n lajur terakhir a, terus b
+    movzx ecx, word [rbx + N_AUX]
+    mov r14d, 4
+    sub r14d, ecx
+    shl r14d, 13
+    or r14d, 0x6E000000
+    RRR r14d, r12d, esi, edi
     jmp .r
 
 .rot:

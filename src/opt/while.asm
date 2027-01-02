@@ -317,6 +317,92 @@ wh_cond:
     pop rbx
     ret
 
+; kondisi keluar ecx (dari wh_form) pasti belum kena di kepala tiap putaran, jadi jangkauan isinya ketauan. cuma dari
+; perbandingan yang isinya hitungan polos, soalnya di sini dihitung sekali lagi
+wh_known:
+    mov edx, ecx
+    shr edx, 31
+    and ecx, 0x7FFFFFFF
+; kondisi ecx pasti benar (edx = 1) atau salah (0)
+FUNC wh_fact
+    mov edi, ecx
+    mov esi, edx
+    PART rbx, ecx
+    movzx eax, byte [rbx + V_KIND]
+    cmp eax, VK_AND
+    je .and
+    cmp eax, VK_OR
+    je .or
+    cmp eax, VK_CMP
+    jne .r
+    cmp byte [rbx + V_TYPE], TY_FLOAT
+    je .r
+    mov ecx, [rbx + V_DATA]
+    call wh_flat
+    jnz .r
+    mov ecx, [rbx + V_DATA + 4]
+    call wh_flat
+    jnz .r
+    mov ecx, edi
+    call b_leaf
+    mov ecx, eax
+    mov edx, esi
+    call refine
+    jmp .r
+.and:
+    test esi, esi
+    jz .r
+    jmp .both
+.or:
+    test esi, esi
+    jnz .r
+.both:
+    mov ecx, [rbx + V_DATA]
+    mov edx, esi
+    call wh_fact
+    mov ecx, [rbx + V_DATA + 4]
+    mov edx, esi
+    call wh_fact
+.r:
+    ENDF
+
+; ekspresi ecx cuma angka, variabel angka, sama + - * & | ^ geser? z kalo iya
+wh_flat:
+    push rbx
+    push rbx
+    PART rbx, ecx
+    movzx eax, byte [rbx + V_KIND]
+    cmp eax, VK_INT
+    je .r
+    cmp eax, VK_VAR
+    je .var
+    cmp eax, VK_EXPR
+    jne .r
+    movzx eax, byte [rbx + V_NEG]
+    cmp eax, OP_NEG
+    je .one
+    cmp eax, OP_MUL
+    jbe .two
+    cmp eax, OP_BAND
+    jb .r
+    cmp eax, OP_USHR
+    ja .r
+.two:
+    mov ecx, [rbx + V_DATA + 4]
+    call wh_flat
+    jnz .r
+.one:
+    mov ecx, [rbx + V_DATA]
+    call wh_flat
+    jmp .r
+.var:
+    VARP rax, [rbx + V_DATA]
+    cmp word [rax + VR_TYPE], TY_INT
+.r:
+    pop rbx
+    pop rbx
+    ret
+
 ; badan ecx..edx diawali 'if kondisi: break' yang murah, atau cuma satu if yang ditandain?
 ; eax = akar kondisinya (bit 31 = keluarnya kalo salah), 0 kalo bukan
 BSS

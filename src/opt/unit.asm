@@ -1022,7 +1022,9 @@ FUNC do_unit
 %ifdef AVX2
     mov dword [far_ok], 0
     mov dword [far_n], 0
+    mov dword [sc_any], 0
 %endif
+    mov dword [ip_twice], 0
     call pt_reset
     mov dword [pl_no], 0
     mov dword [pl_again], 1
@@ -1048,6 +1050,9 @@ FUNC do_unit
 %endif
     call ir_reset
     mov dword [ko_n], 0
+    mov dword [lj_n], 0
+    mov dword [ip_late], 0
+    mov dword [ifj_vec], 0
     mov dword [bu_hot], 0
     mov rax, [cf_stack]
     mov [cf_top], rax
@@ -1092,6 +1097,16 @@ FUNC do_unit
     inc ebx
     jmp .undo
 .built:
+    ; semua loop udah diputusin: penjaga yang tadi dilebur dulu balik jadi lompatan
+    mov eax, [ip_twice]
+    xor eax, 1
+    and eax, [ip_late]
+    test eax, eax
+    jz .guarded
+    mov dword [ip_twice], 1
+    mov dword [pl_try], 0
+    jmp .old_plan
+.guarded:
 %ifdef AVX2
     call far_go
     jz .final
@@ -1260,6 +1275,7 @@ FUNC do_unit
     jne .avx
     mov eax, [vec_any]
     or eax, [far_n]
+    or eax, [sc_any]
     test eax, eax
     jz .only
     ; ada simdnya: versi sse2 dulu, terus versi avx2

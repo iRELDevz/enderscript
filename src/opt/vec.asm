@@ -35,6 +35,9 @@
                                 ; VE_VAL = 1 kalo i-nya mundur
 %define VF_FSUM  0x100000       ; s = s + x pecahan: dijumlahin satu-satu sesuai urutan, soalnya hasilnya beda
                                 ; kalo urutannya diganti. x-nya doang yang simd
+%define VF_PREV  0x200000       ; phi yang isinya nilai t punya putaran sebelumnya. t di VE_REF (jalar.asm)
+%define VF_SCAN  0x400000       ; phi yang dijalarin
+%define VF_SCN   0x800000       ; nilai barunya
 %define VF_HSUM  0x80000        ; s = (s + x) % m: x semua lajur dijumlahin dulu, s-nya sendiri tetep satu.
                                 ; ini tambahnya. VE_REF = 1 kalo x-nya di N_B
 
@@ -1234,6 +1237,11 @@ FUNC vec_analyze, 32
     jne .scanned
     call arg_scan
 .scanned:
+    xor eax, eax
+    mov [sc_n], eax
+    mov [sc_hits], eax
+    mov [sc_chk], eax
+    mov [sc_at], eax
     ; phi milik loop ini: counter, yang naik satu-satu, atau penjumlahan
     mov esi, [vx_mark]
 .p3_l:
@@ -1400,6 +1408,14 @@ FUNC vec_analyze, 32
     call affine
     jmp .p3_l
 .p3_sum:
+    cmp dword [sc_on], 0
+    je .p3_own
+    mov ecx, esi
+    mov edx, r12d
+    call sc_phi
+    test eax, eax
+    jnz .p3_l
+.p3_own:
     cmp byte [r13 + N_OP], O_SEL
     je .mm
     ; phi cuma dipake di rantai penjumlahannya, rantainya cuma dipake buat putaran berikutnya
@@ -1563,7 +1579,7 @@ FUNC vec_analyze, 32
     mov ecx, [rdi]
     test ecx, VF_LIVE
     jz .p4_l
-    test ecx, VF_RED | VF_HSUM | VF_FSUM
+    test ecx, VF_RED | VF_HSUM | VF_FSUM | VF_SCN
     jnz .p4_l
     cmp byte [rbx + N_OP], O_PHI
     jne .p4_go
@@ -1614,6 +1630,8 @@ FUNC vec_analyze, 32
     mov ecx, [rdi]
     test ecx, VF_LIVE
     jz .pt
+    test ecx, VF_SCN
+    jnz .pt
     and ecx, VC_CLASS
     cmp ecx, VC_VEC
     jne .pt
@@ -1692,6 +1710,8 @@ FUNC vec_analyze, 32
     mov edi, ecx
     test edi, VF_HSUM
     jnz .p5_hsum
+    test edi, VF_SCN | VF_SCAN | VF_PREV
+    jnz .p5_scn
     and ecx, VC_CLASS
     jz .no
     cmp ecx, VC_VEC
@@ -1965,6 +1985,12 @@ FUNC vec_analyze, 32
     mov ecx, 4
     call .need
     jmp .p5
+.p5_scn:
+    inc dword [L(16)]
+    mov dword [L(8)], 1
+    mov ecx, 4
+    call .need
+    jmp .p5
 .p5_hsum:
     mov rdi, rax
     call hs_x
@@ -2135,6 +2161,12 @@ FUNC vec_analyze, 32
 .p5_done:
     cmp dword [L(8)], 0
     je .no
+    cmp dword [sc_on], 0
+    je .p5_own
+    call sc_good
+    test eax, eax
+    jz .no
+.p5_own:
     cmp dword [vx_flt], 0
     je .p5_fine
     cmp dword [vx_errs], 3
@@ -2686,7 +2718,27 @@ FUNC as_vec, 8
     jnz .r
     test esi, VF_MASK
     jnz .mask
+    test esi, VF_PREV
+    jnz .prev
     mov eax, ebx
+    jmp .r
+    ; nilai putaran sebelumnya: lajur terakhir simd yang lama, terus yang baru geser satu
+.prev:
+    call as_vec
+    mov r12d, eax
+    mov ecx, eax
+    call vafter
+    mov ecx, O_VMIX
+    mov edx, ebx
+    call vnew
+    mov [rax + N_B], r12d
+    mov word [rax + N_AUX], 1
+    ND r12, ebx
+    call .range
+    mov [rdi + VE_REF], edx
+    or esi, VF_ALIAS
+    mov [rdi], esi
+    mov eax, edx
     jmp .r
 .mask:
     ; 0 / -1 jadi 0 / 1
@@ -3141,6 +3193,11 @@ FUNC vec_apply, 16
     mov dword [vx_w], 4
 .w_set:
     call vec_flip
+    mov dword [sc_br], 0
+    cmp dword [sc_on], 0
+    je .flip_ok
+    mov dword [vx_flip], 0
+.flip_ok:
 
     mov esi, [vx_mark]
 .after:
@@ -3193,6 +3250,10 @@ FUNC vec_apply, 16
     jnz .hsum
     test r13d, VF_FSUM
     jnz .fsum
+%ifndef CPU_ARM64
+    test r13d, VF_SCN
+    jnz .scan
+%endif
     mov eax, r13d
     and eax, VC_CLASS
     cmp eax, VC_VEC
@@ -3310,6 +3371,12 @@ FUNC vec_apply, 16
     call as_vec
     mov [rbx + N_A], eax
     jmp .l
+%ifndef CPU_ARM64
+.scan:
+    mov ecx, esi
+    call sc_apply
+    jmp .l
+%endif
 .fsum:
     ; yang diubah cuma ujung rantainya
     cmp r12d, O_PHI

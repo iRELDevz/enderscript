@@ -3198,6 +3198,13 @@ FUNC mk_r, 32
     call fw_walk
     test eax, eax
     jnz .wrap
+    mov ecx, r13d
+    mov edx, [L(0)]
+    mov r8d, r15d
+    mov r9d, r14d
+    call ld_join
+    test eax, eax
+    jnz .wrap
 .fresh:
     call find_home
     mov esi, eax

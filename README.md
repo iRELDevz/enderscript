@@ -25,6 +25,7 @@ The compiler applies optimizations aimed at loops and arithmetic. All of them co
 - Loops made only of adds and multiplies become a formula, and an inner loop that always gives the same result runs once. An outer loop that only adds to the same array elements every round becomes a single pass over the array.
 - A function call inside a loop, such as `while i < hitung(n)`, runs only once when its answer can't change while the loop runs.
 - An array item that stays the same in an inner loop, such as `v[i] += ...` inside `for j`, is kept in a register and written once at the end.
+- A loop whose rounds build on each other can still use SIMD when it only looks for a maximum or minimum, or keeps a running total, as in edit distance or longest common subsequence. The compiler guesses how the rounds connect and checks the guess every time. If it is ever wrong, the normal loop takes over from there. This needs AVX2.
 - A function that calls itself is rewritten so that few real calls remain. When the answer depends only on the values passed in, an answer that was already worked out is reused. A call at the very end becomes a loop, and short functions are copied into themselves a few levels deep.
 - Loops are unrolled to match the pattern of `i % m`, so most of the `if`s in the body disappear.
 - Value ranges are tracked through loops and conditions. Array index checks, sign handling, and branches that can never happen are dropped. When the index moves steadily, the check happens once before the loop.
@@ -62,7 +63,7 @@ C and C++ are built with clang (`zig cc -O2`), Rust with `rustc -C opt-level=3`,
 
 ### Small
 
-- The compiler is a single file: 372 KB for Windows x64, 514 KB for x86, and 478 KB for ARM64.
+- The compiler is a single file: 380 KB for Windows x64, 526 KB for x86, and 485 KB for ARM64.
 - The program `print>>"halo"` becomes a 4 KB exe.
 
 ### Easy to remember
@@ -929,6 +930,7 @@ compilernya punya optimasi yang ngincer loop sama hitung-hitungan. semuanya dari
 - loop yang isinya cuma tambah sama kali jadi rumus, loop dalam yang hasilnya selalu sama cukup jalan sekali. loop luar yang tiap putaran cuma nambahin ke elemen array yang itu-itu juga cukup ngelewatin array-nya sekali.
 - panggilan fungsi di dalam loop, kayak `while i < hitung(n)`, cukup jalan sekali kalo jawabannya ga mungkin berubah selama loopnya jalan.
 - elemen array yang itu-itu lagi di loop dalam, kayak `v[i] += ...` di dalam `for j`, dipegang di register terus ditulis sekali di akhir.
+- loop yang tiap putarannya nerusin hasil putaran sebelumnya tetep bisa pake SIMD, asal cuma nyari yang paling gede, paling kecil, atau jumlah berjalan, kayak di jarak edit sama urutan huruf yang sama (LCS). compilernya nebak sambungan antar putarannya, terus dicek tiap kali jalan. kalo meleset, sisanya dilanjutin loop biasa. butuh AVX2.
 - fungsi yang manggil dirinya sendiri ditulis ulang biar panggilan benerannya tinggal sedikit. kalo jawabannya cuma tergantung nilai yang dikirim, jawaban yang udah pernah dihitung dipake lagi. panggilan yang ada di paling akhir jadi loop, dan fungsi yang pendek ditempel ke dirinya sendiri beberapa lapis.
 - loop dibuka ngikutin pola `i % m`, jadi kebanyakan `if` di badannya ilang.
 - jangkauan nilai dilacak lewat loop sama kondisi. cek index array, urusan tanda, sama cabang yang ga mungkin kejadian dibuang. kalo index-nya jalan teratur, ceknya cukup sekali sebelum loop.
@@ -966,7 +968,7 @@ C sama C++ di-build pake clang (`zig cc -O2`), Rust pake `rustc -C opt-level=3`,
 
 ### kecil
 
-- compilernya cuma satu file: 372 KB buat windows x64, 514 KB buat x86, 478 KB buat arm64.
+- compilernya cuma satu file: 380 KB buat windows x64, 526 KB buat x86, 485 KB buat arm64.
 - program `print>>"halo"` jadinya exe 4 KB.
 
 ### gampang diinget
@@ -1833,6 +1835,7 @@ EnderScript はインタプリタ、VM、ガベージコレクタ、大きなラ
 - 加算と乗算だけのループは式に置き換えます。毎回同じ結果になる内側のループは 1 回だけ実行します。毎回同じ配列要素に加算するだけの外側のループは、配列を 1 回通るだけになります。
 - `while i < hitung(n)` のようなループ内の関数呼び出しは、ループの間に答えが変わらない場合、1 回だけ実行します。
 - `for j` の中の `v[i] += ...` のように、内側のループでずっと同じ配列要素はレジスタに保持し、最後に 1 回だけ書き込みます。
+- 前の反復の結果を使い続けるループでも、最大値や最小値、累計を求めるだけなら SIMD を使えます。編集距離や最長共通部分列がその例です。反復どうしのつながりを予測し、そのつど確かめます。外れたときは、そこから通常のループが引き継ぎます。AVX2 が必要です。
 - 自分自身を呼び出す関数は、実際の呼び出しがわずかで済むように書き換えます。答えが渡した値だけで決まる場合は、計算済みの答えを使い回します。関数の最後にある呼び出しはループに変わり、短い関数は自分の中に数段分展開されます。
 - `i % m` のパターンに合わせてループを展開し、本体の `if` のほとんどを取り除きます。
 - 値の範囲をループと条件を通して追跡し、配列インデックスのチェック、符号の処理、起こり得ない分岐を省きます。インデックスが規則的に進む場合、チェックはループの前の 1 回だけです。
@@ -1870,7 +1873,7 @@ C と C++ は clang (`zig cc -O2`)、Rust は `rustc -C opt-level=3`、Zig は `
 
 ### 小さい
 
-- コンパイラは 1 ファイルだけです: Windows x64 版 372 KB、x86 版 514 KB、ARM64 版 478 KB。
+- コンパイラは 1 ファイルだけです: Windows x64 版 380 KB、x86 版 526 KB、ARM64 版 485 KB。
 - `print>>"halo"` のプログラムは 4 KB の exe になります。
 
 ### 覚えやすい構文
@@ -2737,6 +2740,7 @@ EnderScript 直接编译为机器码，没有解释器、虚拟机、垃圾回�
 - 只有加法和乘法的循环会变成公式，结果始终相同的内层循环只执行一次。每轮只对相同数组元素做加法的外层循环，只需遍历数组一次。
 - 循环中的函数调用，例如 `while i < hitung(n)`，如果结果在循环期间不会改变，就只执行一次。
 - 在内层循环中始终相同的数组元素，例如 `for j` 里的 `v[i] += ...`，会保存在寄存器中，最后只写入一次。
+- 每一轮都接着上一轮结果的循环，只要只是求最大值、最小值或累计和，也能使用 SIMD，例如编辑距离和最长公共子序列。编译器会猜测各轮之间的关系，并在每次执行时检查。一旦猜错，就从那里改用普通循环继续。需要 AVX2。
 - 调用自身的函数会被改写，使真正的调用所剩无几。如果结果只取决于传入的值，已经算过的结果会直接重用。位于函数末尾的调用会变成循环，较短的函数会在自身内部展开几层。
 - 按 `i % m` 的规律展开循环，循环体中的大部分 `if` 会消失。
 - 沿着循环和条件跟踪数值范围，去掉数组下标检查、符号处理和不可能发生的分支。下标有规律地变化时，只在循环前检查一次。
@@ -2774,7 +2778,7 @@ C 和 C++ 使用 clang (`zig cc -O2`) 构建，Rust 使用 `rustc -C opt-level=3
 
 ### 小
 
-- 编译器只有一个文件: Windows x64 版 372 KB，x86 版 514 KB，ARM64 版 478 KB。
+- 编译器只有一个文件: Windows x64 版 380 KB，x86 版 526 KB，ARM64 版 485 KB。
 - 程序 `print>>"halo"` 生成的 exe 只有 4 KB。
 
 ### 语法好记

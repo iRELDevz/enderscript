@@ -236,6 +236,10 @@ ip_elem  resd 1                 ; 1 = kondisinya baca isi array
 ip_slot  resd 1                 ; yang diisi di dalamnya, sama banyaknya
 ip_nslot resd 1
 ip_n     resd 1
+ip_sure  resd 1                 ; 1 = kondisi berikutnya cuma penjaga (ip_guard)
+ip_late  resd 1                 ; 1 = ada penjaga yang dilebur gara-gara loopnya belum diputusin
+ip_twice resd 1                 ; 1 = unitnya udah pernah diulang gara-gara itu
+ifj_vec  resd 1                 ; 1 = loopnya beneran simd, bukan cuma belum diputusin
 ; lanjutan: jenis, x, y, z. jenis 0: statement x..sebelum y. 1: kondisi kanannya node x, terus ke y / z
 ip_tab   resd 4 * (IP_LEAVES + 2)
 CODE
@@ -357,6 +361,113 @@ FUNC ip_body
 .r:
     ENDF
 
+; kondisi ecx bentuknya 'i < n and a[i] > x', yang kiri cuma ngejaga i-nya? eax = 1 kalo iya. yang kiri hampir selalu
+; benar, jadi mending dilompatin kayak biasa daripada hasilnya ikut ditunggu
+FUNC ip_guard
+    PART rbx, ecx
+    cmp word [rbx + V_KIND], VK_AND
+    jne .no
+    PART rsi, [rbx + V_DATA]
+    cmp byte [rsi + V_KIND], VK_CMP
+    jne .no
+    cmp byte [rsi + V_TYPE], TY_FLOAT
+    je .no
+    mov ecx, [rsi + V_DATA]
+    call wh_flat
+    jnz .no
+    mov ecx, [rsi + V_DATA + 4]
+    call wh_flat
+    jnz .no
+    mov edi, [rbx + V_DATA]
+    mov ecx, [rbx + V_DATA + 4]
+    xor edx, edx
+    call .reads
+    cmp dword [ifj_all], 0
+    je .r
+    ; mau jadi simd: ga boleh ada lompatan
+    cmp dword [ifj_vec], 0
+    jne .no
+    or [ip_late], eax
+.no:
+    xor eax, eax
+.r:
+    ENDF
+; ekspresi ecx (edx = 1: di dalam index) baca array yang indexnya nyebut variabel yang ada di edi? eax = 1 kalo iya
+.reads:
+    push rbx
+    push rsi
+    mov esi, edx
+    PART rbx, ecx
+    movzx eax, byte [rbx + V_KIND]
+    cmp eax, VK_ELEM
+    je .rd_elem
+    cmp eax, VK_VAR
+    je .rd_var
+    cmp eax, VK_EXPR
+    je .rd_two
+    cmp eax, VK_CMP
+    je .rd_two
+    cmp eax, VK_AND
+    je .rd_two
+    cmp eax, VK_OR
+    jne .rd_no
+.rd_two:
+    mov ecx, [rbx + V_DATA]
+    mov edx, esi
+    call .reads
+    test eax, eax
+    jnz .rd_r
+    mov ecx, [rbx + V_DATA + 4]
+    mov edx, esi
+    call .reads
+    jmp .rd_r
+.rd_elem:
+    mov ecx, [rbx + V_DATA + 4]
+    mov edx, 1
+    call .reads
+    jmp .rd_r
+.rd_var:
+    test esi, esi
+    jz .rd_no
+    mov ecx, edi
+    mov edx, [rbx + V_DATA]
+    call .names
+    jmp .rd_r
+.rd_no:
+    xor eax, eax
+.rd_r:
+    pop rsi
+    pop rbx
+    ret
+; ekspresi polos ecx nyebut variabel edx? eax = 1 kalo iya
+.names:
+    push rbx
+    push rsi
+    mov esi, edx
+    PART rbx, ecx
+    movzx eax, byte [rbx + V_KIND]
+    cmp eax, VK_VAR
+    je .nm_var
+    cmp eax, VK_EXPR
+    je .nm_two
+    cmp eax, VK_CMP
+    jne .rd_no
+.nm_two:
+    mov ecx, [rbx + V_DATA]
+    mov edx, esi
+    call .names
+    test eax, eax
+    jnz .rd_r
+    mov ecx, [rbx + V_DATA + 4]
+    mov edx, esi
+    call .names
+    jmp .rd_r
+.nm_var:
+    cmp [rbx + V_DATA], esi
+    jne .rd_no
+    mov eax, 1
+    jmp .rd_r
+
 ; lanjutan baru: edx, r8d, r9d = isinya, ecx = jenisnya -> eax = nomornya
 ip_new:
     mov eax, [ip_n]
@@ -439,6 +550,9 @@ FUNC ip_try, 8
 
 ; kondisi ecx: kalo benar lanjut ke edx, kalo salah ke r8d
 FUNC ip_cond, 8
+    mov eax, [ip_sure]
+    mov [L(4)], eax
+    mov dword [ip_sure], 0
     mov ebx, ecx
     mov esi, edx
     mov edi, r8d
@@ -449,10 +563,16 @@ FUNC ip_cond, 8
     cmp r12d, VK_OR
     jne .leaf
 .pair:
+    call ip_guard
+    mov [L(4)], eax
+    test eax, eax
+    jnz .apart
+    mov ecx, ebx
     mov edx, 1
     call cond_cost
     cmp eax, 12
     jbe .leaf
+.apart:
     mov ecx, 1
     mov edx, ebx
     mov r8d, esi
@@ -467,6 +587,8 @@ FUNC ip_cond, 8
     mov edx, esi
     mov r8d, eax
 .left:
+    mov eax, [L(4)]
+    mov [ip_sure], eax
     call ip_cond
     jmp .r
 .leaf:
@@ -489,6 +611,11 @@ FUNC ip_cond, 8
     mov edx, [ip_nslot]
     mov r8d, [ip_slot]
     call b_if
+    cmp dword [L(4)], 0
+    je .plain
+    mov edx, IFH_YES
+    call if_hint
+.plain:
     mov ecx, esi
     call .go
     call b_else
@@ -1301,6 +1428,9 @@ FUNC if_flat, 16
     jne .no
     mov eax, [rbx + CF_MARK]
     ND rdi, eax
+    ; yang hampir pasti benar mending tetep lompatan
+    cmp word [rdi + N_AUX], IFH_YES
+    je .no
     mov [L(0)], rbx
     mov [L(8)], eax
     mov ecx, eax

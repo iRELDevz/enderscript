@@ -70,6 +70,7 @@ CODE
 %include "opt/call.asm"
 %include "opt/rec.asm"
 %include "opt/vec.asm"
+%include "opt/jalar.asm"
 %include "opt/lane.asm"
 %include "opt/sekali.asm"
 %include "opt/hoist.asm"
@@ -91,6 +92,7 @@ CODE
 %endif
 %include "opt/kupas.asm"
 %include "opt/selisih.asm"
+%include "opt/gabung.asm"
 %include "opt/pegang.asm"
 %include "opt/buka.asm"
 %include "opt/duluan.asm"

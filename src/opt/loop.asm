@@ -1002,7 +1002,7 @@ FUNC b_loop, 224
     mov [L(20)], eax
     mov [L(24)], eax
     cmp dword [L(52)], 2
-    je .search
+    jae .search
     cmp dword [L(56)], 0
     je .parts
     ; simdnya cuma boleh kalo jarak antar aksesnya aman. sampai mana jalannya dititipin di variabel tambahan
@@ -1355,6 +1355,12 @@ FUNC b_loop, 224
     mov ecx, r13d
     call mk_const
     mov [L(8)], eax
+    cmp dword [L(52)], 3
+    jne .s_some
+    ; yang dijalarin boleh jalan sampai abis
+    MK O_DIV, r15d, eax, 0
+    jmp .s_mul
+.s_some:
     mov eax, r15d
     ND rcx, r15d
     cmp dword [rcx + N_LO], 1
@@ -1365,6 +1371,7 @@ FUNC b_loop, 224
     mov edx, eax
     MK O_SUB, edx, [L(20)], 0
     MK O_DIV, eax, [L(8)], 0
+.s_mul:
     MK O_MUL, eax, [L(8)], 0
     mov [L(16)], eax
     MK O_ADD, eax, [L(20)], 0
@@ -1383,7 +1390,8 @@ FUNC b_loop, 224
     mov [lc_step], eax
     mov [lc_wide], eax
     mov [lc_more], eax
-    mov dword [lc_lane], 2
+    mov eax, [L(52)]
+    mov [lc_lane], eax
     mov [lc_vf], r13d
     mov rax, [L(40)]
     mov [lc_plan], rax
@@ -1394,6 +1402,16 @@ FUNC b_loop, 224
     lea eax, [rbx + rbx * 4 + 2]
     mov [bl_path], eax
     call .stopped
+    cmp dword [L(52)], 3
+    jne .s_found
+    ; ga ada yang dicek: pasti sampai abis
+    xor edx, edx
+    cmp dword [sc_br], 0
+    jne .s_rest
+    mov eax, [L(28)]
+    mov [L(24)], eax
+    jmp .s_rest
+.s_found:
     test dword [L(48)], 8
     jz .s_left
     mov [bl_path], ebx
@@ -1669,7 +1687,7 @@ if_hint:
     ret
 
 ; satu loop beneran, isinya dari lc_*
-FUNC loop_core, 208
+FUNC loop_core, 224
     mov eax, [lc_shift]
     mov [L(192)], eax
     mov eax, [lc_slow]
@@ -1739,12 +1757,24 @@ FUNC loop_core, 208
     sub eax, 2
     mov [L(152)], eax
     mov eax, [lc_lane]
+    xor ecx, ecx
+    cmp eax, 3
+    jne .lanes
+    xor eax, eax
+    inc ecx
+.lanes:
     mov [L(124)], eax
+    mov [L(200)], ecx               ; 1 = nilainya dijalarin (jalar.asm)
+    mov dword [L(204)], 0           ; 1 = barusan diputusin di sini
     mov eax, [bl_stmt]
     mov [L(80)], eax
     ; simd, atau belum diputusin
     mov eax, [ifj_all]
     mov [L(148)], eax
+    mov ecx, [ifj_vec]
+    mov [L(212)], ecx
+    or ecx, [lc_vec]
+    mov [ifj_vec], ecx
     or eax, [lc_vec]
     mov rcx, [lc_plan]
     test rcx, rcx
@@ -1781,9 +1811,12 @@ FUNC loop_core, 208
     mov r8d, SK_BREAK
     call has_jump
     xor eax, 1
+    cmp dword [L(200)], 0
+    jne .guard_mid
     cmp dword [L(124)], 2
     jne .guard_iv
-    xor eax, eax                    ; nyari return: bisa berenti di tengah juga
+.guard_mid:
+    xor eax, eax                    ; nyari return, atau tebakannya meleset: bisa berenti di tengah juga
 .guard_iv:
     mov [L(140)], eax
 .guarded:
@@ -2394,6 +2427,8 @@ FUNC loop_core, 208
     mov eax, [L(116)]
     imul eax, ecx
     mov [vx_size], eax
+    cmp dword [L(200)], 0
+    jne .spread
     mov ecx, [L(124)]
     test ecx, ecx
     jz .fit
@@ -2403,6 +2438,14 @@ FUNC loop_core, 208
     cmp dword [pl_again], 0
     jne .exit
     jmp .no_simd
+.spread:
+    ; bentuknya harus sama kayak pas dicek
+    mov ecx, [L(80)]
+    mov edx, 1
+    call pj_hold
+    call carry
+    mov dword [sc_on], 1
+    jmp .apply_go
 .fit:
     call jp_fit
 .apply:
@@ -2419,6 +2462,7 @@ FUNC loop_core, 208
     mov ecx, [L(92)]
     call vec_apply
     mov dword [dr_on], 0
+    mov dword [sc_on], 0
     mov [L(96)], eax
     test eax, eax
     jz .no_simd
@@ -2454,7 +2498,10 @@ FUNC loop_core, 208
     mov ecx, [L(0)]
     mov edx, [L(4)]
     mov r8, rax
+    mov eax, [kp_any]
+    mov [L(208)], eax
     call loop_plan
+    inc dword [L(204)]
     ; pencarian sebelum while yang ga jadi simd ga ada gunanya
     cmp dword [L(172)], 0
     je .exit
@@ -2496,6 +2543,21 @@ FUNC loop_core, 208
     mov edx, 1
     call pj_hold
     call carry
+    ; ga bisa simd gara-gara nilai putaran sebelumnya? siapa tau bisa dijalarin
+    cmp dword [L(204)], 0
+    je .alone
+    mov rcx, [L(72)]
+    mov eax, [kp_any]
+    sub eax, [L(208)]
+    or eax, [rcx + PT_HI]
+    or eax, [rcx + PT_SAFE]
+    or eax, [L(172)]
+    test eax, eax
+    jnz .alone
+    cmp dword [rcx + PT_CNT], 1
+    jne .alone
+    call sc_plan
+.alone:
 %ifndef CPU_X86
     call early
 %endif
@@ -2531,12 +2593,54 @@ FUNC loop_core, 208
 .not_skipped:
     cmp dword [L(96)], 0
     je .close
+    cmp dword [L(200)], 0
+    jne .spread_end
     cmp dword [L(124)], 2
     je .stopped
     call vec_exit
     cmp dword [L(180)], 0
     je .close
     call sk_once
+    jmp .close
+.spread_end:
+    call sc_exit
+    ; berentinya di putaran keberapa: yang belum jalan
+    ND rdi, [rbx + CF_MARK]
+    mov edi, [rdi + N_C]
+    mov ecx, O_PHI
+    call nd_new
+    mov [rax + N_B], esi
+    mov r12d, edx
+    ND rcx, edi
+    mov edx, [rcx + N_LO]
+    mov [rax + N_LO], edx
+    mov edx, [rcx + N_HI]
+    cmp edx, INT_MAX
+    je .se_hi
+    inc edx
+.se_hi:
+    mov [rax + N_HI], edx
+    ND rdx, [vx_edge]
+    mov r8d, [rdx + EG_JUMP]
+    ND rcx, [rcx + N_A]
+    ND rcx, [rcx + N_C]
+    mov ecx, [rcx + N_A]
+    mov edx, r12d
+    call arg_new
+    mov r8d, [sc_br]
+    test r8d, r8d
+    jz .se_all
+    mov ecx, edi
+    mov edx, r12d
+    call arg_new
+.se_all:
+    call vec_exit
+    mov ecx, dword [g_nvars]
+    mov edx, r12d
+    call var_write
+    cmp dword [sc_br], 0
+    je .close
+    call .iv_stop
     jmp .close
 .stopped:
     ; berentinya di putaran keberapa
@@ -2585,6 +2689,8 @@ FUNC loop_core, 208
 .ret:
     mov eax, [L(148)]
     mov [ifj_all], eax
+    mov eax, [L(212)]
+    mov [ifj_vec], eax
     ; isinya bisa punya loop sendiri. salinan berikutnya tetep loop yang ini
     mov eax, [L(80)]
     mov [bl_stmt], eax
@@ -3176,6 +3282,14 @@ FUNC loop_core, 208
     mov eax, [L(88) + 32]
     call strip
     mov [L(88) + 32], eax
+    ; loop tanpa counter: kondisi keluarnya barusan dicek
+    mov ecx, [L(120) + 32]
+    test ecx, ecx
+    jz .no_fact
+    test ebx, ebx
+    jnz .no_fact
+    call wh_known
+.no_fact:
     ; kondisi keluar yang udah kehitung pasti belum kena
     mov esi, [L(136) + 32]
 .fact:
@@ -3418,6 +3532,24 @@ FUNC carry, 48
     mov ecx, [rcx + N_HI]
     cmp ecx, [rax + VR_ALEN]
     jg .no
+    ; barusan diisi sebelum loopnya? ga usah dibaca lagi
+    mov ecx, [vx_mark]
+    call before_loop
+    push qword [ins_at]
+    push qword [ins_at]
+    mov [ins_at], eax
+    mov ecx, r12d
+    xor edx, edx
+    mov r8d, [L(12) + 16]
+    call fw_walk
+    pop rcx
+    pop rcx
+    mov [ins_at], ecx
+    test eax, eax
+    jz .read
+    mov r12d, eax
+    jmp .first
+.read:
     ; versinya dipalsuin sebentar: isi array pas mau masuk loop
     mov r13d, [L(12)]
     mov rcx, [av_ver]
@@ -3440,6 +3572,7 @@ FUNC carry, 48
     mov rcx, [av_rg]
     mov eax, [L(20)]
     mov [rcx + r13 * 4], eax
+.first:
     ; index yang jangkauannya baru dipersempit di sini nahan bacaannya di dalam loop: ga ada yang ngisi
     ; phi-nya sebelum putaran pertama, jadi batal aja
     ND rbx, r12d

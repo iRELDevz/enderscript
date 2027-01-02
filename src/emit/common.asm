@@ -21,7 +21,8 @@ stub_tab resq 1         ; pesan error: label, jenis | baris
 stub_n   resd 1
 chr_n    resd 1
 chr_tab  resq 1         ; huruf teks yang jalur cepatnya ga bisa: label, label baliknya, node
-xst_tab  resq 1         ; jalur keluar loop: label, node salinan pertama, label tujuan
+xst_tab  resq 1         ; jalur keluar loop: label, node salinan pertama, label tujuan. atau cabang else yang hampir ga
+                        ; pernah kejalan: label, node pertamanya, label endif-nya, endif-nya
 xst_n    resd 1
 stub_any resd 1
 mv_tab   resq 1         ; salinan bersamaan: tujuan, asal
@@ -843,8 +844,19 @@ FUNC emit_unit, 16
     mov ecx, [rsi]
     call put_label
     mov ecx, [rsi + 4]
+    cmp dword [rsi + 12], 0
+    jne .xs_node
     call gather
     call do_moves
+    jmp .xs_jmp
+.xs_node:
+    cmp ecx, [rsi + 12]
+    je .xs_jmp
+    call emit_node
+    ND rcx, eax
+    mov ecx, [rcx + N_NEXT]
+    jmp .xs_node
+.xs_jmp:
     mov ecx, [rsi + 8]
     call c_jmp
     jmp .xs
@@ -1477,6 +1489,8 @@ FUNC emit_node, 32
     jmp .self
 
 .if_open:
+    ND rax, [rbx + N_B]
+    mov dword [rax + N_LO], 0
     ; yang nyampe sini pasti cabang benar, yang lain udah lompat duluan (ra_thread)
     mov eax, [rbx + N_HI]
     mov [rbx + N_W], eax
@@ -1602,6 +1616,7 @@ FUNC emit_node, 32
     mov [rax + 4], edx
     mov edx, [L(0)]
     mov [rax + 8], edx
+    mov dword [rax + 12], 0
     mov r8d, 1
     call .branch
     mov eax, r14d
@@ -1649,6 +1664,7 @@ FUNC emit_node, 32
     mov ecx, [rbx + N_W]
     xor r8d, r8d
     call .branch
+    call .far_else
 .if_in:
     ; else sama endif perlu tau labelnya
     mov eax, [rbx + N_B]
@@ -1666,6 +1682,26 @@ FUNC emit_node, 32
 .else:
     cmp dword [rbx + N_W], 0
     je .self
+    cmp dword [rbx + N_LO], 0
+    je .else_here
+    ; ditulis belakangan, di luar loopnya
+    mov eax, [xst_n]
+    inc dword [xst_n]
+    shl rax, 4
+    add rax, [xst_tab]
+    mov ecx, [rbx + N_W]
+    dec ecx
+    mov [rax], ecx
+    mov ecx, [rbx + N_NEXT]
+    mov [rax + 4], ecx
+    mov ecx, [rbx + N_B]
+    mov [rax + 12], ecx
+    ND rcx, ecx
+    mov edx, [rcx + N_W]
+    mov [rax + 8], edx
+    mov eax, [rcx + N_PREV]
+    jmp .ret
+.else_here:
     ; cabang else kosong (ga ada salinan)? ga usah lompat
     mov ecx, [rbx + N_NEXT]
     call gather
@@ -1698,6 +1734,43 @@ FUNC emit_node, 32
     jmp .self
 .ret:
     ENDF
+; cabang salah if rbx hampir ga pernah kejalan, isinya cuma beberapa hitungan, dan lagi di dalam loop? ditandain di else-nya
+; (N_LO), biar badan loopnya lurus
+.far_else:
+    ND rdx, [rbx + N_B]
+    mov dword [rdx + N_LO], 0
+    cmp word [rbx + N_AUX], IFH_YES
+    jne .fe_r
+    ND rcx, [rbx + N_RG]
+    cmp dword [rcx + RG_DEP], 0
+    je .fe_r
+    ND rcx, [rdx + N_PREV]
+    cmp byte [rcx + N_OP], O_BR
+    je .fe_r
+    mov r8d, 8
+    mov ecx, [rdx + N_NEXT]
+.fe_l:
+    cmp ecx, [rdx + N_B]
+    je .fe_yes
+    ND rcx, ecx
+    movzx eax, byte [rcx + N_OP]
+    mov ecx, [rcx + N_NEXT]
+    cmp eax, O_ARG
+    je .fe_n
+    cmp eax, O_LOAD
+    ja .fe_r
+    cmp eax, O_DIV
+    je .fe_r
+    cmp eax, O_MOD
+    je .fe_r
+.fe_n:
+    dec r8d
+    jnz .fe_l
+.fe_r:
+    ret
+.fe_yes:
+    mov dword [rdx + N_LO], 1
+    ret
 ; lompat ke label ecx kalo kondisi if rbx benar (r8d = 1) / salah (0)
 .branch:
     mov edx, [rbx + N_A]
