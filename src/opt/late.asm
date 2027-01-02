@@ -462,10 +462,30 @@ FUNC lt_shapes, 16
     je .span
     cmp r12d, O_SEL
     je .pick
+    cmp r12d, O_CMP
+    je .order
 %ifndef CPU_ARM64
     cmp r12d, O_MUL
     je .mul
 %endif
+    jmp .l
+
+    ; angka lawan nilai: angkanya harus di kanan. yang di kiri dimuat dulu ke register bantu, padahal register itu bisa
+    ; lagi dipake nilai lain
+.order:
+    ND rcx, [rbx + N_A]
+    cmp byte [rcx + N_OP], O_CONST
+    jne .l
+    ND rcx, [rbx + N_B]
+    cmp byte [rcx + N_OP], O_CONST
+    je .l
+    mov eax, [rbx + N_A]
+    mov ecx, [rbx + N_B]
+    mov [rbx + N_A], ecx
+    mov [rbx + N_B], eax
+    movzx ecx, word [rbx + N_AUX]
+    call cond_swap
+    mov [rbx + N_AUX], ax
     jmp .l
 
     ; (a + b) + angka: angkanya digabung ke yang ga dibawa antar putaran

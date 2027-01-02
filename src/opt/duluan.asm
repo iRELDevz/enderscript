@@ -364,6 +364,20 @@ FUNC early, 32
     call mk_const
     mov r12d, eax
 .fix_cmp:
+    ; dua-duanya angka: udah ketauan kena apa ga
+    ND rcx, [L(8)]
+    cmp byte [rcx + N_OP], O_CONST
+    jne .fix_mk
+    ND rdx, r12d
+    cmp byte [rdx + N_OP], O_CONST
+    jne .fix_mk
+    mov eax, [rcx + N_LO]
+    cmp eax, [rdx + N_LO]
+    jne .fix_n
+    mov ecx, [rdi + N_B]
+    mov [L(12)], ecx
+    jmp .fix_n
+.fix_mk:
     mov ecx, O_CMP
     call .node
     mov ecx, [L(8)]
