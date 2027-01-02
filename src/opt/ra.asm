@@ -843,6 +843,9 @@ FUNC ra_sums, 8
     ; rax = s + x1. pemakainya tinggal x1
     mov [L(0)], rax
     mov ecx, [rax + N_B]
+    ND rdx, ecx
+    cmp byte [rdx + N_OP], O_CONST  ; angka ga bisa di kiri
+    je .l
     ND rbx, r12d
 .find:
     ND rdx, [rbx + N_A]
